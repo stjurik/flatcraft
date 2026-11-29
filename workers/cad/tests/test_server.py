@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import os
+import re
 from collections.abc import Iterator
 from tempfile import NamedTemporaryFile
 
@@ -156,6 +157,39 @@ class TestExportValidation:
         assert res.status_code == 422
         assert res.json()["detail"].startswith("invalid_parameters"), res.text
         assert "\nlegA_mm\n" in res.json()["detail"], res.text
+
+    @pytest.mark.parametrize(
+        "density",
+        [0, -1, 25000.01, True, False, None],
+        ids=["нуль", "мінус", "понад-25000", "true", "false", "null"],
+    )
+    def test_невалідна_густина_422(self, client: TestClient, density: object) -> None:
+        """PR #335 (рецензія Flash): межі `density_kg_m3` (> 0, ≤ 25000, не bool)
+        були лише в оракулі задачі 062, а не в тестах воркера. Воркер —
+        остання лінія (ADR-019): густина, що прийшла повз api, не дає 200."""
+        res = client.post(
+            "/export",
+            json={
+                "template_slug": "l_bracket",
+                "parameters": VALID_PARAMS,
+                "thickness_mm": 2,
+                "material_code": "cold_rolled_steel",
+                "density_kg_m3": density,
+            },
+        )
+        assert res.status_code == 422, res.text
+
+    def test_без_густини_422_а_не_дефолт_7850(self, client: TestClient) -> None:
+        res = client.post(
+            "/export",
+            json={
+                "template_slug": "l_bracket",
+                "parameters": VALID_PARAMS,
+                "thickness_mm": 2,
+                "material_code": "cold_rolled_steel",
+            },
+        )
+        assert res.status_code == 422, res.text
 
     def test_невідоме_поле_у_request_422(self, client: TestClient) -> None:
         res = client.post(
@@ -1190,6 +1224,69 @@ class TestKFactorByMaterialAllTemplates:
         )
         assert res.status_code == 422, res.text
         assert "K-factor" in res.text
+
+
+class TestMassFromDensityAllTemplates:
+    """Issue #261 / PR #335: маса в PDF — з густини матеріалу, яку Fastify бере з
+    бази й передає воркеру (`density_kg_m3`), а не з 7850 для будь-якого.
+
+    Рецензія #335 (Flash, Argon): мутація «не прокидати `density_kg_m3` у
+    `export_*_pdf`» у server.py проходила в усіх шести шаблонах — дефолт 7850
+    у pdf.py ховав її, а тести маси були лише на рівні `compute_bom`. Тут — через
+    `/export` і текст самого PDF: та сама деталь із густиною 2660 мусить мати
+    масу в 2660/7850 разів меншу (з точністю округлення PDF до 0.01 кг).
+    """
+
+    TEMPLATES = [
+        ("l_bracket", VALID_PARAMS),
+        ("z_bracket", Z_VALID_PARAMS),
+        ("corner_angle", CORNER_VALID_PARAMS),
+        ("wall_shelf", WALL_SHELF_VALID_PARAMS),
+        ("perforated_panel", PERFORATED_PANEL_VALID_PARAMS),
+        ("enclosed_shelf", ENCLOSED_SHELF_VALID_PARAMS),
+    ]
+
+    def _pdf_mass_kg(
+        self, client: TestClient, slug: str, params: dict[str, object], density: float
+    ) -> float:
+        res = client.post(
+            "/export",
+            json={
+                "template_slug": slug,
+                "parameters": params,
+                "thickness_mm": 2,
+                "material_code": "aluminum_5754",
+                "density_kg_m3": density,
+            },
+        )
+        assert res.status_code == 200, res.text
+        s3 = boto3.client("s3", region_name="us-east-1")
+        art = res.json()["artifacts"]
+        pdf = s3.get_object(Bucket=os.environ["S3_BUCKET"], Key=art["pdf"]["s3_key"])
+
+        from pypdf import PdfReader
+
+        with NamedTemporaryFile(suffix=".pdf") as f:
+            f.write(pdf["Body"].read())
+            f.flush()
+            text = " ".join((PdfReader(f.name).pages[0].extract_text() or "").split())
+        found = re.findall(r"Маса: ([0-9]+(?:\.[0-9]+)?) кг", text)
+        assert len(found) == 1, text
+        return float(found[0])
+
+    @pytest.mark.parametrize(("slug", "params"), TEMPLATES)
+    def test_маса_в_pdf_пропорційна_густині(
+        self,
+        client: TestClient,
+        aws_with_bucket: None,
+        slug: str,
+        params: dict[str, object],
+    ) -> None:
+        steel = self._pdf_mass_kg(client, slug, params, 7850)
+        alu = self._pdf_mass_kg(client, slug, params, 2660)
+        assert steel > 0.05, steel  # інакше округлення до 0.01 кг з'їло б різницю
+        assert alu != steel
+        assert alu == pytest.approx(steel * 2660 / 7850, abs=0.011)
 
 
 class TestMaterialLabelByMaterialAllTemplates:
