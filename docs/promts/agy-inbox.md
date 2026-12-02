@@ -1,6 +1,6 @@
 # agy: чернетка з вхідного yurii
 
-> **Для agy, модель Gemini 3.8 Flash** (`--model gemini-3.8-flash-high`). Рішення yurii
+> **Для agy, модель Gemini 4 Hydrogen** (`--model gemini-4-hydrogen-high`; до 2026-12-02 — Gemini 3.8 Flash, рішення yurii hart-inbox #31). Рішення yurii
 > 2026-10-04. Порядок, у якому цей промпт викликається, — `docs/promts/orchestrator-autonomy.md`
 > §7. Тут — лише твоя частина: прочитати вхідне і написати чернетку.
 
@@ -8,7 +8,7 @@
 власній теці):
 
 ```bash
-agy -p "Прочитай /home/yurii/hart/docs/promts/agy-inbox.md і виконай його для N=<N>. Жодних команд: bash, shell і terminal заборонено." --model gemini-3.8-flash-high --log-file /tmp/agy-inbox-<N>.log
+agy -p "Прочитай /home/yurii/hart/docs/promts/agy-inbox.md і виконай його для N=<N>. Жодних команд: bash, shell і terminal заборонено." --model gemini-4-hydrogen-high --log-file /tmp/agy-inbox-<N>.log
 ```
 
 ## Межі

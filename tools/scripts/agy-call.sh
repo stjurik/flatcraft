@@ -55,12 +55,20 @@ CTX="$2"
 MODEL="$3"
 LABEL="$4"
 
+# Hydrogen і Neon — рішення yurii 2026-12-02 (hart-inbox #31): Flash і Argon зникли з agy 01.12.
+# Старі рядки лишаються, щоб старі журнали й виклики читались однаково; agy їх відхиляє.
 declare -A MODEL_LABEL=(
+  [gemini-4-hydrogen-high]="Gemini 4 Hydrogen (High)"
+  [gemini-4-neon-medium]="Gemini 4 Neon (Medium)"
   [gemini-3.8-flash-high]="Gemini 3.8 Flash (High)"
   [gemini-4-argon-medium]="Gemini 4 Argon (Medium)"
   [claude-sonnet-5-5-high]="Claude Sonnet 5.5 (High)"
 )
+# Пул — лише для рядка звіту про квоту. Для Hydrogen і Neon окремого рядка в /usage не бачили
+# (оркестратор, 01.12) — беремо «Gemini Models»; НЕ ПЕРЕВІРЕНО для Neon.
 declare -A MODEL_POOL=(
+  [gemini-4-hydrogen-high]="Gemini Models"
+  [gemini-4-neon-medium]="Gemini Models"
   [gemini-3.8-flash-high]="Gemini Models"
   [gemini-4-argon-medium]="Gemini 4 Argon"
   [claude-sonnet-5-5-high]="Claude and GPT models"

@@ -43,6 +43,8 @@ while [ $# -gt 0 ]; do
 done
 case "$model" in
   gemini-3.8-flash-high) label="Gemini 3.8 Flash (High)" ;;
+  gemini-4-hydrogen-high) label="Gemini 4 Hydrogen (High)" ;;
+  gemini-4-neon-medium) label="${STUB_NEON_LABEL:-Gemini 4 Neon (Medium)}" ;;
   *) label="Unknown" ;;
 esac
 {
@@ -96,6 +98,17 @@ row1="$TMP/logs/happy1.row.md"
 check "happy: рядок журналу існує" "$ok3"
 if [ -f "$row1" ] && grep -qF 'ok —' "$row1"; then ok4=1; else ok4=0; fi
 check "happy: рядок журналу містить «ok —»" "$ok4"
+
+# 1h. Нові моделі (рішення 2026-12-02): Hydrogen і Neon — у таблиці, мітка звіряється.
+reset_calls
+ch="$(ctx hydro)"
+"$SCRIPT" "$TMP/wt" "$ch" gemini-4-hydrogen-high hydro1 >/dev/null 2>&1
+[ "$?" = 0 ] && okh=1 || okh=0
+check "Hydrogen: модель у таблиці, мітка збіглась → rc=0" "$okh"
+cn="$(ctx neon)"
+STUB_NEON_LABEL="Gemini 4 Argon (Medium)" "$SCRIPT" "$TMP/wt" "$cn" gemini-4-neon-medium neon1 >/dev/null 2>&1
+[ "$?" = 5 ] && okn=1 || okn=0
+check "Neon: у лозі мітка іншої моделі → rc=5" "$okn"
 
 # 2. Відмова ДО виклику agy: поганий виклик (не 4 аргументи) → rc=2, agy не викликано.
 reset_calls

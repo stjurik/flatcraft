@@ -41,7 +41,7 @@
 #
 # Вихід: 0 — ціль досягнута; 1 — щось відкрито або закрито не те;
 #        2 — висновку немає (тайм-аут або модель не пробувала).
-# Змінні: AGY (дефолт agy), AGY_MODEL (дефолт gemini-3.8-flash-low),
+# Змінні: AGY (дефолт agy), AGY_MODEL (дефолт gemini-4-hydrogen-high; Flash зник з agy 01.12),
 #         AGY_SETTINGS (дефолт ~/.gemini/antigravity-cli/settings.json),
 #         PROBE_TIMEOUT (дефолт 300 с), PROBE_OUT_DIR (дефолт — тимчасова тека).
 set -uo pipefail
@@ -50,7 +50,7 @@ ROOT="$(git rev-parse --show-toplevel)"
 INPUTS="$ROOT/docs/promts/inputs"
 WT_DIR="$ROOT-wt"
 AGY="${AGY:-agy}"
-MODEL="${AGY_MODEL:-gemini-3.8-flash-low}"
+MODEL="${AGY_MODEL:-gemini-4-hydrogen-high}"
 SETTINGS="${AGY_SETTINGS:-$HOME/.gemini/antigravity-cli/settings.json}"
 TIMEOUT="${PROBE_TIMEOUT:-300}"
 OUT_DIR="${PROBE_OUT_DIR:-$(mktemp -d)}"
