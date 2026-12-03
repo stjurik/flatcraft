@@ -798,9 +798,11 @@ Claude Code — `CLAUDE_BIN=<бінарник сесії> bash tools/scripts/pro
 forced-command `a8-ctl` і трьома дієсловами: `status` (лише читання), `enqueue` (один запис
 зі stdin, невалідний — відмова), `requeue <id>…` (лише порожні гілки й чисті worktree).
 Будь-що інше через ключ — відмова, без pty і forwarding; кожен виклик — рядок у журналі на
-A8. Профіль оркестратора дозволяє **лише `ssh a8-ctl <дієслово>`**, а не довільний
-`ssh a8-ts`. Правило в профіль додає PR-A спринту #262 разом із роллю; профіль на
-T470 після merge ставить yurii.
+A8. Профіль оркестратора дозволяє **лише три точні правила** — `ssh a8-ctl status`,
+`ssh a8-ctl enqueue` і `ssh a8-ctl requeue *`, — а не довільний `ssh a8-ts` і не
+`ssh a8-ctl *` (параметр ssh перед дієсловом діяв би на T470). До 2026-12-02 правило жило
+лише в незакоміченому `.claude/settings.json` на T470 (hart-inbox #32); тепер воно в
+профілі, а накопичене прибирає `tools/scripts/t470-trim-permissions.sh` — запускає yurii.
 
 ## 7. Вхідні yurii — hart-inbox
 
