@@ -22,7 +22,10 @@ import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 
+import flatcraft_cad.server as server_module
+import flatcraft_cad.validate.profile as profile_module
 from flatcraft_cad.server import app
+from flatcraft_cad.validate.bend import load_spec
 
 from .test_server import WALL_SHELF_VALID_PARAMS
 
@@ -96,7 +99,7 @@ def test_lip_рівно_t_плюс_r_не_500(client: TestClient) -> None:
     не 500."""
     res = _export(client, {"front_lip_mm": 8, "bend_radius_mm": 4.0}, 4)
     assert res.status_code == 422, res.text
-    assert _codes_fields(res.json())
+    assert ("FLANGE_TOO_SHORT", "front_lip") in _codes_fields(res.json())
 
 
 def test_back_height_6mm_t2_422_flange_too_short(client: TestClient) -> None:
@@ -128,3 +131,59 @@ def test_independent_of_broken_bend_radius(client: TestClient) -> None:
 def test_typical_params_200(client: TestClient, lip: float) -> None:
     res = _export(client, {"front_lip_mm": lip}, 2)
     assert res.status_code == 200, res.text
+
+
+class TestDedupByPairNotByField:
+    """Доробка #346 (issue #334 п.1): дедуп у validate_profile за парою
+    (code, field), а не лише за field — SHELF_TOO_SHORT і FLANGE_TOO_SHORT для
+    того самого shelf_depth — різні пари, Fastify-гейт дав би обидва коди."""
+
+    def test_shelf_too_short_не_ховає_flange_too_short(self, client: TestClient) -> None:
+        # sd=6 дає SHELF_TOO_SHORT (6 <= 2(t+r)=9) і є мінімумом полиць
+        # (6 < 7.5): обидві пари мають дійти до detail, кожна рівно раз.
+        res = _export(client, {"shelf_depth_mm": 6, "front_lip_mm": 7}, 2)
+        assert res.status_code == 422, res.text
+        pairs = _codes_fields(res.json())
+        assert ("SHELF_TOO_SHORT", "shelf_depth") in pairs, pairs
+        assert ("FLANGE_TOO_SHORT", "shelf_depth") in pairs, pairs
+        assert len(pairs) == len(set(pairs)), pairs
+
+    def test_back_height_не_дублюється(self, client: TestClient) -> None:
+        # back_height=4 відхилене і геометричним (t+r=4.5) гейтом, і
+        # min_flange-гейтом як мінімум — та сама пара (FLANGE_TOO_SHORT,
+        # back_height) не має зʼявитись у detail двічі.
+        res = _export(client, {"back_height_mm": 4, "shelf_depth_mm": 80, "front_lip_mm": 20}, 2)
+        assert res.status_code == 422, res.text
+        pairs = _codes_fields(res.json())
+        assert pairs.count(("FLANGE_TOO_SHORT", "back_height")) == 1, pairs
+
+
+def test_unfold_valueerror_422_не_500(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
+    """Issue #334 п.2б: ValueError з unfold_wall_shelf (CadQuery), що пройшов
+    повз усі pre-гейти, має зловитись у `_generate_wall_shelf` як 422
+    (ADR-019: воркер — остання лінія оборони), не впасти 500."""
+
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise ValueError("boom: симуляція структурного збою CadQuery")
+
+    monkeypatch.setattr(server_module, "unfold_wall_shelf", _boom)
+    res = _export(client, {}, 2)
+    assert res.status_code == 422, res.text
+
+
+def test_min_flange_mm_читається_зі_spec(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #334 п.2в: поріг `min_flange_mm` читається з `load_spec()`, не з
+    константи в коді — підміна spec зі значенням 10 змінює межу 9/10 мм."""
+    base_spec = load_spec()
+    custom_spec = {**base_spec, "global": {**base_spec["global"], "min_flange_mm": 10}}
+    monkeypatch.setattr("flatcraft_cad.validate.profile.load_spec", lambda: custom_spec)
+
+    params_9 = {**WALL_SHELF_VALID_PARAMS, "front_lip_mm": 9}
+    errs_9 = {(e.code, e.field) for e in profile_module.validate_profile("wall_shelf", params_9, 2)}
+    assert ("FLANGE_TOO_SHORT", "front_lip") in errs_9, errs_9
+
+    params_10 = {**WALL_SHELF_VALID_PARAMS, "front_lip_mm": 10}
+    errs_10 = {
+        (e.code, e.field) for e in profile_module.validate_profile("wall_shelf", params_10, 2)
+    }
+    assert ("FLANGE_TOO_SHORT", "front_lip") not in errs_10, errs_10
