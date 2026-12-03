@@ -105,6 +105,12 @@ def test_legs_property_parity(t: float, r: float, leg_a: float, leg_b: float) ->
     assert ("legB" in fields) == (leg_b < t + r)
 
 
+# issue #334: `global.min_flange_mm` з `bend-machine-esi.yaml` (той самий
+# паритет, що Fastify `export-gate.ts::bendInputFor`/`bend.ts` для
+# wall_shelf: flangeMm = min(back_height, shelf_depth, front_lip якщо > 0)).
+_MIN_FLANGE_MM = 7.5
+
+
 @settings(max_examples=300)
 @given(
     t=st.sampled_from(_T),
@@ -114,11 +120,42 @@ def test_legs_property_parity(t: float, r: float, leg_a: float, leg_b: float) ->
     lip=st.sampled_from([0.0, 20.0]),
 )
 def test_wall_shelf_property_parity(t: float, r: float, bh: float, sd: float, lip: float) -> None:
+    """Oracle: геометричний t+r-гейт (issue #296) ПЛЮС мінімальна полиця
+    `min_flange_mm` (issue #334) — атрибутується лише полю з найменшим
+    значенням серед (back_height, shelf_depth, front_lip якщо > 0), і лише
+    якщо те саме поле ще не відхилене геометричним гейтом (`rejected`,
+    dедуп issue #334 п.3)."""
     fields = _fields(
         "wall_shelf",
         {"back_height_mm": bh, "shelf_depth_mm": sd, "front_lip_mm": lip, "bend_radius_mm": r},
         t,
     )
-    threshold = 2 * (t + r) if lip > 0 else (t + r)
-    assert ("back_height" in fields) == (bh <= t + r)
-    assert ("shelf_depth" in fields) == (sd <= threshold)
+    shelf_threshold = 2 * (t + r) if lip > 0 else (t + r)
+    back_geo_viol = bh <= t + r
+    shelf_geo_viol = sd <= shelf_threshold
+    front_geo_viol = lip > 0 and lip <= t + r
+    rejected = {
+        name
+        for name, viol in (
+            ("back_height", back_geo_viol),
+            ("shelf_depth", shelf_geo_viol),
+            ("front_lip", front_geo_viol),
+        )
+        if viol
+    }
+
+    candidates = [("back_height", bh), ("shelf_depth", sd)]
+    if lip > 0:
+        candidates.append(("front_lip", lip))
+    min_field, min_value = min(candidates, key=lambda c: c[1])
+    flange_global_viol = min_value < _MIN_FLANGE_MM and min_field not in rejected
+
+    assert ("back_height" in fields) == (
+        back_geo_viol or (flange_global_viol and min_field == "back_height")
+    )
+    assert ("shelf_depth" in fields) == (
+        shelf_geo_viol or (flange_global_viol and min_field == "shelf_depth")
+    )
+    assert ("front_lip" in fields) == (
+        front_geo_viol or (flange_global_viol and min_field == "front_lip")
+    )

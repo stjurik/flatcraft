@@ -358,23 +358,29 @@ def _generate_wall_shelf(req: ExportRequest, tmpdir: Path) -> tuple[bytes, bytes
         raise HTTPException(status_code=422, detail=f"invalid_parameters: {exc}") from exc
 
     k_factor = _k_factor_or_422(req, params.bend_radius_mm)
-    solid = build_wall_shelf(params)
-    unfolded = unfold_wall_shelf(params, k_factor)
-    dxf = export_wall_shelf_dxf(
-        unfolded,
-        tmpdir / "out.dxf",
-        bend_radius_mm=params.bend_radius_mm,
-        bend_directions=tuple(b.direction for b in params.bends),
-    ).read_bytes()
-    pdf = export_wall_shelf_pdf(
-        params,
-        unfolded,
-        tmpdir / "out.pdf",
-        solid=solid,
-        permalink_url=_permalink_url(req.export_id),
-        material_label=req.material_code,
-        density_kg_m3=req.density_kg_m3,
-    ).read_bytes()
+    # issue #334: pre-гейт (validate_export_profile) блокує відомі випадки
+    # замалого flat-сегменту (back/shelf/lip), але це не вичерпна умова —
+    # останній захист, як у _generate_enclosed_shelf, замінює 500 на 422.
+    try:
+        solid = build_wall_shelf(params)
+        unfolded = unfold_wall_shelf(params, k_factor)
+        dxf = export_wall_shelf_dxf(
+            unfolded,
+            tmpdir / "out.dxf",
+            bend_radius_mm=params.bend_radius_mm,
+            bend_directions=tuple(b.direction for b in params.bends),
+        ).read_bytes()
+        pdf = export_wall_shelf_pdf(
+            params,
+            unfolded,
+            tmpdir / "out.pdf",
+            solid=solid,
+            permalink_url=_permalink_url(req.export_id),
+            material_label=req.material_code,
+            density_kg_m3=req.density_kg_m3,
+        ).read_bytes()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid_parameters: {exc}") from exc
     return dxf, pdf
 
 
