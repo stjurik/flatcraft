@@ -55,7 +55,7 @@ export interface EnclosedShelfRibParams {
  * bend-machine spec, CLAUDE.md §7) **і** `height_mm > t + r` (строго, як
  * flange у z_bracket/wall_shelf/perforated_panel, `profile.ts`) — обидві
  * умови одночасно, той самий код `FLANGE_TOO_SHORT`. Повідомлення називає
- * діючий порог `max(M, t + r)`: коли `M >= t + r`, діє мінімальна полиця;
+ * діючий порог `max(M, t + r)`: коли `M > t + r`, діє мінімальна полиця;
  * інакше — геометрія (товщина + радіус). `null` — ребра немає, нічого
  * перевіряти.
  */
@@ -72,7 +72,7 @@ export function validateEnclosedShelfRib(
   if (h >= minFlangeMm && h > tr) return [];
   const threshold = Math.max(minFlangeMm, tr);
   const message =
-    minFlangeMm >= tr
+    minFlangeMm > tr
       ? `Збільшіть «Висота ребра»: потрібно не менше ${fmt(threshold)} мм (мінімальна полиця після гиба) — зараз ${fmt(h)} мм.`
       : `Збільшіть «Висота ребра»: потрібно більше за ${fmt(threshold)} мм (товщина ${fmt(t)} + радіус ${fmt(r)}) — зараз ${fmt(h)} мм.`;
   return [
