@@ -17,6 +17,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from flatcraft_cad.validate.bend import load_spec
+
 _LABEL = {
     "legA": "Довжина плеча A",
     "legB": "Довжина плеча B",
@@ -26,6 +28,7 @@ _LABEL = {
     "back_height": "Висота задньої стінки",
     "shelf_depth": "Глибина полиці",
     "rib_height": "Висота ребра",
+    "front_lip": "Передня губа",
 }
 
 
@@ -53,6 +56,13 @@ def _gt_msg(which: str, threshold: float, t: float, r: float) -> str:
     return (
         f"Збільшіть «{_LABEL.get(which, which)}»: потрібно більше за {_fmt(threshold)} мм "
         f"(товщина {_fmt(t)} + радіус {_fmt(r)})."
+    )
+
+
+def _min_flange_msg(which: str, min_flange: float, value: float) -> str:
+    return (
+        f"Збільшіть «{_LABEL.get(which, which)}»: мінімальна полиця після гиба "
+        f"{_fmt(min_flange)} мм, зараз {_fmt(value)} мм."
     )
 
 
@@ -153,21 +163,59 @@ def validate_profile(
 
     if template_slug == "wall_shelf":
         r = _try_float(parameters.get("bend_radius_mm"))
-        if r is None:
-            return errors
         back = _try_float(parameters.get("back_height_mm"))
-        if back is not None:
-            flange("back_height", back, r)
         lip = _try_float(parameters.get("front_lip_mm", 0))
         sd = _try_float(parameters.get("shelf_depth_mm"))
-        if sd is not None and lip is not None:
-            threshold = 2 * (t + r) if lip > 0 else (t + r)
-            if sd <= threshold:
+
+        # Поля, що вже відхилені геометричною перевіркою (t+r) нижче — issue
+        # #334 п.3: той самий field не отримує другу помилку за ширший
+        # (min_flange_mm) порог.
+        rejected: set[str] = set()
+        if r is not None:
+            if back is not None:
+                flange("back_height", back, r)
+                if back <= t + r:
+                    rejected.add("back_height")
+            if lip is not None and lip > 0:
+                # ADR-019: та сама умова, що `flat_lip <= 0` у
+                # unfold_wall_shelf — без цього гейта губа без плоскої
+                # частини доходила до CadQuery й кидала ValueError (500).
+                flange("front_lip", lip, r)
+                if lip <= t + r:
+                    rejected.add("front_lip")
+            if sd is not None:
+                threshold = 2 * (t + r) if (lip is not None and lip > 0) else (t + r)
+                if sd <= threshold:
+                    errors.append(
+                        ProfileError(
+                            code="SHELF_TOO_SHORT",
+                            field="shelf_depth",
+                            detail=_gt_msg("shelf_depth", threshold, t, r),
+                        )
+                    )
+                    rejected.add("shelf_depth")
+
+        # issue #334: паритет Fastify-гейта (`export-gate.ts::bendInputFor`
+        # wall_shelf) — flangeMm = min(back_height, shelf_depth, front_lip
+        # якщо > 0) має бути >= global.min_flange_mm. Незалежно від
+        # bend_radius_mm (issue #296): зіпсований/відсутній радіус не ховає
+        # цю перевірку, на відміну від геометричних (t+r) гейтів вище.
+        candidates: list[tuple[str, float]] = []
+        if back is not None:
+            candidates.append(("back_height", back))
+        if sd is not None:
+            candidates.append(("shelf_depth", sd))
+        if lip is not None and lip > 0:
+            candidates.append(("front_lip", lip))
+        if candidates:
+            min_flange = float(load_spec()["global"]["min_flange_mm"])
+            field, value = min(candidates, key=lambda c: c[1])
+            if value < min_flange and field not in rejected:
                 errors.append(
                     ProfileError(
-                        code="SHELF_TOO_SHORT",
-                        field="shelf_depth",
-                        detail=_gt_msg("shelf_depth", threshold, t, r),
+                        code="FLANGE_TOO_SHORT",
+                        field=field,
+                        detail=_min_flange_msg(field, min_flange, value),
                     )
                 )
         return errors
