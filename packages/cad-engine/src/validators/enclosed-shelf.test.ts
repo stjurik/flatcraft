@@ -81,6 +81,22 @@ describe("validateEnclosedShelfRib", () => {
       validateEnclosedShelfRib({ stiffening_rib: { height_mm: 13.5 }, bend_radius_mm: 5 }, 8),
     ).toEqual([]);
   });
+
+  // Issue #329: при M == t+r (7.5 == 5+2.5) обирається гілка геометрії, не
+  // мінімальної полиці — інакше повідомлення «не менше 7.5 … зараз 7.5 мм»
+  // суперечить сам собі.
+  it("M == t+r (7.5 == 5+2.5), h=7.5 → FLANGE_TOO_SHORT, повідомлення про товщину+радіус", () => {
+    const issues = validateEnclosedShelfRib(
+      { stiffening_rib: { height_mm: 7.5 }, bend_radius_mm: 2.5 },
+      5,
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.message).toContain("більше за 7.5");
+    expect(issues[0]?.message).toContain("товщина 5");
+    expect(issues[0]?.message).toContain("радіус 2.5");
+    expect(issues[0]?.message).not.toContain("не менше");
+    expect(issues[0]?.message).not.toContain("мінімальна полиця");
+  });
 });
 
 describe("validateEnclosedShelfSidePerforation", () => {

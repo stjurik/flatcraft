@@ -12,7 +12,7 @@ M=global.min_flange_mm з bend-machine spec):
   1. (доробка #304) ребро — це полиця: stiffening_rib.height_mm >= M **і**
      > t + r (строго) — обидві умови одночасно, інакше FLANGE_TOO_SHORT (той
      самий код, що rib_height у perforated_panel, `validate/profile.py`).
-     Повідомлення називає діючий порог max(M, t + r): коли M >= t + r, діє
+     Повідомлення називає діючий порог max(M, t + r): коли M > t + r, діє
      мінімальна полиця; інакше — геометрія (товщина + радіус).
   2. side_perforation (h=hole_size_mm, m=margin_mm, w = d − (t+r) — вужча вісь
      боковини, та сама формула, що `avail_x` у `_enclosed_shelf_side_holes`):
@@ -87,7 +87,7 @@ def _as_float(value: Any) -> float | None:
 
 
 def _rib_msg(h: float, threshold: float, t: float, r: float, min_flange: float) -> str:
-    if min_flange >= t + r:
+    if min_flange > t + r:
         return (
             f"Збільшіть «Висота ребра»: потрібно не менше {_fmt(threshold)} мм "
             f"(мінімальна полиця після гиба) — зараз {_fmt(h)} мм."
