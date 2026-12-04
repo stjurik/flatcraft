@@ -126,7 +126,7 @@ class A8Block(Exception):
 # Тригер — і розбір (`ssh … a8-ctl` як команда), і СИРИЙ рядок (`ssh a8-ctl` будь-де): allow
 # Claude Code звіряє саме з текстом, тож рядок, що його містить, мусить бути цілою формою, хоч
 # би що розбір думав про heredoc чи коментарі (рецензія #351, F1).
-A8_RAW = re.compile(r"(?<![A-Za-z0-9._/-])ssh\s+a8-ctl(?![A-Za-z0-9._-])")
+A8_RAW = re.compile(r"(?<![A-Za-z0-9._-])ssh\s+a8-ctl(?![A-Za-z0-9._-])")
 A8_ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 A8_FORMS = [
     re.compile(r"ssh a8-ctl (status|pause|resume)"),
@@ -199,8 +199,12 @@ def strip_heredocs(cmd):
     Тіло прибирається, лише коли `<<` — справжній heredoc (рецензія #351, F1: раніше
     будь-яке `<<` ховало наступні рядки від перевірки). Не heredoc: `<<` у коментарі
     (`#` на початку слова — далі до кінця рядка bash нічого не виконує, але НАСТУПНИЙ рядок
-    виконує) і в арифметиці `$(( … ))` / `(( … ))`. Розділювача далі немає — тіло не
-    прибирається: рядки лишаються командами (fail closed)."""
+    виконує), в арифметиці `$(( … ))` / `(( … ))` / `$[ … ]` (і в подвійних лапках), у `${ … }`
+    і в here-string `<<<`. Heredoc визнається ЛИШЕ в звичайному контексті команди (верх і
+    `$( … )`); у будь-якому іншому контексті нічого не прибирається — помилка розбору дає
+    більше перевірок, а не менше (рецензія дельти #351: `<<<`, `"$((…))"`, `$[…]`, `${…}`
+    ховали наступний рядок). Розділювача далі немає — тіло не прибирається: рядки лишаються
+    командами (fail closed)."""
     out, i, n, stack, pending = [], 0, len(cmd), ["top"], []
     while i < n:
         c, ctx = cmd[i], stack[-1]
@@ -216,6 +220,15 @@ def strip_heredocs(cmd):
                 continue
             if c == "(":
                 stack.append("arith-paren")
+            out.append(c)
+            i += 1
+            continue
+        if ctx in ("abrk", "param"):
+            # `$[ … ]` і `${ … }`: heredoc тут немає; вкладені дужки — рахуємо.
+            if c == ("]" if ctx == "abrk" else "}"):
+                stack.pop()
+            elif c == ("[" if ctx == "abrk" else "{"):
+                stack.append(ctx)
             out.append(c)
             i += 1
             continue
@@ -236,6 +249,16 @@ def strip_heredocs(cmd):
         if ctx == "dq":
             if c == '"':
                 stack.pop()
+            elif cmd.startswith("$((", i):
+                stack.append("arith")
+                out.append("$((")
+                i += 3
+                continue
+            elif cmd.startswith("$[", i) or cmd.startswith("${", i):
+                stack.append("abrk" if cmd[i + 1] == "[" else "param")
+                out.append(cmd[i : i + 2])
+                i += 2
+                continue
             elif cmd.startswith("$(", i):
                 stack.append("sub")
                 out.append("$(")
@@ -258,6 +281,11 @@ def strip_heredocs(cmd):
             out.append(cmd[i : i + k])
             i += k
             continue
+        elif cmd.startswith("$[", i) or cmd.startswith("${", i):
+            stack.append("abrk" if cmd[i + 1] == "[" else "param")
+            out.append(cmd[i : i + 2])
+            i += 2
+            continue
         elif cmd.startswith("$(", i):
             stack.append("sub")
             out.append("$(")
@@ -265,7 +293,7 @@ def strip_heredocs(cmd):
             continue
         elif c == ")" and ctx == "sub":
             stack.pop()
-        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i):
+        elif cmd.startswith("<<", i):  # і `<<<`: слово після `<<` тоді порожнє — тіла немає
             j = i + 2
             tabs = j < n and cmd[j] == "-"
             j += 1 if tabs else 0
@@ -818,7 +846,7 @@ def main():
     cwd = ev.get("cwd")
     cwd = os.path.normpath(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None
     check(cmd, [cwd])
-    if A8CTL or A8_RAW.search(cmd):
+    if A8CTL or A8_RAW.search(re.sub(r"\\\n", "", cmd)):
         a8ctl_gate(cmd, cwd)
 
 

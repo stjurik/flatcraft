@@ -358,6 +358,21 @@ expect блок "$HART" $'cat <<X\ngit reset --hard'
 expect пропуск "$HART" $'cat <<\'EOF\' > /dev/null\ngit reset --hard\nEOF'
 expect пропуск "$HART" $'cat <<EOF > /dev/null\ntext\nEOF\ngit status'
 expect пропуск "$HART" 'echo $((16#ff)); git status'
+# Рецензія дельти #351: ті самі обходи в інших контекстах — here-string, арифметика в лапках,
+# `$[ … ]`, `${ … }`. Розділювач тут збігається з «словом» після `<<`, тож без контексту хук
+# прибрав би `git reset --hard` як тіло heredoc.
+expect блок "$HART" $'cat <<< x\ngit reset --hard\nx'
+expect блок "$HART" $'echo "$((1<<2))"\ngit reset --hard\n2'
+expect блок "$HART" $'echo $[1<<2]\ngit reset --hard\n2]'
+expect блок "$HART" $'echo "$[1<<2]"\ngit reset --hard\n2]"'
+expect блок "$HART" $'echo ${x/<<2/}\ngit reset --hard\n2/}'
+expect блок "$HART" $'echo "${x/<<y/}"\ngit reset --hard\ny/}"'
+expect пропуск "$HART" 'x=$(cat <<< "$y"); git status'
+expect пропуск "$HART" 'echo ${#x}; git status'
+# Сирий тригер: перенос через `\` і повний шлях до ssh.
+expect блок "$SCRATCH" $'ssh \\\na8-ctl requeue 1 > x'
+expect блок "$SCRATCH" '/usr/bin/ssh a8-ctl requeue 1 > x'
+expect блок "$SCRATCH" $'echo "ssh \\\na8-ctl requeue 1"'
 
 # ─── Мутанти: кожен механізм розбору тримається тестом (#216) ──────────────
 mutant_names=() mutant_from=() mutant_to=()
@@ -391,19 +406,23 @@ mutant '~/.flatcraft не захищено (Sonnet #218, 14)' '    if under(p, H
 mutant 'тіла heredoc — як команди (Sonnet #218, 15)' '    cmd = strip_heredocs(cmd.replace("\\\n", ""))' '    cmd = cmd.replace("\\\n", "")'
 mutant 'скорочені довгі опції — пропуск' '    return any(a.startswith("--") and len(a) > 2 and name.startswith(a.split("=", 1)[0])' '    return any(a.split("=", 1)[0] == name'
 mutant 'a8-ctl: ssh не відстежується (#343)' '        A8CTL.append(True)' '        pass'
-mutant 'a8-ctl: форми не перевіряються (#343)' $'    if A8CTL or A8_RAW.search(cmd):\n        a8ctl_gate(cmd, cwd)' $'    if False:\n        a8ctl_gate(cmd, cwd)'
+mutant 'a8-ctl: форми не перевіряються (#343)' '        a8ctl_gate(cmd, cwd)' '        pass'
 mutant 'a8-ctl: збіг з початку, не цілим рядком (#343)' '    if any(f.fullmatch(c) for f in A8_FORMS):' '    if any(f.match(c) for f in A8_FORMS):'
 mutant 'a8-ctl: enqueue з будь-якого файла (#343)' '    if m and enqueue_source_ok(m.group(2), cwd):' '    if m:'
 mutant 'a8-ctl: приховані теки дозволено (#343)' '            return not any(part.startswith(".") for part in rel)' '            return True'
 mutant 'a8-ctl: симлінки дозволено (#343)' $'    if os.path.realpath(full) != full:\n        return False  # симлінк десь на шляху' $'    if False:\n        return False  # симлінк десь на шляху'
 mutant 'a8-ctl: user@a8-ctl не відстежується (#343)' ' or a.endswith("@a8-ctl")' ''
-mutant 'a8-ctl: сирий рядок не тригер (#351, F1)' '    if A8CTL or A8_RAW.search(cmd):' '    if A8CTL:'
+mutant 'a8-ctl: сирий рядок не тригер (#351, F1)' '    if A8CTL or A8_RAW.search(re.sub(r"\\\n", "", cmd)):' '    if A8CTL:'
 mutant 'a8-ctl: resume не форма (#351)' '(status|pause|resume)' '(status|pause)'
 mutant 'a8-ctl: enqueue з ~/hart не дозволено (#351)' '    for root in (HART, WT, "/tmp"):' '    for root in (WT, "/tmp"):'
 mutant 'a8-ctl: .. дозволено (#351)' '    if ".." in path.split("/") or (path.startswith("~") and not path.startswith("~/")):' '    if path.startswith("~") and not path.startswith("~/"):'
 mutant 'a8-ctl: жорсткі посилання дозволено (#351)' '    if os.path.lexists(full) and os.stat(full).st_nlink != 1:' '    if False:'
 mutant 'heredoc: коментар не відрізняється (#351, F1)' '        if c == "#" and ctx != "dq" and word_start(cmd, i):' '        if False:'
 mutant 'heredoc: арифметика не відрізняється (#351, F1)' '        elif cmd.startswith("$((", i) or (cmd.startswith("((", i) and word_start(cmd, i)):' '        elif False:'
+mutant 'heredoc: <<< — пропуск першого < (стара умова, дельта #351)' '        elif cmd.startswith("<<", i):  #' '        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i):  #'
+mutant 'heredoc: $(( у лапках — як $( (дельта #351)' $'            elif cmd.startswith("$((", i):\n                stack.append("arith")\n                out.append("$((")' $'            elif False:\n                stack.append("arith")\n                out.append("$((")'
+mutant 'heredoc: $[ і ${ поза лапками — звичайний контекст (дельта #351)' $'\n        elif cmd.startswith("$[", i) or cmd.startswith("${", i):\n            stack.append("abrk" if cmd[i + 1] == "[" else "param")\n            out.append(cmd[i : i + 2])\n            i += 2\n            continue\n        elif cmd.startswith("$(", i):' $'\n        elif cmd.startswith("$(", i):'
+mutant 'a8-ctl: сирий тригер без склеювання \\+переносу (дельта #351)' 'A8_RAW.search(re.sub(r"\\\n", "", cmd))' 'A8_RAW.search(cmd)'
 mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
