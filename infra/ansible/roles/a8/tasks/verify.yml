@@ -791,28 +791,34 @@
   ansible.builtin.stat:
     path: "{{ item.path }}"
   loop: &a8_v_orch_files
-    - {
-        path: "{{ a8_orch_home }}",
-        owner: "{{ a8_orch_user }}",
-        group: "{{ a8_orch_user }}",
-        mode: "0700",
-      }
-    - {
-        path: "{{ a8_agent_home }}",
-        owner: "{{ a8_agent_user }}",
-        group: "{{ a8_agent_user }}",
-        mode: "0750",
-      }
-    - { path: "{{ a8_orch_ctl_dir }}", owner: root, group: "{{ a8_orch_user }}", mode: "0750" }
-    - {
-        path: "{{ a8_orch_ctl_dir }}/id_ed25519",
-        owner: root,
-        group: "{{ a8_orch_user }}",
-        mode: "0640",
-      }
-    - { path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub", owner: root, group: root, mode: "0644" }
-    - { path: "{{ a8_orch_ctl_dir }}/known_hosts", owner: root, group: root, mode: "0644" }
-    - { path: "{{ a8_orch_ctl_dir }}/ssh_config", owner: root, group: root, mode: "0644" }
+    - path: "{{ a8_orch_home }}"
+      owner: "{{ a8_orch_user }}"
+      group: "{{ a8_orch_user }}"
+      mode: "0700"
+    - path: "{{ a8_agent_home }}"
+      owner: "{{ a8_agent_user }}"
+      group: "{{ a8_agent_user }}"
+      mode: "0750"
+    - path: "{{ a8_orch_ctl_dir }}"
+      owner: root
+      group: "{{ a8_orch_user }}"
+      mode: "0750"
+    - path: "{{ a8_orch_ctl_dir }}/id_ed25519"
+      owner: root
+      group: "{{ a8_orch_user }}"
+      mode: "0640"
+    - path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+      owner: root
+      group: root
+      mode: "0644"
+    - path: "{{ a8_orch_ctl_dir }}/known_hosts"
+      owner: root
+      group: root
+      mode: "0644"
+    - path: "{{ a8_orch_ctl_dir }}/ssh_config"
+      owner: root
+      group: root
+      mode: "0644"
   register: a8_v_orch_stat
 
 - name: V27d — owners and modes are exactly as described, no symlinks
