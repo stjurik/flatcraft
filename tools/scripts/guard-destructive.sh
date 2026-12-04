@@ -840,8 +840,8 @@ except A8Block:
         "guard-destructive: заблоковано — команда з `ssh a8-ctl` не в дозволеній формі. "
         "Дозволено лише цілим рядком: `ssh a8-ctl status`, `ssh a8-ctl requeue <id>…`, `ssh a8-ctl enqueue [--urgent] < <файл>.json` (файл у "
         "~/hart, ~/hart-wt чи /tmp, без прихованих тек і симлінків), `ssh a8-ctl "
-        "pause|resume`. Без `|`, `>`, `$(…)`, `;`, `&&`: вивід читай як є. Це помилка "
-        "форми, а не заборона дії — повтори дозволеною формою (hart-inbox #32).",
+        "pause|resume`. Без `|`, `>`, `$(…)`, `;`, `&&`: вивід читай як є. Відмова → STOP "
+        "і звіт, не інша форма команди (orchestrator-autonomy.md §6, рішення yurii 2026-09-30).",
         file=sys.stderr,
     )
     sys.exit(2)

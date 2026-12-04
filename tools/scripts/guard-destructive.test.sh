@@ -344,8 +344,8 @@ expect блок "$SCRATCH" "bash <<< 'ssh a8-ctl status > x'"
 expect блок "$SCRATCH" 'echo "ssh a8-ctl status"'
 expect пропуск "$SCRATCH" 'grep -n a8-ctl docs/x.md'
 hook "$SCRATCH" 'ssh a8-ctl requeue 1 > x'
-grep -q 'повтори дозволеною формою' "$T/err" &&
-  ok "відмова для a8-ctl називає дозволені форми" || bad "відмова для a8-ctl без переліку форм: $(<"$T/err")"
+grep -q 'ssh a8-ctl requeue <id>' "$T/err" && grep -q 'Відмова → STOP' "$T/err" &&
+  ok "відмова для a8-ctl називає дозволені форми і STOP" || bad "відмова для a8-ctl без форм чи STOP: $(<"$T/err")"
 
 # ─── 13. `<<` — heredoc лише справжній (рецензія #351, F1) ─────────────────
 # Раніше будь-яке `<<` ховало наступні рядки: `# <<X` (коментар) і `$((1<<2))` (арифметика)
