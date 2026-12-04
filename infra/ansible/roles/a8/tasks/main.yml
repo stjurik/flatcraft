@@ -319,6 +319,30 @@
   changed_when: "'CHANGED' in a8_orch_trust.stdout"
   when: not ansible_check_mode
 
+- name: Create the libexec directory of the orchestrator doors
+  # Кожен скрипт, який allow профілю A8 дозволяє виконати, — лише звідси (S3b′):
+  # скрипт у клоні модель могла б змінити й виконати під uid orchestrator.
+  ansible.builtin.file:
+    path: /usr/local/libexec/a8-orch
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the orchestrator doors and tools into libexec
+  # Копії з репозиторію play'ю (після merge — main); V29 звіряє суми й те, що
+  # orchestrator у них не пише. Скрипти libexec не читають файлів клону.
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../tools/scripts/{{ item }}"
+    dest: "/usr/local/libexec/a8-orch/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - orch-queue.sh
+    - orch-outbox-read.py
+    - check-agy-scope.sh
+
 - name: Install the A8 orchestrator profile and hook copies
   # Від orchestrator, у його клоні: профіль T470 + накладка A8 → settings.local.json
   # клону, копії хуків — з main на origin у ~/.flatcraft/hooks (install-orchestrator-profile.sh).

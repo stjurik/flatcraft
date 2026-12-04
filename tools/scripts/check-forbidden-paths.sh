@@ -36,6 +36,11 @@ FORBIDDEN_PATTERNS=(
   # який роль копіює з tools/scripts, тут є, тримає інваріант 18 check-ansible-a8.sh.
   '^tools/scripts/a8-[^/]*$'
   '^tools/scripts/check-forbidden-paths(\.test)?\.sh$'
+  # Двері й інструменти оркестратора, які роль A8 копіює в /usr/local/libexec/a8-orch
+  # (S3b′, ADR-044): вони йдуть з ключами App і a8-ctl, поза пісочницею. Весь префікс
+  # orch-: нові двері потрапляють сюди самі. check-agy-scope.sh — інструмент з allow.
+  '^tools/scripts/orch-[^/]*$'
+  '^tools/scripts/check-agy-scope(\.test)?\.sh$'
   # Профілі дозволів agy: executor-permissions.json роль ставить на хост як
   # шаблон профілю виконавця gemini, permissions.json — профіль рецензента.
   # Агент, що розширив би їх (`command(bash)`, `write_file(*)`), розширив би

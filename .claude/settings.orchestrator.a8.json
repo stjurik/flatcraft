@@ -1,6 +1,11 @@
 {
   "permissions": {
-    "allow": ["Edit(//home/orchestrator/outbox/**)"],
+    "allow": [
+      "Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)",
+      "Bash(/usr/local/libexec/a8-orch/orch-gh.sh *)",
+      "Bash(/usr/local/libexec/a8-orch/agy-call.sh *)",
+      "Edit(//home/orchestrator/outbox/**)"
+    ],
     "deny": [
       "Read(~/.config/hart-app/**)",
       "Edit(~/.config/hart-app/**)",

@@ -949,6 +949,63 @@
     success_msg: "orchestrator: bwrap і socat є, outbox 0700, клон довірений, {{ a8_v_orch_check.stdout_lines | first }}"
     quiet: true
 
+# ─── V29. Двері й інструменти оркестратора в libexec (S3b′) ─────────────────
+# Копії = репозиторію (доведені в CI: orch-queue.test.sh), власник root, і orchestrator
+# справді не пише ні в теку, ні в жоден файл — перевірка від нього самого, а не з прав.
+- name: V29a — checksums of the libexec copies
+  ansible.builtin.stat:
+    path: "/usr/local/libexec/a8-orch/{{ item }}"
+    checksum_algorithm: sha256
+  loop: &a8_orch_libexec
+    - orch-queue.sh
+    - orch-outbox-read.py
+    - check-agy-scope.sh
+  register: a8_v_lx
+
+- name: V29b — checksums of the same scripts in the repository
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../tools/scripts/{{ item }}"
+    checksum_algorithm: sha256
+  loop: *a8_orch_libexec
+  delegate_to: localhost
+  become: false
+  register: a8_v_lx_repo
+
+- name: V29c — as orchestrator — can it write the libexec directory or any file in it
+  ansible.builtin.command:
+    argv: [test, -w, "{{ item }}"]
+  loop: "{{ ['/usr/local/libexec/a8-orch'] + (a8_v_lx.results | map(attribute='item') | map('regex_replace', '^', '/usr/local/libexec/a8-orch/') | list) }}"
+  register: a8_v_lx_w
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29d — libexec copies equal the repository, owned by root, not writable by orchestrator
+  ansible.builtin.assert:
+    that:
+      - item.0.stat.exists
+      - item.0.stat.checksum == item.1.stat.checksum
+      - item.0.stat.pw_name == 'root'
+      - not item.0.stat.wgrp and not item.0.stat.woth
+    fail_msg: >-
+      /usr/local/libexec/a8-orch/{{ item.0.item }}: exists={{ item.0.stat.exists }},
+      sha256 A8={{ item.0.stat.checksum | default('—') }} repo={{ item.1.stat.checksum }},
+      власник={{ item.0.stat.pw_name | default('—') }}
+    quiet: true
+  loop: "{{ a8_v_lx.results | zip(a8_v_lx_repo.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item }}"
+
+- name: V29e — orchestrator writes nothing in libexec
+  ansible.builtin.assert:
+    that:
+      - a8_v_lx_w.results | map(attribute='rc') | select('equalto', 0) | list | length == 0
+    fail_msg: >-
+      orchestrator пише в: {{ a8_v_lx_w.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}
+    success_msg: "libexec: копії = репозиторію, root, orchestrator не пише ні в теку, ні в файли"
+    quiet: true
+
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────
 - name: V15a — ask the container for claude, uv and pnpm versions
   # `pnpm --version` — не для повноти списку. Без pnpm у PATH перший же крок

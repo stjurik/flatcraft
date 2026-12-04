@@ -474,6 +474,18 @@ restrict,command="/usr/local/bin/a8-ctl" ssh-ed25519 AAAA… a8-ctl@t470
 
 **Чого не доводить.** Що пісочниця справді відмовляє на A8: це доводить лише проба `claude -p` (постановка S3b, S3f). Чи діють ключі `sandbox` з `settings.local.json` так само, як з `--settings` (у бінарнику 2.1.336 є рядок «When managed settings or a --settings file set allowUnsandboxedCommands: false…»), — НЕ ПЕРЕВІРЕНО, питання до Архітектора. На Ubuntu 24.04 з `kernel.apparmor_restrict_unprivileged_userns=1` bwrap потребує профілю AppArmor (S3-0, M8–M9).
 
+## 7-quater. Двері оркестратора в libexec (етап S3b′, частина 1)
+
+Модель кроку не має ні ключа a8-ctl, ні ключа App (S3b). Записує вона лише через **двері** — скрипти з фіксованими дієсловами, які роль копіює з репозиторію в `/usr/local/libexec/a8-orch/` (root, 0755). allow профілю A8 називає їх абсолютним шляхом: `install-orchestrator-profile.sh --host a8` переписує `tools/scripts/X` на libexec, прибирає правила лише для T470 (`ssh a8-ctl`, `a8-report.sh`, `ansible-playbook`, `agy -p`) і відмовляє, якщо в allow лишився хоч один `tools/scripts/`.
+
+- **`orch-queue.sh status | enqueue <файл> | requeue <id>…`** — на A8 через `ssh -F /etc/a8/orchestrator-ctl/ssh_config a8-local` (ключ S3a), на T470 через `ssh a8-ctl`. Інших дієслів немає; відмова — код 126 до будь-якого запиту.
+- **`orch-outbox-read.py`** — єдиний спосіб, яким двері беруть файл: ім'я прямо в `~orchestrator/outbox`, тека й файл відкриваються з `O_NOFOLLOW`, на дескрипторі — звичайний файл, власник — той, хто запускає, `st_nlink == 1`, ≤ 64 КіБ.
+- Двері — під `bash -p`, з власним `PATH`; шви `ORCH_*` для тестів діють лише поза libexec.
+- `orch-*` і `check-agy-scope.sh` — у backstop заборонених шляхів агента (інваріант 18).
+- **V29**: копії = репозиторію, власник root, `test -w` від `orchestrator` на теку й кожен файл — відмова.
+
+Далі: `orch-gh.sh` (S3b′-2) і правило «цілим рядком» у хуку для дверей (S3b′-3, після #351). `agy-call.sh` у libexec ще не встановлено.
+
 ## 8. Змінні
 
 Усі — у [`defaults/main.yml`](defaults/main.yml), префікс `a8_`. Дефолти там **консервативні**: вони обслуговують підйом чистої машини, де ще нічого не перевірено.

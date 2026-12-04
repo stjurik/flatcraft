@@ -227,6 +227,11 @@ WILDCARD_OK=(
   'Bash(tools/scripts/check-agy-scope.sh *)'
   'Bash(bash ~/.flatcraft/hooks/log-permission-request.sh --count *)'
   'Edit(//home/orchestrator/outbox/**)' # A8: єдина тека, куди пише модель кроку (S3b)
+  # A8, S3b′: двері (поза пісочницею) і інструменти — лише копії root у libexec.
+  'Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)'
+  'Bash(/usr/local/libexec/a8-orch/orch-gh.sh *)'
+  'Bash(/usr/local/libexec/a8-orch/agy-call.sh *)'
+  'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)'
 )
 
 # Порівняння в самому bash, без `printf … | grep -q`: grep -q виходить на першому
@@ -254,12 +259,24 @@ jq -e 'type == "object"' "$PROFILE" >/dev/null || { echo "відмова: про
 if [[ "$HOST" == a8 ]]; then
   OVERLAY="$ROOT/.claude/settings.orchestrator.a8.json"
   jq -e 'type == "object"' "$OVERLAY" >/dev/null 2>&1 || { echo "відмова: немає чи не JSON-об'єкт $OVERLAY" >&2; exit 2; }
-  # Списки дозволів — об'єднання; sandbox — лише з накладки.
+  # Списки дозволів — об'єднання; sandbox — лише з накладки. Allow T470 на A8 (S3b′):
+  # правила лише для T470 (ssh a8-ctl — тепер двері orch-queue.sh; a8-report, ansible,
+  # agy напряму — логін agy поза пісочницею лише через agy-call.sh) прибираються;
+  # `bash tools/scripts/X` і `tools/scripts/X` → копія root у libexec. Скрипт у клоні
+  # модель могла б змінити й виконати — у libexec вона не пише.
   jq -s '.[0] as $b | .[1] as $o | $b
-    | .permissions = reduce ((($o.permissions // {}) | keys)[]) as $k (($b.permissions // {});
+    | .permissions.allow |= (map(select(test("^Bash\\((ssh a8-ctl|bash tools/scripts/a8-report\\.sh|ansible-playbook |agy -p )") | not)
+        | sub("^Bash\\((bash )?tools/scripts/"; "Bash(/usr/local/libexec/a8-orch/")))
+    | .permissions = reduce ((($o.permissions // {}) | keys)[]) as $k ((.permissions // {});
         .[$k] = ((.[$k] // []) + $o.permissions[$k] | unique))
     | .sandbox = $o.sandbox' "$PROFILE" "$OVERLAY" >"$WORK_DIR/profile.a8.json"
   PROFILE="$WORK_DIR/profile.a8.json"
+  left="$(jq -r '.permissions.allow // [] | .[] | select(contains("tools/scripts/"))' "$PROFILE")"
+  if [[ -n "$left" ]]; then
+    echo "відмова: у профілі A8 allow на скрипт поза libexec — модель могла б його змінити й виконати:" >&2
+    printf '  ✗ %s\n' "$left" >&2
+    exit 1
+  fi
 fi
 
 bad="$(danger_in "$PROFILE")"
