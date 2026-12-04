@@ -927,6 +927,12 @@
     follow: false
   register: a8_v_outbox
 
+- name: V28b2 — stat the root settings file of the A8 profile
+  ansible.builtin.stat:
+    path: /usr/local/libexec/a8-orch/settings.a8.json
+    follow: false
+  register: a8_v_orch_settings
+
 - name: V28c — read the orchestrator Claude Code config
   ansible.builtin.slurp:
     src: "{{ a8_orch_home }}/.claude.json"
@@ -955,6 +961,8 @@
       - a8_v_outbox.stat.exists and a8_v_outbox.stat.isdir and not a8_v_outbox.stat.islnk
       - a8_v_outbox.stat.pw_name == a8_orch_user and a8_v_outbox.stat.mode == '0700'
       - a8_v_orch_trust | string == 'True'
+      - a8_v_orch_settings.stat.exists and not a8_v_orch_settings.stat.islnk
+      - a8_v_orch_settings.stat.pw_name == 'root' and a8_v_orch_settings.stat.mode == '0644'
       - a8_v_orch_check.rc == 0
       - a8_v_orch_check.stdout is match('OK:')
     fail_msg: >-
@@ -962,6 +970,7 @@
       outbox exists={{ a8_v_outbox.stat.exists }} islnk={{ a8_v_outbox.stat.islnk | default('—') }}
       {{ a8_v_outbox.stat.pw_name | default('—') }} {{ a8_v_outbox.stat.mode | default('—') }};
       довіра {{ a8_orch_repo_dir }}={{ a8_v_orch_trust }};
+      settings.a8.json {{ a8_v_orch_settings.stat.pw_name | default('немає') }} {{ a8_v_orch_settings.stat.mode | default('—') }};
       --check --host a8 rc={{ a8_v_orch_check.rc }}: {{ a8_v_orch_check.stdout }} {{ a8_v_orch_check.stderr }}
     success_msg: "orchestrator: bwrap і socat є, outbox 0700, клон довірений, {{ a8_v_orch_check.stdout_lines | first }}"
     quiet: true

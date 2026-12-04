@@ -46,7 +46,8 @@ setup() { # setup [файл-профілю]
   "${GIT[@]}" remote add origin "$T/origin.git"
   "${GIT[@]}" push -q origin HEAD:refs/heads/main
 }
-run() { (cd "$T" && FLATCRAFT_BACKUP_DIR="$T/backups" FLATCRAFT_HOOKS_DIR="$T/hooks" bash tools/scripts/install-orchestrator-profile.sh "$@" 2>&1); }
+run() { (cd "$T" && FLATCRAFT_BACKUP_DIR="$T/backups" FLATCRAFT_HOOKS_DIR="$T/hooks" FLATCRAFT_A8_SETTINGS="$T/settings.a8.json" bash tools/scripts/install-orchestrator-profile.sh "$@" 2>&1); }
+root_settings() { (cd "$T" && FLATCRAFT_A8_SETTINGS="$T/settings.a8.json" bash tools/scripts/install-orchestrator-profile.sh --print --host a8 >"$T/settings.a8.json"); }
 teardown() { rm -rf "$T"; }
 with_allow() { # with_allow <дозвіл> → шлях до профілю з доданим дозволом
   local p
@@ -672,8 +673,9 @@ if [[ $rc == 0 ]] && jq -e '.sandbox.enabled == true and .sandbox.failIfUnavaila
 else
   bad "37: --host a8 не встановив профіль A8 (rc=$rc): $out"
 fi
+root_settings
 out="$(run --check --host a8)"
-[[ $? == 0 && "$out" == OK:* ]] && ok "38: --check --host a8 після встановлення — OK" || bad "38: --check --host a8 після встановлення: $out"
+[[ $? == 0 && "$out" == OK:* ]] && ok "38: --check --host a8 після встановлення (і root-файла) — OK" || bad "38: --check --host a8 після встановлення: $out"
 jq '.sandbox.allowUnsandboxedCommands = true' "$LOCAL" >"$LOCAL.new" && mv "$LOCAL.new" "$LOCAL"
 run --check --host a8 >/dev/null
 [[ $? == 1 ]] && ok "39: локально ввімкнено вихід з пісочниці — --check --host a8 не OK" || bad "39: --check не помітив allowUnsandboxedCommands: true у локальному файлі"
@@ -753,6 +755,52 @@ jq -e '.permissions.allow | index("Bash(/usr/local/libexec/a8-orch/review-class.
 teardown
 rm -f "$p"
 
+# ─── 49–51. root-файл --settings на A8 (рішення Архітектора 04.12, ADR-044 п.4) ──
+setup
+for args in "--print" "--print --host t470" "--print --check --host a8"; do
+  # shellcheck disable=SC2086
+  run $args >/dev/null
+  [[ $? == 2 ]] && ok "49: «$args» — відмова з кодом 2" || bad "49: «$args» прийнято"
+done
+out="$(run --print --host a8)"
+if [[ $? == 0 && ! -f "$LOCAL" && ! -d "$T/hooks" ]] && jq -e '.sandbox.allowUnsandboxedCommands == false
+    and (.permissions.deny | index("Read(//proc/**)"))
+    and (.permissions.additionalDirectories | index("/home/orchestrator/hart-wt"))
+    and (.hooks.PreToolUse | length > 0)' <<<"$out" >/dev/null; then
+  ok "49: --print --host a8 — профіль A8 (пісочниця, заборони, хуки, ~/ → /home/orchestrator), нічого не записано"
+else
+  bad "49: --print --host a8: $out"
+fi
+teardown
+setup
+run --host a8 >/dev/null
+out="$(run --check --host a8)"
+[[ $? == 1 && "$out" == *"root-файл"* ]] && ok "50: root-файла немає — --check --host a8 не OK" || bad "50: без root-файла: $out"
+root_settings
+jq '.sandbox.allowUnsandboxedCommands = true' "$T/settings.a8.json" >"$T/s.new" && mv "$T/s.new" "$T/settings.a8.json"
+out="$(run --check --host a8)"
+[[ $? == 1 && "$out" == *"root-файл"* ]] && ok "50: root-файл послаблено — --check --host a8 не OK" || bad "50: послаблений root-файл: $out"
+root_settings
+out="$(run --check --host a8)"
+[[ $? == 0 ]] && ok "50: root-файл = профіль A8 — OK" || bad "50: рівний root-файл не OK: $out"
+teardown
+setup
+run >/dev/null
+out="$(run --check)"
+[[ $? == 0 && ! -f "$T/settings.a8.json" ]] && ok "50: --check без --host root-файла не вимагає (T470)" || bad "50: T470 вимагає root-файл: $out"
+teardown
+a8_refuses_print() { # той самий набір відмов і для --print
+  setup
+  a8_overlay "$2"
+  local out rc
+  out="$(run --print --host a8)"
+  rc=$?
+  if [[ $rc == 1 && "$out" == *"$3"* ]]; then ok "$1"; else bad "$1 (rc=$rc): ${out:0:200}"; fi
+  teardown
+}
+a8_refuses_print "51: --print з послабленою пісочницею — відмова" '.sandbox.allowUnsandboxedCommands = true' "пісочниця профілю A8"
+a8_refuses_print "51: --print без Read(//proc/**) — відмова" '.permissions.deny -= ["Read(//proc/**)"]' "Read(//proc/**)"
+
 # ─── 27. Жодного `| grep -q` під pipefail ──────────────────────────────────
 # Регресія 2026-09-27: `printf … | grep -qxF` у danger_in зрідка казав «не знайдено»
 # на знайденому (grep -q виходить першим → SIGPIPE у printf → pipefail), і
@@ -821,6 +869,13 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'A8: tools/scripts не переписуються' '| sub("^Bash\\((bash )?tools/scripts/"; "Bash(/usr/local/libexec/a8-orch/")' ''
   mutant 'A8: залишок tools/scripts не відмова' '  if [[ -n "$left" ]]; then' '  if false; then'
   mutant 'A8: злиття з початкових дозволів' 'as $k ((.permissions // {});' 'as $k (($b.permissions // {});'
+  mutant 'A8: root-файл не звіряється' '  if same_as_sets "$merged" "$current" && [[ "$hs" == ok || "$hs" == none ]] && ((root_ok)); then' '  if same_as_sets "$merged" "$current" && [[ "$hs" == ok || "$hs" == none ]]; then'
+  mutant 'A8: --print до перевірок профілю' 'if [[ "$HOST" == a8 ]]; then
+  OVERLAY=' 'if [[ "$MODE" == --print ]]; then cat "$PROFILE"; exit 0; fi
+if [[ "$HOST" == a8 ]]; then
+  OVERLAY='
+  mutant 'A8: ~/ у root-файлі не розгорнуто' 'else map(if startswith("~/") then $h + .[1:] else . end) end)' 'else . end)'
+  mutant 'A8: --print без --host a8' '[[ "$MODE" == --print && "$HOST" != a8 ]] && MODE=bad' ':'
   mutant 'A8: sandbox не потрапляє в локальний файл' '  | if ($p | has("sandbox")) then .sandbox = $p.sandbox else . end' ''
 }
 # Під мутантом (INSTALLER_UNDER_TEST) не запускаємо мутацій удруге; після

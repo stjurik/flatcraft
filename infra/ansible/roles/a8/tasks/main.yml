@@ -331,9 +331,9 @@
   changed_when: "'CHANGED' in a8_orch_trust.stdout"
   when: not ansible_check_mode
 
-- name: Create the libexec directory of the orchestrator doors
-  # Кожен скрипт, який allow профілю A8 дозволяє виконати, — лише звідси (S3b′):
-  # скрипт у клоні модель могла б змінити й виконати під uid orchestrator.
+- name: Create the libexec directory of the orchestrator
+  # Тут — root-файл профілю (--settings), далі (S3b′) — двері й інструменти: усе,
+  # що оркестратор виконує чи читає як межу, лежить там, де він не пише.
   ansible.builtin.file:
     path: /usr/local/libexec/a8-orch
     state: directory
@@ -354,6 +354,28 @@
     - orch-queue.sh
     - orch-outbox-read.py
     - check-agy-scope.sh
+
+- name: Print the A8 orchestrator profile on the controller
+  # Рішення Архітектора 04.12 (hart-inbox #35; ADR-044 п.4, редакція 5 у #338):
+  # allowUnsandboxedCommands з settings.local.json може не діяти, тож крок S3c кличе
+  # `claude -p --settings <root-файл>`. Профіль — той самий, що злитий у клон, з
+  # репозиторію play'ю (після merge — main); інсталятор нічого не пише в --print.
+  ansible.builtin.command:
+    argv: [bash, tools/scripts/install-orchestrator-profile.sh, --print, --host, a8]
+    chdir: "{{ playbook_dir }}/../.."
+  register: a8_orch_settings
+  changed_when: false
+  check_mode: false
+  delegate_to: localhost
+  become: false
+
+- name: Install the A8 orchestrator profile as a root settings file
+  ansible.builtin.copy:
+    content: "{{ a8_orch_settings.stdout }}\n"
+    dest: /usr/local/libexec/a8-orch/settings.a8.json
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Install the A8 orchestrator profile and hook copies
   # Від orchestrator, у його клоні: профіль T470 + накладка A8 → settings.local.json
