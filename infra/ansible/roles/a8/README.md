@@ -455,7 +455,11 @@ restrict,command="/usr/local/bin/a8-ctl" ssh-ed25519 AAAA… a8-ctl@t470
 
 **`verify` (V27):** групи й `sudo -n -l -U`; власник, режим і «не симлінк» для домашніх тек, теки ключа й чотирьох її файлів; від `orchestrator` — `ls /home/agent` → відмова, `touch` у теку ключа → відмова, `ssh … a8-local status` → 0 і «черга:», `ssh … a8-local 'status; id'` → 126 і «ВІДХИЛЕНО»; клон — власний. Що в `authorized_keys` агента обидва ключі рівно з `restrict,command=` — V22j.
 
-**Чого не доводить.** Що модель кроку не прочитає ключ: оркестратор як користувач його читати мусить, а межу для моделі дають deny-правила профілю і пісочниця — етап S3b. Що `orchestrator` не входить на A8 через ssh: якщо `AllowUsers` у `sshd_config` не задано, а в `~orchestrator/.ssh/authorized_keys` хтось покладе ключ — вхід можливий; роль цього файла не створює.
+**sshd не пускає `orchestrator`.** V22j кличе `a8-ssh-doors.sh --closed orchestrator`: `AllowUsers`/`DenyUsers`/`AllowGroups`/`DenyGroups` мусять його відкинути, інакше ключ у `~orchestrator/.ssh/authorized_keys` дав би вхід повз пісочницю. Роль sshd не чіпає — якщо `AllowUsers` на A8 не задано, verify червоний, і потрібен крок адміністратора (`DenyUsers orchestrator` чи `AllowUsers <адмін> agent`, docs/19 §B.2).
+
+**Check mode.** `--check --diff` до першого застосування не падає: задачі на файлах пари й читання ключа пропускаються, доки ssh-keygen не виконувався; поза check mode відсутній чи не-`.pub` ключ — відмова.
+
+**Чого не доводить.** Що модель кроку не прочитає ключ: оркестратор як користувач його читати мусить, а межу для моделі дають deny-правила профілю і пісочниця — етап S3b.
 
 ## 7-ter. Профіль і пісочниця оркестратора (ADR-044 п.4–5, етап S3b)
 

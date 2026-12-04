@@ -158,6 +158,7 @@
     home: "{{ a8_orch_home }}"
     shell: /bin/bash
     create_home: true
+    group: "{{ a8_orch_user }}" # первинна — власна; наявному користувачу роль її повертає (рецензія #354, п.4)
     groups: "" # лише первинна група: прибирає з будь-якої додаткової, зокрема docker і agent
     append: false
     state: present
@@ -210,7 +211,16 @@
       - "{{ a8_orch_ctl_dir }}/id_ed25519"
     creates: "{{ a8_orch_ctl_dir }}/id_ed25519"
 
+# У check mode (`--check --diff` перед першим застосуванням) ssh-keygen не
+# виконується — файлів пари ще немає. Задачі нижче на них тоді пропускаються, а
+# orchestrator-key.yml читає ключ лише якщо він є (рецензія #354, п.1).
+- name: Stat the orchestrator a8-ctl private key
+  ansible.builtin.stat:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519"
+  register: a8_orch_key_stat
+
 - name: Orchestrator may read its private key but not change it
+  when: a8_orch_key_stat.stat.exists
   ansible.builtin.file:
     path: "{{ a8_orch_ctl_dir }}/id_ed25519"
     owner: root
@@ -218,6 +228,7 @@
     mode: "0640"
 
 - name: The public key is root's file
+  when: a8_orch_key_stat.stat.exists
   ansible.builtin.file:
     path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
     owner: root
@@ -265,6 +276,7 @@
       - "{{ a8_orch_repo_url }}"
       - "{{ a8_orch_repo_dir }}"
     creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
   become: true
   become_user: "{{ a8_orch_user }}"
 
