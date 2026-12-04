@@ -26,9 +26,12 @@
 # правди — пізніший рядок `Propagating selected model override to backend:
 # label="…"` (docs/promts/orchestrator-autonomy.md §3.3). Якщо такого рядка
 # в лозі немає — довіряти аргументу небезпечно (agy міг узяти дефолт), тож
-# колонка журналу пише «невідомо → <мітка моделі з аргументу>» (agy-stats-summary.sh
-# саме так рахує сумнів проти моделі). Саме мітка, а не CLI-ідентифікатор: журнал і
-# лічильник ключують модель за міткою, інакше сумнів лягав би не на ту модель (рецензія #342).
+# колонка журналу пише «невідомо → <модель за замовчуванням у момент виклику>» — поле
+# `model` у ~/.gemini/antigravity-cli/settings.json (рішення yurii 2026-09-23,
+# orchestrator-autonomy.md §3.1): сумнів іде проти тієї моделі, що могла виконати запит,
+# а не запитаної. Ідентифікатор із таблиці пишеться міткою — журнал і лічильник ключують
+# модель за міткою (рецензія #342). Поля немає — «невідомо →» без моделі: лічильник тоді
+# відмовить на вигадках і змусить дописати модель руками.
 #
 # Інтерфейс: tools/scripts/agy-call.sh <worktree> <файл-контексту> <модель> <мітка>
 # Змінні: AGY (дефолт agy), AGY_CALL_LOGS (дефолт $HOME/hart-wt/tmp-agy-logs),
@@ -234,7 +237,12 @@ if [[ -n "$DETECTED_LABEL" ]]; then
   LABEL_MISMATCH=0
   [[ "$DETECTED_LABEL" == "$LABEL_FOR_MODEL" ]] || LABEL_MISMATCH=1
 else
-  MODEL_COL="невідомо → $LABEL_FOR_MODEL"
+  # Тест підміняє файл налаштувань змінною AGY_SETTINGS.
+  default_model="$(jq -r '.model // empty' "${AGY_SETTINGS:-$HOME/.gemini/antigravity-cli/settings.json}" 2>/dev/null || true)"
+  if [[ -n "$default_model" && -n "${MODEL_LABEL[$default_model]+x}" ]]; then
+    default_model="${MODEL_LABEL[$default_model]}"
+  fi
+  MODEL_COL="невідомо →${default_model:+ $default_model}"
   LABEL_MISMATCH=1
 fi
 
