@@ -1398,7 +1398,9 @@ fi
 # значення a8_ctl_local_pubkey у group_vars — друге джерело ключа замість root-файла.
 # Вмикається, коли defaults ролі має a8_orch_user (синтетичні дерева — ні).
 if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
-  first_line() { grep -nE -- "$1" "$2" 2>/dev/null | head -n 1 | cut -d: -f1; }
+  # `|| true` до конвеєра: grep без збігу під pipefail мовчки вбив би скрипт —
+  # «рядка немає» стало б «перевірки не було» (той самий клас, що в інваріанті 2).
+  first_line() { { grep -nE -- "$1" "$2" 2>/dev/null || true; } | head -n 1 | cut -d: -f1; }
   imp_re='^[[:space:]]*(ansible\.builtin\.)?import_tasks:[[:space:]]*orchestrator-key\.yml[[:space:]]*$'
   grep -qE '^a8_ctl_pubkeys: "\{\{ \[a8_ctl_pubkey, a8_ctl_local_pubkey\] ' "$DEFAULTS_Y" ||
     violations+=("defaults/main.yml: a8_ctl_pubkeys не з [a8_ctl_pubkey, a8_ctl_local_pubkey] — ключ оркестратора на A8 не стане й не переживе відкликання (S3a)")
