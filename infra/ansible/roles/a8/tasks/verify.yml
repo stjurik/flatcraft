@@ -892,6 +892,63 @@
     success_msg: "клон {{ a8_orch_repo_dir }} — власний, orchestrator"
     quiet: true
 
+# ─── V28. Профіль, пісочниця, довіра оркестратора (S3b) ────────────────────
+# --check --host a8 від orchestrator — ТА САМА перевірка, яку крок S3c кличе перед
+# кожною сесією: накладка A8 у settings.local.json клону (пісочниця, заборони на
+# секрети, запис лише в outbox), копії хуків = main на origin. Плюс те, що інсталятор
+# не бачить: пакети пісочниці, outbox як справжня тека, запис довіри. Що пісочниця
+# СПРАВДІ відмовляє — лише проба claude -p (постановка S3b і S3f), не цей файл.
+- name: V28a — sandbox binaries are present
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/usr/bin/bwrap, /usr/bin/socat]
+  register: a8_v_sbx_bins
+
+- name: V28b — stat the orchestrator outbox
+  ansible.builtin.stat:
+    path: "{{ a8_orch_home }}/outbox"
+    follow: false
+  register: a8_v_outbox
+
+- name: V28c — read the orchestrator Claude Code config
+  ansible.builtin.slurp:
+    src: "{{ a8_orch_home }}/.claude.json"
+  register: a8_v_orch_cc
+
+- name: V28c2 — the trust flag of the orchestrator clone
+  ansible.builtin.set_fact:
+    a8_v_orch_trust: >-
+      {{ ((a8_v_orch_cc.content | b64decode | from_json).projects | default({}))
+         .get(a8_orch_repo_dir, {}).get('hasTrustDialogAccepted', 'немає') }}
+
+- name: V28d — install-orchestrator-profile.sh --check --host a8 as orchestrator
+  ansible.builtin.command:
+    argv: [bash, tools/scripts/install-orchestrator-profile.sh, --check, --host, a8]
+    chdir: "{{ a8_orch_repo_dir }}"
+  register: a8_v_orch_check
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V28e — sandbox packages, outbox, trust and the A8 profile are in place
+  ansible.builtin.assert:
+    that:
+      - a8_v_sbx_bins.results | map(attribute='stat.exists') | min
+      - a8_v_outbox.stat.exists and a8_v_outbox.stat.isdir and not a8_v_outbox.stat.islnk
+      - a8_v_outbox.stat.pw_name == a8_orch_user and a8_v_outbox.stat.mode == '0700'
+      - a8_v_orch_trust | string == 'True'
+      - a8_v_orch_check.rc == 0
+      - a8_v_orch_check.stdout is match('OK:')
+    fail_msg: >-
+      bwrap/socat={{ a8_v_sbx_bins.results | map(attribute='stat.exists') | list }};
+      outbox exists={{ a8_v_outbox.stat.exists }} islnk={{ a8_v_outbox.stat.islnk | default('—') }}
+      {{ a8_v_outbox.stat.pw_name | default('—') }} {{ a8_v_outbox.stat.mode | default('—') }};
+      довіра {{ a8_orch_repo_dir }}={{ a8_v_orch_trust }};
+      --check --host a8 rc={{ a8_v_orch_check.rc }}: {{ a8_v_orch_check.stdout }} {{ a8_v_orch_check.stderr }}
+    success_msg: "orchestrator: bwrap і socat є, outbox 0700, клон довірений, {{ a8_v_orch_check.stdout_lines | first }}"
+    quiet: true
+
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────
 - name: V15a — ask the container for claude, uv and pnpm versions
   # `pnpm --version` — не для повноти списку. Без pnpm у PATH перший же крок

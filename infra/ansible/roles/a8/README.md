@@ -457,6 +457,23 @@ restrict,command="/usr/local/bin/a8-ctl" ssh-ed25519 AAAA… a8-ctl@t470
 
 **Чого не доводить.** Що модель кроку не прочитає ключ: оркестратор як користувач його читати мусить, а межу для моделі дають deny-правила профілю і пісочниця — етап S3b. Що `orchestrator` не входить на A8 через ssh: якщо `AllowUsers` у `sshd_config` не задано, а в `~orchestrator/.ssh/authorized_keys` хтось покладе ключ — вхід можливий; роль цього файла не створює.
 
+## 7-ter. Профіль і пісочниця оркестратора (ADR-044 п.4–5, етап S3b)
+
+Межа для моделі кроку — **пісочниця Claude Code**, а не нові правила хука (рішення yurii hart-inbox #34 «1»; хук `guard-destructive.sh` заморожено, #351). Claude Code перетворює правила профілю на межу ОС для кожної команди Bash: deny `Read(…)` — заборона читання, deny `Edit(…)` — заборона запису, allow `Edit(…)` — дозвіл запису (документація Claude Code, розділ sandboxing).
+
+| Що        | Як                                                                                                                                                                                                                                              |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Профіль   | `install-orchestrator-profile.sh --host a8` від `orchestrator` у його клоні: профіль T470 + накладка `.claude/settings.orchestrator.a8.json` → `settings.local.json` клону; копії хуків — з `main` на origin у `~orchestrator/.flatcraft/hooks` |
+| Секрети   | deny `Read`/`Edit` для ключа App, логіна Claude Code, логіна agy, ключа a8-ctl; deny `Read(//proc/**)`; `cat`/`head`/`tail`/`less` цих шляхів. **`//` — абсолютний шлях**: `/шлях` у правилах Read/Edit означає шлях від кореня проєкту         |
+| Запис     | deny `Edit` на весь клон, `.claude/**` і `tools/scripts/**`; allow — лише `~/outbox/**` (тека 0700, не симлінк). Без deny на клон пісочниця за замовчуванням дала б писати в cwd                                                                |
+| Пісочниця | `enabled`, `failIfUnavailable: true` (без bwrap — відмова, а не робота без пісочниці), `allowUnsandboxedCommands: false`, `autoAllowBashIfSandboxed: false`, `excludedCommands` — рівно три двері S3b′, мережа — `github.com`, `api.github.com` |
+| Довіра    | `~orchestrator/.claude.json` створюється, якщо його немає; `a8-orch-trust` (той самий шаблон, що `a8-trust`) ставить `hasTrustDialogAccepted` для клону                                                                                         |
+| Пакети    | `bubblewrap`, `socat`                                                                                                                                                                                                                           |
+
+Інсталятор відмовляє, якщо накладка послаблює будь-що з цього, а `--check --host a8` (V28 і крок S3c перед кожною сесією) — якщо локальний файл розійшовся з профілем, зокрема блок `sandbox`.
+
+**Чого не доводить.** Що пісочниця справді відмовляє на A8: це доводить лише проба `claude -p` (постановка S3b, S3f). Чи діють ключі `sandbox` з `settings.local.json` так само, як з `--settings` (у бінарнику 2.1.336 є рядок «When managed settings or a --settings file set allowUnsandboxedCommands: false…»), — НЕ ПЕРЕВІРЕНО, питання до Архітектора. На Ubuntu 24.04 з `kernel.apparmor_restrict_unprivileged_userns=1` bwrap потребує профілю AppArmor (S3-0, M8–M9).
+
 ## 8. Змінні
 
 Усі — у [`defaults/main.yml`](defaults/main.yml), префікс `a8_`. Дефолти там **консервативні**: вони обслуговують підйом чистої машини, де ще нічого не перевірено.

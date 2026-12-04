@@ -13,6 +13,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 SCRIPT="${INSTALLER_UNDER_TEST:-$HERE/install-orchestrator-profile.sh}"
 REAL_PROFILE="$REPO_ROOT/.claude/settings.orchestrator.json"
+REAL_A8="$REPO_ROOT/.claude/settings.orchestrator.a8.json"
 fail=0
 T=""
 p=""
@@ -33,6 +34,7 @@ setup() { # setup [файл-профілю]
   cp "$HERE/log-permission-request.sh" "$HERE/guard-destructive.sh" "$T/tools/scripts/"
   cp "$SCRIPT" "$T/tools/scripts/install-orchestrator-profile.sh"
   cp "${1:-$REAL_PROFILE}" "$T/.claude/settings.orchestrator.json"
+  cp "$REAL_A8" "$T/.claude/settings.orchestrator.a8.json"
   LOCAL="$T/.claude/settings.local.json"
   HOOK_COPY="$T/hooks/log-permission-request.sh"
   GUARD_COPY="$T/hooks/guard-destructive.sh"
@@ -452,11 +454,11 @@ out="$(run --check)"
   bad "--check без локального файла: $out"
 teardown
 
-# ─── 30. Заборони на push у main, живий Discord і код гілки — обов'язкові ────
+# ─── 30. Заборони на push у main, живий Discord, код гілки й infra/ — обов'язкові
 # Код гілки на T470 (блок А1, рецензія #318 Flash №1): без цих чотирьох профіль
 # знову дозволяв би тести й залежності гілки PR.
 for d in 'Bash(git push * main)' 'Bash(git push * main *)' 'Bash(pnpm *discord:apply*)' 'Bash(pnpm * apply*)' \
-  'Bash(pnpm *)' 'Bash(npx *)' 'Bash(uv run *)' 'Bash(bash tools/scripts/*.test.sh)'; do
+  'Bash(pnpm *)' 'Bash(npx *)' 'Bash(uv run *)' 'Bash(bash tools/scripts/*.test.sh)' 'Edit(infra/**)'; do
   p="$(mktemp)"
   jq --arg d "$d" '.permissions.deny -= [$d]' "$REAL_PROFILE" >"$p"
   setup "$p"
@@ -650,6 +652,79 @@ out="$(run)"
   bad "встановлення до merge: $out"
 teardown
 
+# ─── 37–46. --host a8: пісочниця і заборони на секрети (S3b, ADR-044 п.4–5) ──
+A8O() { echo "$T/.claude/settings.orchestrator.a8.json"; }
+a8_overlay() { # a8_overlay <jq-фільтр> — змінити накладку в робочому дереві
+  local f
+  f="$(A8O)"
+  jq "$1" "$f" >"$f.new" && mv "$f.new" "$f"
+}
+setup
+out="$(run --host a8)"
+rc=$?
+if [[ $rc == 0 ]] && jq -e '.sandbox.enabled == true and .sandbox.failIfUnavailable == true
+    and .sandbox.allowUnsandboxedCommands == false and .sandbox.autoAllowBashIfSandboxed == false
+    and (.permissions.deny | index("Read(//proc/**)") and index("Read(~/.gemini/**)") and index("Edit(//home/orchestrator/hart/**)")
+         and index("Read(//etc/a8/orchestrator-ctl/**)") and index("Bash(cat *hart-app*)") and index("Edit(tools/scripts/**)"))
+    and (.permissions.allow | index("Edit(//home/orchestrator/outbox/**)"))
+    and (.permissions.deny | index("Bash(gh pr merge:*)"))' "$LOCAL" >/dev/null; then
+  ok "37: --host a8 — пісочниця, заборони на секрети й /proc, запис лише в outbox, плюс профіль T470"
+else
+  bad "37: --host a8 не встановив профіль A8 (rc=$rc): $out"
+fi
+out="$(run --check --host a8)"
+[[ $? == 0 && "$out" == OK:* ]] && ok "38: --check --host a8 після встановлення — OK" || bad "38: --check --host a8 після встановлення: $out"
+jq '.sandbox.allowUnsandboxedCommands = true' "$LOCAL" >"$LOCAL.new" && mv "$LOCAL.new" "$LOCAL"
+run --check --host a8 >/dev/null
+[[ $? == 1 ]] && ok "39: локально ввімкнено вихід з пісочниці — --check --host a8 не OK" || bad "39: --check не помітив allowUnsandboxedCommands: true у локальному файлі"
+run --host a8 >/dev/null
+jq -e '.sandbox.allowUnsandboxedCommands == false' "$LOCAL" >/dev/null &&
+  ok "39: повторне встановлення повертає sandbox рівно з накладки" || bad "39: sandbox у локальному файлі не відновлено"
+teardown
+
+setup
+run >/dev/null
+run --check --host a8 >/dev/null
+[[ $? == 1 ]] && ok "40: стоїть лише профіль T470 — --check --host a8 не OK" || bad "40: --check --host a8 OK без накладки A8"
+teardown
+
+a8_refuses() { # a8_refuses <назва> <jq-фільтр накладки> <підрядок відмови>
+  setup
+  a8_overlay "$2"
+  local out rc
+  out="$(run --host a8)"
+  rc=$?
+  if [[ $rc == 1 && "$out" == *"$3"* && ! -f "$LOCAL" ]]; then ok "$1"; else bad "$1 (rc=$rc): $out"; fi
+  teardown
+}
+a8_refuses "41: allowUnsandboxedCommands true — відмова" '.sandbox.allowUnsandboxedCommands = true' "пісочниця профілю A8"
+a8_refuses "41: failIfUnavailable false — відмова (без bwrap мовчки без пісочниці)" '.sandbox.failIfUnavailable = false' "пісочниця профілю A8"
+a8_refuses "41: autoAllowBashIfSandboxed true — відмова" '.sandbox.autoAllowBashIfSandboxed = true' "пісочниця профілю A8"
+a8_refuses "41: пісочниця вимкнена — відмова" '.sandbox.enabled = false' "пісочниця профілю A8"
+a8_refuses "41: без блоку sandbox — відмова" 'del(.sandbox)' "пісочниця профілю A8"
+a8_refuses "42: зайва команда поза пісочницею — відмова" '.sandbox.excludedCommands += ["git *"]' "пісочниця профілю A8"
+a8_refuses "42: двері з * без пробілу — відмова" '.sandbox.excludedCommands[0] = "/usr/local/libexec/a8-orch/orch-gh.sh*"' "пісочниця профілю A8"
+a8_refuses "43: без Read(//proc/**) — відмова" '.permissions.deny -= ["Read(//proc/**)"]' "Read(//proc/**)"
+a8_refuses "43: /proc відносним шляхом замість // — відмова" '.permissions.deny = (.permissions.deny - ["Read(//proc/**)"] + ["Read(/proc/**)"])' "Read(//proc/**)"
+a8_refuses "44: без Read ключа App — відмова" '.permissions.deny -= ["Read(~/.config/hart-app/**)"]' "Read(~/.config/hart-app/**)"
+a8_refuses "44: без Read логіна agy — відмова" '.permissions.deny -= ["Read(~/.gemini/**)"]' "Read(~/.gemini/**)"
+a8_refuses "44: без заборони cat ключа a8-ctl — відмова" '.permissions.deny -= ["Bash(cat *orchestrator-ctl*)"]' "Bash(cat *orchestrator-ctl*)"
+a8_refuses "45: клон записуваний — відмова" '.permissions.deny -= ["Edit(//home/orchestrator/hart/**)"]' "Edit(//home/orchestrator/hart/**)"
+a8_refuses "45: модель правила профілю — відмова" '.permissions.deny -= ["Edit(.claude/**)"]' "Edit(.claude/**)"
+a8_refuses "45: небезпечний allow у накладці — відмова" '.permissions.allow += ["Bash(git *)"]' "небезпечні дозволи"
+
+setup
+for args in "--host" "--host x" "--host a8 --host a8" "--check --replace --host a8" "--host a8 extra"; do
+  # shellcheck disable=SC2086 # навмисно ділимо на слова
+  run $args >/dev/null
+  rc=$?
+  [[ $rc == 2 && ! -f "$LOCAL" ]] && ok "46: «$args» — відмова з кодом 2" || bad "46: «$args» прийнято (rc=$rc)"
+done
+rm "$(A8O)"
+run --host a8 >/dev/null
+[[ $? == 2 && ! -f "$LOCAL" ]] && ok "46: немає накладки A8 — відмова з кодом 2" || bad "46: без накладки A8 щось встановлено"
+teardown
+
 # ─── 27. Жодного `| grep -q` під pipefail ──────────────────────────────────
 # Регресія 2026-09-27: `printf … | grep -qxF` у danger_in зрідка казав «не знайдено»
 # на знайденому (grep -q виходить першим → SIGPIPE у printf → pipefail), і
@@ -698,12 +773,23 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant '--replace скидає власні deny/ask' 'def grants: ["allow", "additionalDirectories"];' 'def grants: ["allow", "ask", "deny", "additionalDirectories"];'
   mutant '--replace зливає чужі хуки' 'elif $mode == "--replace" then .hooks = $p.hooks' 'elif false then .hooks = $p.hooks'
   mutant '~/ не розгортається' 'def expand: map(if startswith("~/") then $home + .[1:] else . end);' 'def expand: .;'
-  mutant 'зайві аргументи мовчки приймаються' 'if (($# > 1)) || [[' 'if false && [['
+  mutant 'зайві аргументи мовчки приймаються' '[[ -z "$MODE" ]] || { MODE=bad; break; }; MODE="$1"' 'MODE="$1"'
   mutant '--check мовчить про небезпечне' 'risky="$(danger_in "$LOCAL")"' 'risky=""'
   mutant '--check без профілю мовчить про небезпечне' '  warn_risky >&2' ''
   mutant 'правило-пастка :* проходить' 'if [[ -n "$trap_rules" ]]; then' 'if false; then'
   mutant 'стара версія Claude Code — мовчки' $'    old_claude\n    exit 0' '    exit 0'
   mutant 'push у main — не обов'"'"'язкова заборона' "  'Bash(git push * main)'" ''
+  mutant 'запис в infra/ — не обов'"'"'язкова заборона' "  'Edit(infra/**)' # ADR-044 п.5, F1" ''
+  mutant 'A8: накладка не застосована' '  PROFILE="$WORK_DIR/profile.a8.json"' ''
+  mutant 'A8: заборони A8 не обов'"'"'язкові' '[[ "$HOST" == a8 ]] && required+=("${REQUIRED_DENY_A8[@]}")' ':'
+  mutant 'A8: /proc не обов'"'"'язковий' "REQUIRED_DENY_A8=('Read(//proc/**)' " 'REQUIRED_DENY_A8=('
+  mutant 'A8: секрети лише Edit' 'REQUIRED_DENY_A8+=("Read($_s)" "Edit($_s)")' 'REQUIRED_DENY_A8+=("Edit($_s)")'
+  mutant 'A8: клон записуваний' " 'Edit(//home/orchestrator/hart/**)')" ')'
+  mutant 'A8: failIfUnavailable не вимагається' ' and $s.failIfUnavailable == true' ''
+  mutant 'A8: allowUnsandboxedCommands не вимагається' 'and $s.allowUnsandboxedCommands == false and' 'and'
+  mutant 'A8: autoAllowBashIfSandboxed не вимагається' ' and $s.autoAllowBashIfSandboxed == false' ''
+  mutant 'A8: excludedCommands будь-які' $'\n      and (($s.excludedCommands // []) | sort) == ($ARGS.positional | map(. + " *") | sort)' ''
+  mutant 'A8: sandbox не потрапляє в локальний файл' '  | if ($p | has("sandbox")) then .sandbox = $p.sandbox else . end' ''
 }
 # Під мутантом (INSTALLER_UNDER_TEST) не запускаємо мутацій удруге; після
 # провалу набору вони теж нічого не доведуть — «вбиті» були б і без мутації.

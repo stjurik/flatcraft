@@ -27,6 +27,17 @@
 #   tools/scripts/install-orchestrator-profile.sh             # злити
 #   tools/scripts/install-orchestrator-profile.sh --check     # лише перевірити: 0 = усе на місці
 #   tools/scripts/install-orchestrator-profile.sh --replace   # дозволи — РІВНО профіль
+#   … --host a8                                                # профіль оркестратора на A8 (S3b)
+#
+# --host a8 (ADR-044 п.4–5, постановка S3, етап S3b). На A8 профіль = профіль T470
+# + накладка `.claude/settings.orchestrator.a8.json`: заборони на секрети й /proc,
+# заборона запису в клон, запис лише в ~/outbox, і ПІСОЧНИЦЯ Claude Code — межа ОС
+# (рішення yurii hart-inbox #34 «1»), а не правила хука. Інсталятор відмовляє, якщо
+# накладка не вимикає вихід з пісочниці (allowUnsandboxedCommands), не вимагає її
+# (failIfUnavailable — інакше без bwrap команди пішли б без пісочниці мовчки), лишає
+# автодозвіл пісочниці (autoAllowBashIfSandboxed РОЗШИРЮЄ дозволи без кліку) або
+# виводить з пісочниці щось, крім дверей S3b′ (excludedCommands). Блок sandbox
+# у локальному файлі — рівно з накладки, і --check звіряє й його.
 #
 # --replace — для прибирання. Кожне «Так, більше не питати» дописує в локальний
 # файл одноразовий дозвіл на одну конкретну команду; за місяць їх набираються
@@ -40,6 +51,27 @@ ROOT="$(git rev-parse --show-toplevel)"
 PROFILE="$ROOT/.claude/settings.orchestrator.json"
 LOCAL="$ROOT/.claude/settings.local.json"
 BACKUP_DIR="${FLATCRAFT_BACKUP_DIR:-$HOME/.flatcraft-backups}"
+
+# Аргументи: щонайбільше один режим і щонайбільше один --host. Невідоме чи
+# повторене — відмова: `--replace --check` мовчки виконав би --replace (рецензія PR #141).
+MODE="" HOST=t470 host_set=0
+while (($#)); do
+  case "$1" in
+    --check | --replace) [[ -z "$MODE" ]] || { MODE=bad; break; }; MODE="$1" ;;
+    --host)
+      if ((host_set)) || [[ "${2:-}" != a8 && "${2:-}" != t470 ]]; then MODE=bad; break; fi
+      HOST="$2" host_set=1
+      shift ;;
+    *) MODE=bad; break ;;
+  esac
+  shift
+done
+if [[ "$MODE" == bad ]]; then
+  echo "використання: $(basename "$0") [--check | --replace] [--host a8|t470]" >&2
+  exit 2
+fi
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
 
 # Хуки профілю: лічильник натискань (log-permission-request.sh, подія
 # PermissionRequest) і охорона руйнівних команд (guard-destructive.sh, подія
@@ -117,6 +149,7 @@ REQUIRED_DENY=(
   'Bash(sudo:*)'
   'Edit(CLAUDE.md)'
   'Edit(.github/**)'
+  'Edit(infra/**)' # ADR-044 п.5, F1
   'Edit(packages/db/src/migrations/**)'
   'Edit(workers/cad/tests/snapshots/**)'
   'Edit(packages/cad-engine/data/bend-machine-esi.yaml)'
@@ -140,6 +173,22 @@ REQUIRED_DENY=(
   'Bash(uv run *)'
   'Bash(bash tools/scripts/*.test.sh)'
 )
+
+# Лише для --host a8 (S3b). Секрети orchestrator недосяжні для моделі кроку: Read
+# deny стає забороною читання на рівні ОС для кожної команди в пісочниці, Edit deny —
+# забороною запису. Шлях з // — абсолютний; /шлях у правилі Read/Edit означав би
+# шлях ВІД КОРЕНЯ ПРОЄКТУ (документація Claude Code), тож `Read(/proc/**)` не
+# закрив би /proc. Клон — лише читання: пісочниця за замовчуванням дає писати в
+# cwd, а модель пише лише в ~/outbox (allow у накладці).
+# shellcheck disable=SC2088 # ~ — частина правила Claude Code, не шлях для shell
+A8_SECRETS=('~/.config/hart-app/**' '~/.claude/**' '~/.claude.json' '~/.claude-oauth-token' '~/.gemini/**' '//etc/a8/orchestrator-ctl/**')
+REQUIRED_DENY_A8=('Read(//proc/**)' 'Edit(.claude/**)' 'Edit(tools/scripts/**)' 'Edit(//home/orchestrator/hart/**)')
+for _s in "${A8_SECRETS[@]}"; do REQUIRED_DENY_A8+=("Read($_s)" "Edit($_s)"); done
+for _v in cat head tail less; do
+  for _f in hart-app .claude .gemini orchestrator-ctl /proc/; do REQUIRED_DENY_A8+=("Bash($_v *$_f*)"); done
+done
+# Двері S3b′, яким потрібні секрети: лише вони йдуть поза пісочницею — рівно цей набір.
+A8_DOORS=(/usr/local/libexec/a8-orch/orch-gh.sh /usr/local/libexec/a8-orch/orch-queue.sh /usr/local/libexec/a8-orch/agy-call.sh)
 
 # Правила з `*` — лише ПЕРЕВІРЕНІ форми. Шаблон ловить відомі небезпечні форми,
 # але перелік обходів нескінченний: після DANGER_RE рецензія #141 знайшла ще
@@ -177,6 +226,7 @@ WILDCARD_OK=(
   'Bash(bash tools/scripts/check-agy-scope.sh *)'
   'Bash(tools/scripts/check-agy-scope.sh *)'
   'Bash(bash ~/.flatcraft/hooks/log-permission-request.sh --count *)'
+  'Edit(//home/orchestrator/outbox/**)' # A8: єдина тека, куди пише модель кроку (S3b)
 )
 
 # Порівняння в самому bash, без `printf … | grep -q`: grep -q виходить на першому
@@ -201,6 +251,16 @@ danger_in() { # danger_in <файл> — друкує небезпечні до�
 
 [[ -f "$PROFILE" ]] || { echo "відмова: немає $PROFILE" >&2; exit 2; }
 jq -e 'type == "object"' "$PROFILE" >/dev/null || { echo "відмова: профіль не є JSON-об'єктом" >&2; exit 2; }
+if [[ "$HOST" == a8 ]]; then
+  OVERLAY="$ROOT/.claude/settings.orchestrator.a8.json"
+  jq -e 'type == "object"' "$OVERLAY" >/dev/null 2>&1 || { echo "відмова: немає чи не JSON-об'єкт $OVERLAY" >&2; exit 2; }
+  # Списки дозволів — об'єднання; sandbox — лише з накладки.
+  jq -s '.[0] as $b | .[1] as $o | $b
+    | .permissions = reduce ((($o.permissions // {}) | keys)[]) as $k (($b.permissions // {});
+        .[$k] = ((.[$k] // []) + $o.permissions[$k] | unique))
+    | .sandbox = $o.sandbox' "$PROFILE" "$OVERLAY" >"$WORK_DIR/profile.a8.json"
+  PROFILE="$WORK_DIR/profile.a8.json"
+fi
 
 bad="$(danger_in "$PROFILE")"
 if [[ -n "$bad" ]]; then
@@ -209,12 +269,23 @@ if [[ -n "$bad" ]]; then
   exit 1
 fi
 missing=()
-for d in "${REQUIRED_DENY[@]}"; do
+required=("${REQUIRED_DENY[@]}")
+[[ "$HOST" == a8 ]] && required+=("${REQUIRED_DENY_A8[@]}")
+for d in "${required[@]}"; do
   jq -e --arg d "$d" '(.permissions.deny // []) | index($d) != null' "$PROFILE" >/dev/null || missing+=("$d")
 done
 if ((${#missing[@]})); then
   echo "відмова: у профілі бракує обов'язкових заборон — локальний файл не змінено:" >&2
   printf '  ✗ %s\n' "${missing[@]}" >&2
+  exit 1
+fi
+
+if [[ "$HOST" == a8 ]] && ! jq -e '.sandbox as $s
+    | ($s | type) == "object" and $s.enabled == true and $s.failIfUnavailable == true
+      and $s.allowUnsandboxedCommands == false and $s.autoAllowBashIfSandboxed == false
+      and (($s.excludedCommands // []) | sort) == ($ARGS.positional | map(. + " *") | sort)' \
+    "$PROFILE" --args "${A8_DOORS[@]}" >/dev/null; then
+  echo "відмова: пісочниця профілю A8 не така, як вимагає S3b — enabled і failIfUnavailable true, allowUnsandboxedCommands і autoAllowBashIfSandboxed false, excludedCommands рівно двері S3b′ — локальний файл не змінено" >&2
   exit 1
 fi
 
@@ -257,8 +328,8 @@ fi
 # Файл хука з коміту, на який зараз указує main на origin. SHA — з ls-remote
 # (відповідь самого origin); об'єкти git адресуються вмістом, тож підмінити
 # файл за справжнім SHA локально не можна.
-HOOK_WANT_DIR="$(mktemp -d)"
-trap 'rm -rf "$HOOK_WANT_DIR"' EXIT
+HOOK_WANT_DIR="$WORK_DIR/hooks"
+mkdir "$HOOK_WANT_DIR"
 authentic_hook() { # authentic_hook <шлях у репо> <куди> — файл з origin/main
   # код 1 — немає зв'язку з origin; 3 — зв'язок є, а файла на main ще немає (до merge).
   local sha
@@ -271,13 +342,6 @@ authentic_hook() { # authentic_hook <шлях у репо> <куди> — фай
 
 current='{}'
 [[ -f "$LOCAL" ]] && current="$(cat "$LOCAL")"
-MODE="${1:-}"
-# Лише один аргумент і лише відомий: `--replace --check` мовчки виконав би
-# --replace (рецензія PR #141).
-if (($# > 1)) || [[ -n "$MODE" && "$MODE" != --check && "$MODE" != --replace ]]; then
-  echo "використання: $(basename "$0") [--check | --replace]" >&2
-  exit 2
-fi
 # Злиття — об'єднання множин у кожному списку. --replace скидає до профілю все,
 # що ДАЄ права (allow, additionalDirectories, hooks: саме туди кліки «більше не
 # питати» дописують одноразові записи), а все, що ОБМЕЖУЄ (deny, ask), лишає й
@@ -298,6 +362,7 @@ merged="$(jq -s --arg mode "$MODE" --arg home "$HOME" '
            else (($l.permissions[$k] // []) + ($p.permissions[$k] // [])) end | unique) as $v
           | if $v == [] then . else .[$k] = $v end)))
   | if $mode == "--replace" then .permissions |= with_entries(select(.key as $k | (grants | index($k)) == null or ($p.permissions[$k] // null) != null)) else . end
+  | if ($p | has("sandbox")) then .sandbox = $p.sandbox else . end
   | if ($p.hooks // {}) == {} then .
     elif $mode == "--replace" then .hooks = $p.hooks
     else .hooks = reduce ($p.hooks | keys[]) as $e (($l.hooks // {});

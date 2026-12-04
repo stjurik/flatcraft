@@ -268,6 +268,68 @@
   become: true
   become_user: "{{ a8_orch_user }}"
 
+# ─── 3b. Профіль, пісочниця, довіра оркестратора (ADR-044 п.4–5, S3b) ──────
+# Межа для моделі кроку — пісочниця Claude Code (рішення yurii hart-inbox #34 «1»):
+# Read/Edit deny профілю стають забороною читання й запису на рівні ОС для кожної
+# команди. На Linux їй потрібні bubblewrap і socat (документація Claude Code).
+# Профіль ставить інсталятор із клону — той самий механізм, що на T470 (ADR-044
+# п.4); доказ — V28 у verify.yml.
+- name: Install the sandbox packages for the orchestrator
+  ansible.builtin.apt:
+    name:
+      - bubblewrap
+      - socat
+    state: present
+
+- name: Create the orchestrator outbox — the only directory the step model writes to
+  ansible.builtin.file:
+    path: "{{ a8_orch_home }}/outbox"
+    state: directory
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0700"
+    follow: false
+
+- name: Create the orchestrator Claude Code config if it is absent
+  # Без запису довіри Claude Code мовчки ігнорує allow-список (виміряно для agent,
+  # a8-ops PROGRESS §4.10). force: false — наявний файл (після логіну) не чіпаємо.
+  ansible.builtin.copy:
+    content: "{}\n"
+    dest: "{{ a8_orch_home }}/.claude.json"
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0600"
+    force: false
+
+- name: Install the trust helper for the orchestrator clone
+  # Той самий шаблон, що для agent, з іншим власником конфігу й коренем клону.
+  ansible.builtin.template:
+    src: a8-trust.py.j2
+    dest: /usr/local/bin/a8-orch-trust
+    owner: root
+    group: root
+    mode: "0755"
+  vars:
+    a8_agent_home: "{{ a8_orch_home }}"
+    a8_repo_dir: "{{ a8_orch_repo_dir }}"
+
+- name: Mark the orchestrator clone as trusted
+  ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_orch_repo_dir }}"
+  register: a8_orch_trust
+  changed_when: "'CHANGED' in a8_orch_trust.stdout"
+  when: not ansible_check_mode
+
+- name: Install the A8 orchestrator profile and hook copies
+  # Від orchestrator, у його клоні: профіль T470 + накладка A8 → settings.local.json
+  # клону, копії хуків — з main на origin у ~/.flatcraft/hooks (install-orchestrator-profile.sh).
+  ansible.builtin.command:
+    argv: [bash, tools/scripts/install-orchestrator-profile.sh, --host, a8]
+    chdir: "{{ a8_orch_repo_dir }}"
+  register: a8_orch_profile
+  changed_when: a8_orch_profile.stdout is search('Додано|Хук|Замінено')
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
 # ─── 4. Swap і swappiness (docs/19 §B.5) ───────────────────────────────────
 - name: Check if swap file exists
   ansible.builtin.stat:

@@ -1,0 +1,57 @@
+{
+  "permissions": {
+    "allow": ["Edit(//home/orchestrator/outbox/**)"],
+    "deny": [
+      "Read(~/.config/hart-app/**)",
+      "Edit(~/.config/hart-app/**)",
+      "Read(~/.claude/**)",
+      "Edit(~/.claude/**)",
+      "Read(~/.claude.json)",
+      "Edit(~/.claude.json)",
+      "Read(~/.claude-oauth-token)",
+      "Edit(~/.claude-oauth-token)",
+      "Read(~/.gemini/**)",
+      "Edit(~/.gemini/**)",
+      "Read(//etc/a8/orchestrator-ctl/**)",
+      "Edit(//etc/a8/orchestrator-ctl/**)",
+      "Read(//proc/**)",
+      "Edit(.claude/**)",
+      "Edit(tools/scripts/**)",
+      "Edit(//home/orchestrator/hart/**)",
+      "Bash(cat *hart-app*)",
+      "Bash(cat *.claude*)",
+      "Bash(cat *.gemini*)",
+      "Bash(cat *orchestrator-ctl*)",
+      "Bash(cat */proc/*)",
+      "Bash(head *hart-app*)",
+      "Bash(head *.claude*)",
+      "Bash(head *.gemini*)",
+      "Bash(head *orchestrator-ctl*)",
+      "Bash(head */proc/*)",
+      "Bash(tail *hart-app*)",
+      "Bash(tail *.claude*)",
+      "Bash(tail *.gemini*)",
+      "Bash(tail *orchestrator-ctl*)",
+      "Bash(tail */proc/*)",
+      "Bash(less *hart-app*)",
+      "Bash(less *.claude*)",
+      "Bash(less *.gemini*)",
+      "Bash(less *orchestrator-ctl*)",
+      "Bash(less */proc/*)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": false,
+    "excludedCommands": [
+      "/usr/local/libexec/a8-orch/orch-gh.sh *",
+      "/usr/local/libexec/a8-orch/orch-queue.sh *",
+      "/usr/local/libexec/a8-orch/agy-call.sh *"
+    ],
+    "network": {
+      "allowedDomains": ["github.com", "api.github.com"]
+    }
+  }
+}
