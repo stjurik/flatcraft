@@ -281,6 +281,54 @@ hart|пропуск|printf x | xargs --max-procs 2 echo
 tmp|пропуск|ln -s ~/hart-wt/tmp-x/a ~/hart-wt/tmp-x/b && rm -f ~/hart-wt/tmp-x/c
 EOF3
 
+# ─── 12. Черга A8: `ssh a8-ctl` — лише дозволені форми цілим рядком (#343) ───
+# Рецензії #343 (Hydrogen, Neon, Sonnet 5.5): хук пропускав `ssh a8-ctl requeue 1 >
+# CLAUDE.md` і `requeue $(…)` (rc=0), а allow `requeue *` бачить лише початок рядка.
+# Рядки «блок|…» / «пропуск|…» читає й probe-profile-rules.sh (справжній Claude Code).
+while IFS='|' read -r want cmd; do
+  expect "$want" "$SCRATCH" "$cmd"
+done <<'EOF'
+блок|ssh a8-ctl requeue 1 > x
+блок|ssh a8-ctl requeue $(true)
+блок|ssh a8-ctl requeue `true`
+блок|ssh a8-ctl status > x
+блок|ssh a8-ctl status | tail -n 1
+блок|ssh a8-ctl status; true
+блок|ssh a8-ctl requeue 1 && true
+блок|ssh -v a8-ctl status
+блок|bash -c "ssh a8-ctl status"
+пропуск|ssh a8-ctl status
+пропуск|ssh a8-ctl requeue 12
+EOF
+expect пропуск "$SCRATCH" 'ssh a8-ctl requeue --reset-pause worker-x-3 064'
+expect пропуск "$SCRATCH" 'ssh a8-ctl pause'
+expect пропуск "$SCRATCH" 'git commit -m "ssh a8-ctl requeue 1 > x"'
+expect пропуск "$SCRATCH" 'grep -n a8-ctl docs/x.md'
+expect блок "$SCRATCH" 'ssh a8-ctl  status'
+expect блок "$SCRATCH" $'ssh a8-ctl status\nrm -f x'
+expect блок "$SCRATCH" 'ssh a8-ctl requeue ../x'
+expect блок "$SCRATCH" 'command ssh a8-ctl requeue 1 >> x'
+expect блок "$SCRATCH" 'x=$(ssh a8-ctl status)'
+expect блок "$SCRATCH" 'ssh yurii@a8-ctl status > x'
+# enqueue: дані лише з файла в ~/hart, ~/hart-wt чи /tmp — без прихованих тек,
+# `..` і симлінків, інакше через A8 можна винести будь-який локальний файл.
+mkdir -p "$T/hart-wt/tmp-x/q" "$T/hart/.claude"
+ln -s "$T/hart/.claude" "$T/hart-wt/tmp-x/q/link"
+expect пропуск "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/task.json'
+expect пропуск "$TMPWT" 'ssh a8-ctl enqueue --urgent < q/task.json'
+expect пропуск "$SCRATCH" "ssh a8-ctl enqueue < $(python3 -c 'import tempfile,os;print(os.path.realpath(tempfile.gettempdir()))')/task.json"
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/.ssh/id.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart/.claude/settings.local.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/link/settings.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/../../.ssh/x.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < /etc/x.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/task.txt'
+expect блок - 'ssh a8-ctl enqueue < q/task.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/task.json > x'
+hook "$SCRATCH" 'ssh a8-ctl requeue 1 > x'
+grep -q 'повтори дозволеною формою' "$T/err" &&
+  ok "відмова для a8-ctl називає дозволені форми" || bad "відмова для a8-ctl без переліку форм: $(<"$T/err")"
+
 # ─── Мутанти: кожен механізм розбору тримається тестом (#216) ──────────────
 mutant_names=() mutant_from=() mutant_to=()
 mutant() { mutant_names+=("$1") mutant_from+=("$2") mutant_to+=("$3"); }
@@ -312,6 +360,13 @@ mutant 'оболонка зі stdin — пропуск (Sonnet #218, 13)' '     
 mutant '~/.flatcraft не захищено (Sonnet #218, 14)' '    if under(p, HART) or under(p, FLAT):' '    if under(p, HART):'
 mutant 'тіла heredoc — як команди (Sonnet #218, 15)' '    cmd = strip_heredocs(cmd.replace("\\\n", ""))' '    cmd = cmd.replace("\\\n", "")'
 mutant 'скорочені довгі опції — пропуск' '    return any(a.startswith("--") and len(a) > 2 and name.startswith(a.split("=", 1)[0])' '    return any(a.split("=", 1)[0] == name'
+mutant 'a8-ctl: ssh не відстежується (#343)' '        A8CTL.append(True)' '        pass'
+mutant 'a8-ctl: форми не перевіряються (#343)' $'    if A8CTL:\n        a8ctl_gate(cmd, cwd)' $'    if False:\n        a8ctl_gate(cmd, cwd)'
+mutant 'a8-ctl: збіг з початку, не цілим рядком (#343)' '    if any(f.fullmatch(c) for f in A8_FORMS):' '    if any(f.match(c) for f in A8_FORMS):'
+mutant 'a8-ctl: enqueue з будь-якого файла (#343)' '    if m and enqueue_source_ok(m.group(2), cwd):' '    if m:'
+mutant 'a8-ctl: приховані теки дозволено (#343)' '            return not any(part.startswith(".") for part in rel)' '            return True'
+mutant 'a8-ctl: симлінки дозволено (#343)' $'    if os.path.realpath(full) != full:\n        return False  # симлінк десь на шляху' $'    if False:\n        return False  # симлінк десь на шляху'
+mutant 'a8-ctl: user@a8-ctl не відстежується (#343)' ' or a.endswith("@a8-ctl")' ''
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
   M="$(mktemp -d)"

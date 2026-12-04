@@ -795,14 +795,28 @@ Claude Code — `CLAUDE_BIN=<бінарник сесії> bash tools/scripts/pro
 `a8-ro-shell`. Це новий ключ, тобто клас A — рішення yurii.
 
 **`a8-ctl` — рішення yurii (#231, план спринту #262).** Один ключ T470 → A8 з
-forced-command `a8-ctl` і трьома дієсловами: `status` (лише читання), `enqueue` (один запис
-зі stdin, невалідний — відмова), `requeue <id>…` (лише порожні гілки й чисті worktree).
+forced-command `a8-ctl` і п'ятьма дієсловами: `status` (лише читання), `enqueue` (один запис
+зі stdin, невалідний — відмова), `requeue <id>…` (лише порожні гілки й чисті worktree),
+`pause` і `resume` (їх у профілі немає — лише з кліком yurii).
 Будь-що інше через ключ — відмова, без pty і forwarding; кожен виклик — рядок у журналі на
 A8. Профіль оркестратора дозволяє **лише три точні правила** — `ssh a8-ctl status`,
 `ssh a8-ctl enqueue` і `ssh a8-ctl requeue *`, — а не довільний `ssh a8-ts` і не
 `ssh a8-ctl *` (параметр ssh перед дієсловом діяв би на T470). До 2026-12-02 правило жило
 лише в незакоміченому `.claude/settings.json` на T470 (hart-inbox #32); тепер воно в
 профілі, а накопичене прибирає `tools/scripts/t470-trim-permissions.sh` — запускає yurii.
+
+**Форми команд `a8-ctl` — лише цілим рядком** (хук `guard-destructive.sh`, рецензії #343).
+Allow-правило бачить лише початок рядка, тож перенаправлення чи підстановку після
+`requeue` тримає хук. Команда з `ssh … a8-ctl` проходить, лише якщо весь рядок — одна з форм:
+
+- `ssh a8-ctl status`;
+- `ssh a8-ctl requeue [--reset-pause] <id>…`;
+- `ssh a8-ctl enqueue [--urgent] < <файл>.json` — файл у `~/hart`, `~/hart-wt` чи `/tmp`,
+  без прихованих тек (`.claude`, `.git`…), без `..` і симлінків;
+- `ssh a8-ctl pause` / `ssh a8-ctl resume` (з кліком yurii).
+
+Без `|`, `>`, `$(…)`, `;`, `&&` і параметрів ssh: вивід `status` читаєш цілим. Відмова хука
+тут — помилка форми, а не заборона дії: повтори дозволеною формою, STOP не потрібен.
 
 ## 7. Вхідні yurii — hart-inbox
 

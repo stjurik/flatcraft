@@ -12,85 +12,99 @@
 #   1. `install-orchestrator-profile.sh --replace` — особистий `.claude/settings.local.json`
 #      стає РІВНО профілем: allow, additionalDirectories і хуки — з профілю; власні
 #      deny/ask yurii лишаються (так працює --replace; копію робить сам інсталятор);
-#   2. трекований `.claude/settings.json` — як у коміті HEAD (копія — поза репо);
+#   2. трекований `.claude/settings.json` — байт у байт як у коміті HEAD, і в робочому
+#      дереві, і в індексі (копія — поза репо);
 #   3. `install-orchestrator-profile.sh --check` — профіль на місці.
 #
 # Крок 1 іде першим навмисно: якщо інсталятор відмовить (немає зв'язку з origin,
 # небезпечний профіль), не змінено нічого, і черга A8 не губиться.
 #
-# Використання (з кореня ~/hart, на main):
+# ЩО ПЕРЕВІРЯЄ ДО БУДЬ-ЯКОЇ ЗМІНИ (рецензії #343). Скрипт виконується під uid yurii, а
+# оркестратор у `~/hart` може без кліку перемкнути гілку й закомітити (`git switch`,
+# `git commit` у профілі). Тому код, який тут виконується, мусить бути кодом main на GitHub:
+#   - дерево — саме `~/hart` (з іншого worktree скрипт обрізав би не той файл);
+#   - гілка `main`, і HEAD == `origin/main` після свіжого `git fetch`;
+#   - цей скрипт, інсталятор, профіль і хуки в робочому дереві й індексі — як у HEAD.
+#
+# Використання (з ~/hart, на main):
 #   bash tools/scripts/t470-trim-permissions.sh           # лише показати, що зміниться
 #   bash tools/scripts/t470-trim-permissions.sh --apply   # змінити (з копіями)
 #
-# Відкат: команди `cp …` друкуються наприкінці --apply.
+# Відкат: команди друкуються наприкінці --apply.
 set -euo pipefail
-
-ROOT="$(git rev-parse --show-toplevel)"
-TRACKED="$ROOT/.claude/settings.json"
-LOCAL="$ROOT/.claude/settings.local.json"
-PROFILE_PATH=".claude/settings.orchestrator.json"
-# Той самий каталог копій, що й в інсталятора: поза репозиторієм.
-BACKUP_DIR="${FLATCRAFT_BACKUP_DIR:-$HOME/.flatcraft-backups}"
-# Тест підміняє інсталятор заглушкою; у житті — файл із цього ж дерева.
-INSTALLER="${TRIM_INSTALLER:-$ROOT/tools/scripts/install-orchestrator-profile.sh}"
-# Правила черги A8, без яких оркестратор не працює (рішення yurii #231).
-A8_CTL_RULES=('Bash(ssh a8-ctl status)' 'Bash(ssh a8-ctl enqueue)' 'Bash(ssh a8-ctl requeue *)')
 
 MODE="${1:-}"
 if (($# > 1)) || [[ -n "$MODE" && "$MODE" != --apply ]]; then
   echo "використання: $(basename "$0") [--apply]" >&2
   exit 2
 fi
+die() { # die <код> <повідомлення>
+  echo "відмова: $2 — нічого не змінено" >&2
+  exit "$1"
+}
 
-# Що в git: settings.json і профіль — з коміту HEAD, а не з робочого дерева, бо саме
-# робоче дерево тут і зіпсоване.
-want_tracked="$(git -C "$ROOT" show "HEAD:.claude/settings.json" 2>/dev/null)" || {
-  echo "відмова: у коміті HEAD немає .claude/settings.json — нічого не змінено" >&2
-  exit 2
-}
-profile="$(git -C "$ROOT" show "HEAD:$PROFILE_PATH" 2>/dev/null)" || {
-  echo "відмова: у коміті HEAD немає $PROFILE_PATH — нічого не змінено" >&2
-  exit 2
-}
-for r in "${A8_CTL_RULES[@]}"; do
-  jq -e --arg r "$r" '(.permissions.allow // []) | index($r) != null' <<<"$profile" >/dev/null || {
-    echo "відмова: у профілі оркестратора на HEAD немає «$r»." >&2
-    echo "  Без нього оркестратор втратить чергу A8. Спершу оновіть main (git pull) — нічого не змінено" >&2
-    exit 2
-  }
+ROOT="$(git rev-parse --show-toplevel)" || die 2 "не git-дерево"
+# Тест задає своє «~/hart»; у житті — тека в домашньому каталозі.
+HART_DIR="${TRIM_HART_DIR:-$HOME/hart}"
+[[ "$(realpath "$ROOT")" == "$(realpath -m "$HART_DIR")" ]] ||
+  die 2 "скрипт запущено з $ROOT, а обрізати треба $HART_DIR (запускайте з нього)"
+SELF_REL="tools/scripts/t470-trim-permissions.sh"
+INSTALLER_REL="tools/scripts/install-orchestrator-profile.sh"
+[[ "$(realpath "$0")" == "$(realpath "$ROOT/$SELF_REL")" ]] ||
+  die 2 "запущено не $ROOT/$SELF_REL, а $(realpath "$0")"
+
+TRACKED_REL=".claude/settings.json"
+TRACKED="$ROOT/$TRACKED_REL"
+LOCAL="$ROOT/.claude/settings.local.json"
+PROFILE_REL=".claude/settings.orchestrator.json"
+# Той самий каталог копій, що й в інсталятора: поза репозиторієм.
+BACKUP_DIR="${FLATCRAFT_BACKUP_DIR:-$HOME/.flatcraft-backups}"
+# Тест підміняє інсталятор заглушкою; у житті — файл із цього ж дерева.
+INSTALLER="${TRIM_INSTALLER:-$ROOT/$INSTALLER_REL}"
+# Правила черги A8, без яких оркестратор не працює (рішення yurii #231).
+A8_CTL_RULES=('Bash(ssh a8-ctl status)' 'Bash(ssh a8-ctl enqueue)' 'Bash(ssh a8-ctl requeue *)')
+
+branch="$(git -C "$ROOT" symbolic-ref --short -q HEAD || true)"
+[[ "$branch" == main ]] || die 2 "у $ROOT гілка «${branch:-detached}», а треба main"
+git -C "$ROOT" fetch -q origin main || die 2 "git fetch origin main не вдався — нема з чим звірити"
+[[ "$(git -C "$ROOT" rev-parse HEAD)" == "$(git -C "$ROOT" rev-parse FETCH_HEAD)" ]] ||
+  die 2 "HEAD не збігається з origin/main — спершу git pull --ff-only"
+# Код і дані, які виконуються чи читаються далі: робоче дерево й індекс — як у HEAD.
+for f in "$SELF_REL" "$INSTALLER_REL" "$PROFILE_REL" tools/scripts/guard-destructive.sh \
+  tools/scripts/log-permission-request.sh; do
+  [[ -z "$(git -C "$ROOT" status --porcelain -- "$f")" ]] ||
+    die 2 "$f змінено відносно HEAD (git status) — запускається лише код з main"
 done
-# Робоче дерево профілю мусить збігатися з HEAD: інсталятор читає саме файл.
-if ! git -C "$ROOT" diff --quiet HEAD -- "$PROFILE_PATH"; then
-  echo "відмова: $PROFILE_PATH у робочому дереві відрізняється від HEAD — нічого не змінено" >&2
-  exit 2
-fi
 
-# Порожній чи відсутній файл читаємо як `{}`.
+want_tracked="$(git -C "$ROOT" show "HEAD:$TRACKED_REL" 2>/dev/null)" ||
+  die 2 "у коміті HEAD немає $TRACKED_REL"
+profile="$(git -C "$ROOT" show "HEAD:$PROFILE_REL" 2>/dev/null)" ||
+  die 2 "у коміті HEAD немає $PROFILE_REL"
+for r in "${A8_CTL_RULES[@]}"; do
+  jq -e --arg r "$r" '(.permissions.allow // []) | index($r) != null' <<<"$profile" >/dev/null ||
+    die 2 "у профілі оркестратора на HEAD немає «$r»; без нього оркестратор втратить чергу A8"
+done
+
+# Порожній, відсутній чи зіпсований файл читаємо як `{}` — лише для ПОКАЗУ; чи
+# відновлювати трекований файл, вирішує git, а не нормалізований JSON.
 read_json() { # read_json <файл>
-  if [[ -s "$1" ]]; then cat "$1"; else echo '{}'; fi
+  if [[ -s "$1" ]] && jq -e 'type == "object"' "$1" >/dev/null 2>&1; then cat "$1"; else echo '{}'; fi
 }
 cur_tracked="$(read_json "$TRACKED")"
 cur_local="$(read_json "$LOCAL")"
-jq -e 'type == "object"' <<<"$cur_tracked" >/dev/null 2>&1 || {
-  echo "відмова: $TRACKED — не JSON-об'єкт; нічого не змінено" >&2
-  exit 2
-}
-jq -e 'type == "object"' <<<"$cur_local" >/dev/null 2>&1 || {
-  echo "відмова: $LOCAL — не JSON-об'єкт; нічого не змінено" >&2
-  exit 2
-}
-
-# Різниця множин allow: «було мінус стане».
-minus() { # minus <json-a> <json-b> — allow з a, яких немає в b, по рядку
-  jq -rn --argjson a "$1" --argjson b "$2" \
-    '((($a.permissions.allow // []) - ($b.permissions.allow // [])) | unique)[]'
-}
-tracked_gone="$(minus "$cur_tracked" "$want_tracked")"
+if [[ -s "$LOCAL" ]] && ! jq -e 'type == "object"' "$LOCAL" >/dev/null 2>&1; then
+  die 2 "$LOCAL — не JSON-об'єкт"
+fi
+# Робоче дерево й індекс — байт у байт як HEAD? (відсутній, порожній, переформатований
+# чи проіндексований файл — НЕ «той самий», рецензії #343).
 tracked_same=0
-[[ "$(jq -S . <<<"$cur_tracked")" == "$(jq -S . <<<"$want_tracked")" ]] && tracked_same=1
-local_gone="$(minus "$cur_local" "$profile")"
-local_new="$(minus "$profile" "$cur_local")"
+[[ -z "$(git -C "$ROOT" status --porcelain -- "$TRACKED_REL")" ]] && tracked_same=1
 
+# Різниця множин списку `permissions.<ключ>`: «було мінус стане».
+minus() { # minus <json-a> <json-b> <ключ>
+  jq -rn --argjson a "$1" --argjson b "$2" --arg k "$3" \
+    '((($a.permissions[$k] // []) - ($b.permissions[$k] // [])) | unique)[]'
+}
 list() { # list <рядки> — маркований перелік або «—»
   if [[ -n "$1" ]]; then sed 's/^/     • /' <<<"$1"; else echo "     —"; fi
 }
@@ -100,20 +114,33 @@ count() { # count <рядки>
 
 echo "1. Особистий .claude/settings.local.json → рівно профіль оркестратора"
 echo "   (allow, additionalDirectories і хуки — з профілю; ваші deny/ask лишаються)."
-echo "   Прибирається дозволів: $(count "$local_gone")"
-list "$local_gone"
-echo "   Додається з профілю: $(count "$local_new")"
-list "$local_new"
+for k in allow additionalDirectories; do
+  gone="$(minus "$cur_local" "$profile" "$k")"
+  new="$(minus "$profile" "$cur_local" "$k")"
+  echo "   $k — прибирається: $(count "$gone")"
+  list "$gone"
+  echo "   $k — додається з профілю: $(count "$new")"
+  list "$new"
+done
 echo
-echo "2. Трекований .claude/settings.json → як у git (коміт HEAD)."
+echo "2. Трекований .claude/settings.json → байт у байт як у git (коміт HEAD)."
 if ((tracked_same)); then
   echo "   Уже як у git — без змін."
 else
-  echo "   Прибирається дозволів: $(count "$tracked_gone")"
-  list "$tracked_gone"
-  other="$(jq -rn --argjson a "$cur_tracked" --argjson b "$want_tracked" \
+  want_json="$want_tracked"
+  jq -e 'type == "object"' <<<"$want_json" >/dev/null 2>&1 || want_json='{}'
+  for k in allow deny ask additionalDirectories; do
+    gone="$(minus "$cur_tracked" "$want_json" "$k")"
+    [[ -z "$gone" && "$k" != allow ]] && continue
+    echo "   $k — прибирається: $(count "$gone")"
+    list "$gone"
+  done
+  other="$(jq -rn --argjson a "$cur_tracked" --argjson b "$want_json" \
     '[$a | keys[] | select(. != "permissions" and ($a[.] != $b[.]))] | join(", ")')"
   [[ -z "$other" ]] || echo "   Інші ключі, що повертаються до git: $other"
+  [[ -e "$TRACKED" ]] || echo "   Файла немає — буде відновлено з git."
+  git -C "$ROOT" diff --cached --quiet -- "$TRACKED_REL" ||
+    echo "   Правку проіндексовано (git add) — індекс теж повернеться до HEAD."
 fi
 echo
 
@@ -124,7 +151,7 @@ fi
 
 # ── --apply ──────────────────────────────────────────────────────────────────
 umask 077
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$BACKUP_DIR" || die 1 "не вдалося створити $BACKUP_DIR"
 stamp="$(date +%Y%m%dT%H%M%S)"
 
 # Крок 1 — інсталятор. Він сам робить копію локального файла і сам відмовляє, не
@@ -134,24 +161,33 @@ if ! bash "$INSTALLER" --replace; then
   exit 1
 fi
 
-# Крок 2 — трекований файл. Копія поза репо, запис через тимчасовий файл.
+# Крок 2 — трекований файл. Копія поза репо (одразу з правами 600), запис через
+# тимчасовий файл, який прибирається за будь-якого виходу.
 tracked_backup=""
 if ((!tracked_same)); then
   if [[ -e "$TRACKED" ]]; then
     tracked_backup="$BACKUP_DIR/settings.json.$stamp.json"
-    cp -p "$TRACKED" "$tracked_backup"
-    chmod 600 "$tracked_backup"
+    install -m 600 "$TRACKED" "$tracked_backup" ||
+      { echo "НЕ ВДАЛОСЯ: копія $TRACKED → $tracked_backup; settings.json не змінено" >&2; exit 1; }
   fi
+  # Проіндексована версія може відрізнятися від робочої — її теж у копію.
+  if ! git -C "$ROOT" diff --cached --quiet -- "$TRACKED_REL"; then
+    git -C "$ROOT" show ":$TRACKED_REL" >"$BACKUP_DIR/settings.json.$stamp.staged.json" 2>/dev/null || true
+  fi
+  trap 'rm -f "$TRACKED.tmp"' EXIT
   # Байти — прямо з git, а не через змінну: $(…) зрізає кінцеві переводи рядка.
-  git -C "$ROOT" show "HEAD:.claude/settings.json" >"$TRACKED.tmp"
+  git -C "$ROOT" show "HEAD:$TRACKED_REL" >"$TRACKED.tmp" ||
+    { echo "НЕ ВДАЛОСЯ: git show HEAD:$TRACKED_REL; settings.json не змінено" >&2; exit 1; }
   mv "$TRACKED.tmp" "$TRACKED"
+  # Проіндексована правка лишилася б в індексі: повертаємо індекс цього файла до HEAD.
+  git -C "$ROOT" reset -q -- "$TRACKED_REL"
 fi
 
 # Крок 3 — перевірка.
 echo
 rc=0
 bash "$INSTALLER" --check || rc=$?
-if [[ -n "$(git -C "$ROOT" status --porcelain -- .claude/settings.json)" ]]; then
+if [[ -n "$(git -C "$ROOT" status --porcelain -- "$TRACKED_REL")" ]]; then
   echo "НЕ ВДАЛОСЯ: .claude/settings.json і далі відрізняється від git" >&2
   rc=1
 fi

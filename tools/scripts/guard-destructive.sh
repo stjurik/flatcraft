@@ -76,6 +76,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 
 HOME = os.path.realpath(os.path.expanduser("~"))
 HART = os.path.realpath(os.path.join(HOME, "hart"))
@@ -104,10 +105,30 @@ WRAPPERS = {
 }
 TAINT = []  # шляхи, створені чи переміщені `ln`/`mv` у цій самій команді
 SHELL_ENV = {}  # GIT_DIR / GIT_WORK_TREE, присвоєні будь-де в команді
+A8CTL = []  # непорожній, якщо десь у команді є `ssh … a8-ctl` (перевірка — у main)
 
 
 class Block(Exception):
     pass
+
+
+class A8Block(Exception):
+    pass
+
+
+# Черга A8 (hart-inbox #32, рецензії #343). Профіль дозволяє `ssh a8-ctl …` без кліку,
+# а allow-правило Claude Code бачить лише початок рядка: до `requeue *` можна дописати
+# перенаправлення в локальний файл чи підстановку, що виконається на T470 до ssh.
+# Тому команда з `ssh … a8-ctl` проходить, лише якщо ВЕСЬ рядок — одна з форм нижче,
+# дослівно, з одинарними пробілами. Будь-що інше (конвеєр, `>`, `$(…)`, `;`, параметр
+# ssh, другий рядок) — блок. `pause`/`resume` у профілі немає (потрібен клік yurii),
+# але форма та сама, щоб клік не впирався в хук.
+A8_ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+A8_FORMS = [
+    re.compile(r"ssh a8-ctl (status|pause|resume)"),
+    re.compile(rf"ssh a8-ctl requeue( --reset-pause)?( {A8_ID})+"),
+]
+A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.json)")
 
 
 def literal(word):
@@ -640,6 +661,8 @@ def segment(tokens, cwds, depth):
         return chdir(cwds, dest[0])
     if prog == "popd":
         return [None]
+    if prog == "ssh" and any(a == "a8-ctl" or a.endswith("@a8-ctl") for a in args):
+        A8CTL.append(True)
     if prog in ("ln", "mv"):
         TAINT.extend(resolve(a, c) for a in args if not a.startswith("-") for c in cwds)
     elif prog in SHELLS:
@@ -688,6 +711,37 @@ def run(segs, cwds, depth):
         prev = sep
 
 
+def enqueue_source_ok(path, cwd):
+    """Файл для `enqueue < файл`: у ~/hart, ~/hart-wt чи системній тимчасовій теці,
+    без прихованих тек (`.claude`, `.git`, `.ssh`…), без `..` і без симлінків на шляху —
+    інакше через A8 можна винести будь-який локальний файл."""
+    if ".." in path.split("/") or (path.startswith("~") and not path.startswith("~/")):
+        return False
+    full = os.path.join(HOME, path[2:]) if path.startswith("~/") else path
+    if not os.path.isabs(full):
+        if cwd is None:
+            return False
+        full = os.path.join(cwd, full)
+    full = os.path.normpath(full)
+    if os.path.realpath(full) != full:
+        return False  # симлінк десь на шляху
+    for root in (HART, WT, os.path.realpath(tempfile.gettempdir())):
+        if under(full, root) and full != root:
+            rel = os.path.relpath(full, root).split(os.sep)
+            return not any(part.startswith(".") for part in rel)
+    return False
+
+
+def a8ctl_gate(cmd, cwd):
+    c = cmd.strip()
+    if any(f.fullmatch(c) for f in A8_FORMS):
+        return
+    m = A8_ENQUEUE.fullmatch(c)
+    if m and enqueue_source_ok(m.group(2), cwd):
+        return
+    raise A8Block(c)
+
+
 def check(cmd, cwds, depth=0):
     if depth > 8:
         raise Block("занадто глибока вкладеність")
@@ -709,7 +763,10 @@ def main():
     if not isinstance(cmd, str):
         raise Block("у події немає tool_input.command")
     cwd = ev.get("cwd")
-    check(cmd, [os.path.normpath(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None])
+    cwd = os.path.normpath(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None
+    check(cmd, [cwd])
+    if A8CTL:
+        a8ctl_gate(cmd, cwd)
 
 
 try:
@@ -719,6 +776,17 @@ except Block as e:
         f"guard-destructive: заблоковано — {e}. Захищені ~/hart і постійні worktree "
         "~/hart-wt/<гілка>; руйнівні команди дозволені лише в ~/hart-wt/tmp-*. "
         "Відмова → STOP і звіт, не інша форма команди (orchestrator-autonomy.md §6, #216).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+except A8Block:
+    print(
+        "guard-destructive: заблоковано — команда з `ssh a8-ctl` не в дозволеній формі. "
+        "Дозволено лише цілим рядком: `ssh a8-ctl status`, `ssh a8-ctl requeue "
+        "[--reset-pause] <id>…`, `ssh a8-ctl enqueue [--urgent] < <файл>.json` (файл у "
+        "~/hart, ~/hart-wt чи /tmp, без прихованих тек і симлінків), `ssh a8-ctl "
+        "pause|resume`. Без `|`, `>`, `$(…)`, `;`, `&&`: вивід читай як є. Це помилка "
+        "форми, а не заборона дії — повтори дозволеною формою (hart-inbox #32).",
         file=sys.stderr,
     )
     sys.exit(2)
