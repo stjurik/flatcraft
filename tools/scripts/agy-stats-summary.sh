@@ -45,6 +45,11 @@ source "$LIB"
 
 FILE="${1:-$(git rev-parse --show-toplevel)/$JOURNAL}"
 WINDOW_START="${AGY_WINDOW_START:-2026-09-15}"
+# Іспит «з нуля» для окремої моделі — власний старт вікна (CLAUDE.md §0 п.2). Модель → дата;
+# решта моделей — WINDOW_START. Hydrogen і Neon — рішення yurii 2026-12-02 (hart-inbox #31):
+# іспит з нуля від цієї дати, тіньові виклики Neon за #27 (з 19.11) у вікно не входять.
+# Змінна AGY_MODEL_WINDOW_STARTS («модель=дата;модель=дата») — лише для тесту.
+MODEL_WINDOW_STARTS="${AGY_MODEL_WINDOW_STARTS:-Gemini 4 Hydrogen (High)=2026-12-02;Gemini 4 Neon (Medium)=2026-12-02}"
 [[ -f "$FILE" ]] || {
   echo "немає журналу: $FILE" >&2
   exit 2
@@ -57,8 +62,15 @@ echo "| ------ | --------------- | ------- | ----------- | ------ | ------- | --
 # вихід 2). `\|` у клітинці вже
 # замінено на \x1f, а рядок, де клітинок не стільки, скільки в шапці (неекранований «|»
 # зсуває колонки — рецензія Claude Opus 4.6, 2026-09-24), там же відмовлено: вихід 3.
-journal_rows "$FILE" | awk -F'|' -v ws="$WINDOW_START" '
+journal_rows "$FILE" | awk -F'|' -v ws="$WINDOW_START" -v mws="$MODEL_WINDOW_STARTS" '
   function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+  BEGIN {
+    nm = split(mws, pairs, ";")
+    for (i = 1; i <= nm; i++) {
+      eq = index(pairs[i], "=")
+      if (eq > 1) mstart[trim(substr(pairs[i], 1, eq - 1))] = trim(substr(pairs[i], eq + 1))
+    }
+  }
   /^\| [0-9]{4}-[0-9]{2}-[0-9]{2} / {
     date = trim($2); model = trim($4); fab = trim($8)
     # Число вигадок — перше **N** у клітинці або число на її початку (без
@@ -89,7 +101,7 @@ journal_rows "$FILE" | awk -F'|' -v ws="$WINDOW_START" '
     }
     if (!(model in total)) order[++n] = model
     total[model]++
-    if (date < ws) next
+    if (date < ((model in mstart) ? mstart[model] : ws)) next
     # Маркер — лише ПОВНА фраза і лише в колонці вигадок, де її ставить
     # журнал. Слова «не зараховано» в описі задачі (рецензія Gemini 2026-09-23)
     # чи у вільному тексті тієї ж колонки («не зараховано вигадкою», справжній
