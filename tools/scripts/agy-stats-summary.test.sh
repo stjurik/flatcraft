@@ -97,6 +97,49 @@ else
   bad "Model A (2 виклики) має вердикт «рано судити»: '$a'"
 fi
 
+# Іспит «з нуля» для окремої моделі (рішення yurii 2026-12-02, Neon): виклики до її власної
+# дати старту — у «усього», але не у вікні; інші моделі — від спільної дати.
+{
+  head -4 "$T/stats.md"
+  echo "| 2026-11-20 | g1 тінь | Model G | ok | так | 1/0 | **1** — до старту G |"
+  echo "| 2026-11-21 | g2 тінь | Model G | ok | так | 1/0 | **1** — до старту G |"
+  echo "| 2026-12-02 | g3 | Model G | ok | так | 1/0 | **0** — чисто |"
+  echo "| 2026-11-20 | h1 | Model H | ok | так | 1/0 | **1** — у спільному вікні |"
+} >"$T/permodel.md"
+pm="$(AGY_MODEL_WINDOW_STARTS='Model G=2026-12-02' bash "$SCRIPT" "$T/permodel.md" 2>&1)"
+g="$(grep -F '| Model G |' <<<"$pm")"
+h="$(grep -F '| Model H |' <<<"$pm")"
+if [[ "$g" == *"| Model G | 3 | 1 | 0 | 0% | 0 |"* && "$h" == *"| Model H | 1 | 1 | 1 | 100% | 1 |"* ]]; then
+  ok "власна дата старту моделі: G рахується з 2026-12-02 (1 у вікні, 0 вигадок), H — від спільної дати"
+else
+  bad "старт вікна для окремої моделі не діє: G='$g' H='$h'"
+fi
+dflt="$(bash "$SCRIPT" "$T/permodel.md" 2>&1 | grep -F '| Model G |')"
+if [[ "$dflt" == *"| Model G | 3 | 3 | 2 |"* ]]; then
+  ok "без запису для моделі — спільна дата (G: 3 у вікні)"
+else
+  bad "спільна дата для моделі без власного старту не діє: '$dflt'"
+fi
+
+# Дефолт без змінної: Hydrogen і Neon — з 2026-12-02 (рішення yurii, hart-inbox #31; тінь
+# Neon до цієї дати в іспит не входить). Neon стоїть ДРУГИМ у переліку — так тест ловить і
+# неправильний роздільник, і межу: виклик саме 2026-12-02 — уже у вікні (рецензія #342).
+{
+  head -4 "$T/stats.md"
+  echo "| 2026-11-25 | n1 тінь | Gemini 4 Neon (Medium) | ok | так | 1/0 | **1** — тінь |"
+  echo "| 2026-12-02 | n2 | Gemini 4 Neon (Medium) | ok | так | 1/0 | **0** — чисто |"
+  echo "| 2026-12-01 | y1 | Gemini 4 Hydrogen (High) | ok | так | 1/0 | **1** — до старту |"
+  echo "| 2026-12-02 | y2 | Gemini 4 Hydrogen (High) | ok | так | 1/0 | **0** — чисто |"
+} >"$T/defaultwin.md"
+dw="$(bash "$SCRIPT" "$T/defaultwin.md" 2>&1)"
+nn="$(grep -F '| Gemini 4 Neon (Medium) |' <<<"$dw")"
+hy="$(grep -F '| Gemini 4 Hydrogen (High) |' <<<"$dw")"
+if [[ "$nn" == *"| Gemini 4 Neon (Medium) | 2 | 1 | 0 | 0% | 0 |"* && "$hy" == *"| Gemini 4 Hydrogen (High) | 2 | 1 | 0 | 0% | 0 |"* ]]; then
+  ok "дефолт: Neon і Hydrogen — з 2026-12-02 (тінь і ранні виклики — лише в «усього»)"
+else
+  bad "дефолтні дати старту не діють: Neon='$nn' Hydrogen='$hy'"
+fi
+
 # Межа саме 10, а не «скільки-небудь»: 9 викликів, усі з вигадками, — ще
 # рано. Без цього випадку поріг 5 замість 10 проходив набір (мутація M5).
 {
@@ -608,6 +651,9 @@ if [[ -z "${AGY_STATS_SUMMARY_UNDER_TEST:-}" && $fail == 0 ]]; then
     mutate "зсунутий рядок рахується" 'END { if (bad) exit 3 }' 'END { }' lib
     mutate "\\| не екранується" '{ gsub(/\\\|/, "\037") }' '{ }' lib
     mutate "читаються будь-які файли теки" "-maxdepth 1 -type f -name '*.md'" "-type f" lib
+    mutate "дефолту дат старту немає" '${AGY_MODEL_WINDOW_STARTS:-Gemini 4 Hydrogen (High)=2026-12-02;Gemini 4 Neon (Medium)=2026-12-02}' '${AGY_MODEL_WINDOW_STARTS:-}'
+    mutate "роздільник дат старту — кома" 'nm = split(mws, pairs, ";")' 'nm = split(mws, pairs, ",")'
+    mutate "день старту — ще не у вікні" 'if (date < ((model in mstart) ? mstart[model] : ws)) next' 'if (date <= ((model in mstart) ? mstart[model] : ws)) next'
     mutate "лише архів, без journal_rows" 'journal_rows "$FILE" | awk' "sed 's/\\\\|/\\x1f/g' \"\$FILE\" | awk"
   }
   rm -rf "$M"
