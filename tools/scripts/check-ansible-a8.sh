@@ -1279,8 +1279,10 @@ if role_installs a8-tick.sh.j2; then
   # `.git/config`, `a8-git-lib.sh`, `hgit`, `GIT_*` не рахуються. git у контейнері
   # (через a8-run-agent чи docker run/exec) — виняток: це робота агента, не хоста.
   # Другий виняток (S3a, ADR-044 п.2) — власний клон оркестратора: задача з
-  # `become_user: "{{ a8_orch_user }}"`, що не згадує жодної теки агента
-  # (a8_repo_dir, a8_worktrees_dir, a8_agent_*, /home/agent). Загроза 16 — git на
+  # `become: true` І `become_user: "{{ a8_orch_user }}"` (без become: true задача йде
+  # від root — рецензія #354, п.3), що не згадує жодної теки агента (a8_repo_dir,
+  # a8_worktrees_dir, a8_logs_dir, a8_queue_dir, a8_container_home, a8_agent_*,
+  # /home/agent). Загроза 16 — git на
   # хості виконує підкладене контейнером у клоні агента; у клон orchestrator
   # (тека 0700) контейнер не дістає. Модуль git виняток не покриває.
   for tf in "$TASKS"/*.yml; do
@@ -1290,7 +1292,7 @@ if role_installs a8-tick.sh.j2; then
       violations+=("задачі ролі: git на хості поза hgit (#291, #302 E): ${tf#"$ROOT"/}:$hit")
     done < <(strip_comments "$tf" | awk -F'\t' '
       function flush(   n, i, t, toks) {
-        if (blk != "" && (runs || gitmod) && !incont && !(orch && !agentref && !gitmod)) {
+        if (blk != "" && (runs || gitmod) && !incont && !(orch && becomes && !agentref && !gitmod)) {
           if (gitmod) print gitline ": модуль git"
           n = split(code, toks, /[[:space:]"'"'"'\[\],;&|(){}=]+/)
           for (i = 1; i <= n; i++) {
@@ -1298,7 +1300,7 @@ if role_installs a8-tick.sh.j2; then
             if (t == "git") { print first ": " substr(firstcode, 1, 80); break }
           }
         }
-        blk = ""; code = ""; runs = 0; gitmod = 0; incont = 0; orch = 0; agentref = 0; first = ""; firstcode = ""
+        blk = ""; code = ""; runs = 0; gitmod = 0; incont = 0; orch = 0; becomes = 0; agentref = 0; first = ""; firstcode = ""
       }
       { ln = $1; c = $2 }
       # Межа задачі — `- name:` на будь-якому рівні (вкладені задачі block/always
@@ -1310,7 +1312,8 @@ if role_installs a8-tick.sh.j2; then
       c ~ /^[[:space:]]*(ansible\.builtin\.)?git:[[:space:]]*$/ { gitmod = 1; gitline = ln }
       c ~ /a8-run-agent|docker[[:space:]]+(run|exec)/ { incont = 1 }
       c ~ /^[[:space:]]*become_user:[[:space:]]*"\{\{ a8_orch_user \}\}"[[:space:]]*$/ { orch = 1 }
-      c ~ /a8_repo_dir|a8_worktrees_dir|a8_agent_|\/home\/agent/ { agentref = 1 }
+      c ~ /^[[:space:]]*become:[[:space:]]*(true|yes)[[:space:]]*$/ { becomes = 1 }
+      c ~ /a8_repo_dir|a8_worktrees_dir|a8_logs_dir|a8_queue_dir|a8_container_home|a8_agent_|\/home\/agent/ { agentref = 1 }
       { code = code " " c; if (c ~ /(^|[^A-Za-z0-9_.\/-])(\/[^[:space:]]*\/)?git([^A-Za-z0-9_.-]|$)/ && first == "") { first = ln; firstcode = c } }
       END { flush() }')
   done
@@ -1406,7 +1409,13 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
     violations+=("defaults/main.yml: a8_ctl_pubkeys не з [a8_ctl_pubkey, a8_ctl_local_pubkey] — ключ оркестратора на A8 не стане й не переживе відкликання (S3a)")
   grep -qE '^[[:space:]]+a8_ctl_local_pubkey:[[:space:]]*"\{\{ a8_orch_ctl_pub\.content \| b64decode \| trim \}\}"' "$TASKS/orchestrator-key.yml" 2>/dev/null ||
     violations+=("tasks/orchestrator-key.yml: немає set_fact a8_ctl_local_pubkey з root-файла .pub — ключ оркестратора нема звідки взяти (S3a)")
-  gen="$(first_line 'creates:[[:space:]]*"\{\{ a8_orch_ctl_dir \}\}/id_ed25519"' "$TASKS/main.yml")"
+  # Джерело set_fact — slurp; рівно один slurp у файлі, і саме з root-теки ключа
+  # (рецензія #354, п.2: перевірка лише set_fact пропускала slurp з ~orchestrator).
+  slurps="$(strip_comments "$TASKS/orchestrator-key.yml" 2>/dev/null | cut -f2- | grep -cE '^[[:space:]]+(ansible\.builtin\.)?slurp:' || true)"
+  srcs="$(strip_comments "$TASKS/orchestrator-key.yml" 2>/dev/null | cut -f2- | grep -E '^[[:space:]]+src:' || true)"
+  [[ "$slurps" == 1 && "$srcs" =~ ^[[:space:]]+src:[[:space:]]*\"\{\{\ a8_orch_ctl_dir\ \}\}/id_ed25519\.pub\"[[:space:]]*$ ]] ||
+    violations+=("tasks/orchestrator-key.yml: ключ читається не одним slurp з \"{{ a8_orch_ctl_dir }}/id_ed25519.pub\" — джерело ключа оркестратора не root-файл (S3a)")
+  gen="$(first_line '^[[:space:]]+creates:[[:space:]]*"\{\{ a8_orch_ctl_dir \}\}/id_ed25519"' "$TASKS/main.yml")"
   imp="$(first_line "$imp_re" "$TASKS/main.yml")"
   fmt="$(first_line '^- name: Check the a8-ctl public key format' "$TASKS/main.yml")"
   rev="$(first_line '^- name: Revoke a8-ctl key lines' "$TASKS/main.yml")"

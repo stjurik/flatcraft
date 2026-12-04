@@ -2066,20 +2066,25 @@ DEF_T="infra/ansible/roles/a8/defaults/main.yml"
 OKEY_T="infra/ansible/roles/a8/tasks/orchestrator-key.yml"
 CLONE_OK='      - "{{ a8_orch_repo_dir }}"
     creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
   become: true
   become_user: "{{ a8_orch_user }}"'
 mut16 "S3a: клон orchestrator без become_user" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_orch_repo_dir }}"
-    creates: "{{ a8_orch_repo_dir }}/.git"' "git на хості поза hgit (#291, #302 E)"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"' "git на хості поза hgit (#291, #302 E)"
 mut16 "S3a: клон від orchestrator, але в теку агента" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_repo_dir }}"
     creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
   become: true
   become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
 mut16 "S3a: від orchestrator — у /home/agent" "$TASKS_M" "$CLONE_OK" '      - /home/agent/x
     creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
   become: true
   become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
 mut16 "S3a: become_user agent замість orchestrator" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_orch_repo_dir }}"
     creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
   become: true
   become_user: "{{ a8_agent_user }}"' "git на хості поза hgit (#291, #302 E)"
 mut16 "S3a: модуль git від orchestrator" "$TASKS_M" '  ansible.builtin.command:
@@ -2091,9 +2096,34 @@ mut16 "S3a: модуль git від orchestrator" "$TASKS_M" '  ansible.builtin.
       - --quiet
       - "{{ a8_orch_repo_url }}"
       - "{{ a8_orch_repo_dir }}"
-    creates: "{{ a8_orch_repo_dir }}/.git"' '  ansible.builtin.git:
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"' '  ansible.builtin.git:
     repo: "{{ a8_orch_repo_url }}"
     dest: "{{ a8_orch_repo_dir }}"' "модуль git"
+mut16 "S3a: become_user orchestrator без become: true (git від root)" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: become: false з become_user orchestrator" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: false
+  become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: від orchestrator — у теку журналів агента" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_logs_dir }}/x"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: true
+  become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: slurp ключа з теки orchestrator" "$OKEY_T" '    src: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"' \
+  '    src: "{{ a8_orch_home }}/.ssh/id_ed25519.pub"' "джерело ключа оркестратора не root-файл"
+mut16 "S3a: другий slurp перекриває перший" "$OKEY_T" '  register: a8_orch_ctl_pub
+' '  register: a8_orch_ctl_pub
+
+- name: second
+  ansible.builtin.slurp:
+    src: /home/orchestrator/k.pub
+  register: a8_orch_ctl_pub
+' "джерело ключа оркестратора не root-файл"
 mut16 "S3a: a8_ctl_pubkeys без локального ключа" "$DEF_T" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey, a8_ctl_local_pubkey] | map('trim') | select | list }}\"" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey] | map('trim') | select | list }}\"" "a8_ctl_pubkeys не з [a8_ctl_pubkey, a8_ctl_local_pubkey]"

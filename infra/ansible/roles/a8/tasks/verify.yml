@@ -741,7 +741,8 @@
 
 - name: V22j — ssh doors — sshd lets the admin and the agent in, agent keys are exactly a8-ctl
   ansible.builtin.command:
-    argv: "{{ ['/usr/local/lib/a8/a8-ssh-doors.sh', '--agent', a8_agent_user, '--admin', a8_v_admin]
+    argv:
+      "{{ ['/usr/local/lib/a8/a8-ssh-doors.sh', '--agent', a8_agent_user, '--admin', a8_v_admin, '--closed', a8_orch_user]
       + (a8_ctl_pubkeys | map('regex_replace', '^', '--key=') | list) }}"
   register: a8_v_doors
   changed_when: false
@@ -769,17 +770,19 @@
   loop:
     - [id, -nG, "{{ a8_orch_user }}"]
     - [sudo, -n, -l, -U, "{{ a8_orch_user }}"]
+    - [id, -u, "{{ a8_orch_user }}"]
   register: a8_v_orch_ids
   changed_when: false
   failed_when: false
 
-- name: V27b — orchestrator is outside docker, sudo and agent groups, sudo refuses
+- name: V27b — orchestrator has exactly its own group, a non-root uid, and sudo refuses
+  # Рівно одна група — власна: не лише docker/sudo/agent, а й adm, lxd, shadow, root…
+  # (рецензія #354, п.4).
   ansible.builtin.assert:
     that:
       - a8_v_orch_ids.results[0].rc == 0
-      - "'docker' not in a8_v_orch_ids.results[0].stdout.split()"
-      - "'sudo' not in a8_v_orch_ids.results[0].stdout.split()"
-      - "a8_agent_user not in a8_v_orch_ids.results[0].stdout.split()"
+      - a8_v_orch_ids.results[0].stdout.split() == [a8_orch_user]
+      - a8_v_orch_ids.results[2].stdout | int != 0
       - "'is not allowed to run sudo' in a8_v_orch_ids.results[1].stdout"
     fail_msg: >-
       {{ a8_orch_user }}: групи «{{ a8_v_orch_ids.results[0].stdout }}» (rc={{ a8_v_orch_ids.results[0].rc }}),
@@ -876,20 +879,34 @@
     success_msg: "orchestrator: /home/agent — відмова, тека ключа — відмова, двері: status 0, «status; id» 126"
     quiet: true
 
-- name: V27h — the orchestrator clone exists and is its own
+- name: V27h — the orchestrator clone and its .git exist and are its own
   ansible.builtin.stat:
-    path: "{{ a8_orch_repo_dir }}/.git"
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ a8_orch_repo_dir }}"
+    - "{{ a8_orch_repo_dir }}/.git"
   register: a8_v_orch_clone
 
-- name: V27i — orchestrator clone belongs to orchestrator
+- name: V27h2 — read the clone's git config (origin)
+  ansible.builtin.slurp:
+    src: "{{ a8_orch_repo_dir }}/.git/config"
+  register: a8_v_orch_gitcfg
+
+- name: V27i — orchestrator clone belongs to orchestrator and comes from the public repository
+  # Не симлінк ні тека, ні .git; origin — a8_orch_repo_url, а не, скажімо, клон агента
+  # (рецензія #354, п.5).
   ansible.builtin.assert:
     that:
-      - a8_v_orch_clone.stat.exists
-      - a8_v_orch_clone.stat.isdir
-      - not a8_v_orch_clone.stat.islnk
-      - a8_v_orch_clone.stat.pw_name == a8_orch_user
-    fail_msg: "{{ a8_orch_repo_dir }}/.git: exists={{ a8_v_orch_clone.stat.exists }}, власник={{ a8_v_orch_clone.stat.pw_name | default('—') }}"
-    success_msg: "клон {{ a8_orch_repo_dir }} — власний, orchestrator"
+      - a8_v_orch_clone.results | map(attribute='stat.exists') | min
+      - a8_v_orch_clone.results | map(attribute='stat.isdir') | min
+      - not (a8_v_orch_clone.results | map(attribute='stat.islnk') | max)
+      - a8_v_orch_clone.results | map(attribute='stat.pw_name') | unique == [a8_orch_user]
+      - a8_v_orch_gitcfg.content | b64decode is search('(?m)^\\s*url = ' ~ (a8_orch_repo_url | regex_escape) ~ '\\s*$')
+    fail_msg: >-
+      {{ a8_v_orch_clone.results | map(attribute='item') | zip(a8_v_orch_clone.results | map(attribute='stat')) | list }};
+      origin з a8_orch_repo_url={{ a8_v_orch_gitcfg.content | b64decode is search(a8_orch_repo_url | regex_escape) }}
+    success_msg: "клон {{ a8_orch_repo_dir }} — власний, orchestrator, origin {{ a8_orch_repo_url }}"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────

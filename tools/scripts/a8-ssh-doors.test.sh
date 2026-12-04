@@ -110,6 +110,19 @@ setup "$d" "$LINE
 $LOCAL_LINE"
 expect "S3a: обидва ключі (T470 і локальний) з рядками a8-ctl → 0" 0 "рядків 2" "$d" "${A[@]}" --key "$KEY a8-ctl@t470" --key "$OLD orchestrator@a8"
 expect "S3a: verify без локального ключа в списку — його рядок «не з поточних» → 1" 1 "не з поточних" "$d" "${A[@]}" --key "$KEY a8-ctl@t470"
+# S3a, рецензія #354 п.7: orchestrator зі своїм ~/.ssh/authorized_keys пройшов би повз
+# пісочницю — sshd мусить його не пускати.
+setup "$d" "$LINE"
+expect "closed: AllowUsers yurii agent — orchestrator не входить → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")"
+expect "closed: AllowUsers немає — orchestrator увійде своїм ключем → 1" 1 "orchestrator (закритий): sshd пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denyusers orchestrator"
+expect "closed: AllowUsers немає, DenyUsers orchestrator → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$T_OK
+allowusers o*"
+expect "closed: AllowUsers o* пускає orchestrator → 1" 1 "orchestrator (закритий): sshd пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+expect "closed: порожнє ім'я → 1" 1 "--closed без імені" "$d" "${A[@]}" --key "$KEY" --closed ""
 setup "$d" "$LINE"
 expect "S3a: локальний ключ у списку, а рядка немає — двері зачинені → 1" 1 "двері зачинені" "$d" "${A[@]}" --key "$KEY a8-ctl@t470" --key "$OLD orchestrator@a8"
 setup "$d" - "$(grep -v '^allowusers' <<<"$T_OK")"
