@@ -188,23 +188,35 @@ def chdir(cwds, path):
     return [resolve(path, c) for c in cwds]
 
 
-def word_start(cmd, i):
-    return i == 0 or cmd[i - 1] in " \t\n;&|()"
+# Конструкції, після яких хук НЕ береться вирішувати, чи `<<` — heredoc (рецензії #351: чотири
+# хвилі обходів, де плоский розбір розходився з bash саме на них). Якщо будь-яка з них стоїть
+# у команді ДО `<<`, тіло не прибирається й перевіряється як команди: так помилка розбору
+# справді дає більше перевірок, а не менше. Ціна — рідкісні хибні блоки на складних командах
+# із heredoc; звичайне `cat <<'EOF' > файл` чи `x=$(cat <<'EOF' … )` проходить.
+HARD_BEFORE = re.compile(
+    "|".join(
+        [
+            r"#",  # коментар: `<<` у ньому не heredoc, а `\` у ньому не переносить рядок
+            r"\(\(",  # (( … )) і $(( … ))
+            r"\$\[",  # $[ … ]
+            r"\$\{",  # ${ … }: лапки й $( … ) усередині
+            r"\$'",  # ANSI-C лапки, де `\'` — не кінець рядка
+            r"`",  # зворотні лапки
+            r"\\",  # екранування
+            r"(?<![\w-])case(?![\w-])",  # `)` шаблонів case у $( … )
+        ]
+    )
+)
 
 
 def strip_heredocs(cmd):
     """Прибирає тіла heredoc. Розділювач у лапках — тіло лише дані; без лапок — у тілі
     лишаються тільки `$( … )` і `` `…` ``: їх bash виконує.
 
-    Тіло прибирається, лише коли `<<` — справжній heredoc (рецензія #351, F1: раніше
-    будь-яке `<<` ховало наступні рядки від перевірки). Не heredoc: `<<` у коментарі
-    (`#` на початку слова — далі до кінця рядка bash нічого не виконує, але НАСТУПНИЙ рядок
-    виконує), в арифметиці `$(( … ))` / `(( … ))` / `$[ … ]` (і в подвійних лапках), у `${ … }`
-    і в here-string `<<<`. Heredoc визнається ЛИШЕ в звичайному контексті команди (верх і
-    `$( … )`); у будь-якому іншому контексті нічого не прибирається — помилка розбору дає
-    більше перевірок, а не менше (рецензія дельти #351: `<<<`, `"$((…))"`, `$[…]`, `${…}`
-    ховали наступний рядок). Розділювача далі немає — тіло не прибирається: рядки лишаються
-    командами (fail closed)."""
+    Тіло прибирається, лише коли `<<` стоїть у ПРОСТІЙ команді: до нього немає жодної
+    конструкції з HARD_BEFORE, а лапки й `$( … )` хук відстежує так само, як bash. Інакше —
+    і коли розділювача далі немає — тіло лишається командами (fail closed). `<<<` —
+    here-string: слово після `<<` тоді порожнє, тіла немає."""
     out, i, n, stack, pending = [], 0, len(cmd), ["top"], []
     while i < n:
         c, ctx = cmd[i], stack[-1]
@@ -212,53 +224,9 @@ def strip_heredocs(cmd):
             out.append(cmd[i : i + 2])
             i += 2
             continue
-        if ctx == "arith":
-            if cmd.startswith("))", i):
-                stack.pop()
-                out.append("))")
-                i += 2
-                continue
-            if c == "(":
-                stack.append("arith-paren")
-            out.append(c)
-            i += 1
-            continue
-        if ctx in ("abrk", "param"):
-            # `$[ … ]` і `${ … }`: heredoc тут немає; вкладені дужки — рахуємо.
-            if c == ("]" if ctx == "abrk" else "}"):
-                stack.pop()
-            elif c == ("[" if ctx == "abrk" else "{"):
-                stack.append(ctx)
-            out.append(c)
-            i += 1
-            continue
-        if ctx == "arith-paren":
-            if c == ")":
-                stack.pop()
-            elif c == "(":
-                stack.append("arith-paren")
-            out.append(c)
-            i += 1
-            continue
-        if c == "#" and ctx != "dq" and word_start(cmd, i):
-            e = cmd.find("\n", i)
-            e = n if e < 0 else e
-            out.append(cmd[i:e])  # коментар: `<<` у ньому не heredoc
-            i = e
-            continue
         if ctx == "dq":
             if c == '"':
                 stack.pop()
-            elif cmd.startswith("$((", i):
-                stack.append("arith")
-                out.append("$((")
-                i += 3
-                continue
-            elif cmd.startswith("$[", i) or cmd.startswith("${", i):
-                stack.append("abrk" if cmd[i + 1] == "[" else "param")
-                out.append(cmd[i : i + 2])
-                i += 2
-                continue
             elif cmd.startswith("$(", i):
                 stack.append("sub")
                 out.append("$(")
@@ -275,17 +243,6 @@ def strip_heredocs(cmd):
             continue
         if c == '"':
             stack.append("dq")
-        elif cmd.startswith("$((", i) or (cmd.startswith("((", i) and word_start(cmd, i)):
-            k = 3 if c == "$" else 2
-            stack.append("arith")
-            out.append(cmd[i : i + k])
-            i += k
-            continue
-        elif cmd.startswith("$[", i) or cmd.startswith("${", i):
-            stack.append("abrk" if cmd[i + 1] == "[" else "param")
-            out.append(cmd[i : i + 2])
-            i += 2
-            continue
         elif cmd.startswith("$(", i):
             stack.append("sub")
             out.append("$(")
@@ -293,6 +250,10 @@ def strip_heredocs(cmd):
             continue
         elif c == ")" and ctx == "sub":
             stack.pop()
+        elif cmd.startswith("<<", i) and HARD_BEFORE.search(cmd, 0, i):
+            out.append("<<")  # складна команда: не heredoc для хука — тіло перевіряється
+            i += 2
+            continue
         elif cmd.startswith("<<", i):  # і `<<<`: слово після `<<` тоді порожнє — тіла немає
             j = i + 2
             tabs = j < n and cmd[j] == "-"
@@ -823,12 +784,19 @@ def a8ctl_gate(cmd, cwd):
     raise A8Block(c)
 
 
+CONT = re.compile(r"((?:^|[^\\])(?:\\\\)*)\\\n")  # `\`+перенос, сам `\` не екранований
+
+
 def check(cmd, cwds, depth=0):
     if depth > 8:
         raise Block("занадто глибока вкладеність")
-    cmd = strip_heredocs(cmd.replace("\\\n", ""))
-    segs, _ = parse(tokenize(cmd))
-    run(segs, cwds, depth)
+    # `\`+перенос bash склеює не завжди: у коментарі й після `\\` — ні (рецензія #351, п.11).
+    # Тож перевіряються обидва прочитання — склеєне і розірване (перенос лишається кінцем
+    # команди); блок, якщо блокує будь-яке.
+    # Перенос — лише після НЕПАРНОГО `\` (`a\\⏎` — екранований `\` і кінець команди).
+    for variant in dict.fromkeys([CONT.sub(r"\1", cmd), CONT.sub(r"\1\n", cmd)]):
+        segs, _ = parse(tokenize(strip_heredocs(variant)))
+        run(segs, cwds, depth)
 
 
 def main():
