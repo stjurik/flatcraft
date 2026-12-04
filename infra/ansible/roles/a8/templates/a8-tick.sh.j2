@@ -1182,6 +1182,30 @@ fi
 # Гілка з комітами лишається локально, задача — у failed/ з позначкою.
 if stop_requested; then stop_task "перед push"; fi
 
+# ─── 7a. Дерево запушеної задачі — прибрати (#356) ────────────────────────
+# Дерево задачі з залежностями важить ~2.6 ГБ, і тік його не прибирав: 04.12 на A8
+# лежало ~50 дерев, диску лишалось на ~20 задач. Після УСПІШНОГО push дерево більше
+# не потрібне: крок «6-чисте» довів, що воно тотожне $tip, а $tip уже на origin;
+# доробка задачі йде новим id і новим деревом. Тож прибираємо одразу після push —
+# без запиту до GitHub (у тіку немає токена API) і без очікування merge.
+# Гілка $branch у головному клоні лишається. Дерева впалих задач (failed, не той
+# тип — fail_task, release_or_keep) і no-credential НЕ чіпаємо: це доказ для людини.
+# `worktree prune` прибирає й осиротілі записи (тека зникла, запис лишився — як
+# 04.12 з worker-wall-shelf-min-flange-2); hgit відмовляє, якщо в .git/worktrees
+# симлінк (#292), тож prune не піде за ним. Невдача прибирання задачу не валить —
+# лише подія в журналі.
+release_pushed_tree() {
+  if hgit worktree remove --force "$wt" >>"$log" 2>&1; then
+    if hgit worktree prune >>"$log" 2>&1; then
+      "$JOURNAL" event worktree_removed "$id: $wt"
+    else
+      "$JOURNAL" event worktree_removed "$id: $wt (worktree prune не вдався)"
+    fi
+  else
+    "$JOURNAL" event worktree_kept "$id: worktree remove не вдався — $wt лишається"
+  fi
+}
+
 # ─── 7. Push — лише якщо креденшал заданий ─────────────────────────────────
 case "$A8_PUSH_CREDENTIAL_KIND" in
   none)
@@ -1193,6 +1217,7 @@ case "$A8_PUSH_CREDENTIAL_KIND" in
     if GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_push -o IdentitiesOnly=yes -o BatchMode=yes" \
       hgit push --receive-pack=git-receive-pack "$A8_PUSH_SSH_URL" "$tip:refs/heads/$branch" >>"$log" 2>&1; then
       "$GUARD" record ok
+      release_pushed_tree
       finish ok ok pushed done
     else
       fail_task push
@@ -1202,6 +1227,7 @@ case "$A8_PUSH_CREDENTIAL_KIND" in
     if GIT_ASKPASS=/usr/local/bin/a8-git-askpass GIT_TERMINAL_PROMPT=0 \
       hgit push --receive-pack=git-receive-pack origin "$tip:refs/heads/$branch" >>"$log" 2>&1; then
       "$GUARD" record ok
+      release_pushed_tree
       finish ok ok pushed done
     else
       fail_task push

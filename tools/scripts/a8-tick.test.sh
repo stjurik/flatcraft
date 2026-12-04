@@ -1437,6 +1437,33 @@ EOF
   tick
   chmod -R u+w "$ROOT/origin.git"
   [[ "$(jl .result)" == failed && "$(jl .detail)" == push ]] && ok "push відхилено → failed push, не ok" || bad "push fail: $(last)"
+  [[ -d "$ROOT/wt/a" ]] && ! grep -q '"event":"worktree_removed"' "$LOGS/runs.log" &&
+    ok "#356: push відхилено → дерево лишається" || bad "#356: дерево прибрано після невдалого push"
+  teardown
+
+  # 17a. #356: після успішного push дерево задачі прибрано, гілка лишилась, осиротілий
+  # запис (тека зникла, реєстрація лишилась) — теж; без креденшала дерево не чіпаємо.
+  for kind in token_file deploy_key; do
+    PUSH_KIND=$kind setup
+    git -C "$ROOT/repo" worktree add --quiet -b ai/orphan "$ROOT/wt/orphan" >/dev/null 2>&1
+    rm -rf "$ROOT/wt/orphan"
+    enqueue 001-a "$(valid a)"
+    tick
+    if [[ "$(jl .result)" == ok && "$(jl .detail)" == pushed && ! -e "$ROOT/wt/a" ]] &&
+      git -C "$ROOT/repo" rev-parse -q --verify refs/heads/ai/a >/dev/null &&
+      grep -q '"event":"worktree_removed"' "$LOGS/runs.log" &&
+      ! git -C "$ROOT/repo" worktree list --porcelain | grep -q 'wt/orphan'; then
+      ok "#356 $kind: після push дерево прибрано, гілка ai/a лишилась, осиротілий запис прибрано"
+    else
+      bad "#356 $kind: дерево $(ls -d "$ROOT/wt/a" 2>&1); $(git -C "$ROOT/repo" worktree list --porcelain | grep worktree | tr '\n' ' '); $(last)"
+    fi
+    teardown
+  done
+  setup
+  enqueue 001-a "$(valid a)"
+  tick
+  [[ "$(jl .result)" == no-credential && -d "$ROOT/wt/a" ]] && ! grep -q '"event":"worktree_removed"' "$LOGS/runs.log" &&
+    ok "#356: без креденшала (нікуди не запушено) → дерево лишається" || bad "#356 no-credential: $(last)"
   teardown
   PUSH_KIND=weird setup
   enqueue 001-a "$(valid a)"
@@ -2577,6 +2604,10 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   mutate "правила вкладеного .gitignore не від кореня" 's/else print n d "\/\*\*\/" l/else print n l/' lib
   # Рецензія #315: G (info/attributes, --attr-source) і порядок identity → симлінки.
   mutate "info/attributes не перевіряється" 's/    for f in info\/attributes info\/sparse-checkout config\.worktree; do/    for f in; do/' lib
+  mutate "#356: дерево після push не прибирається" 's/(record ok\n      )release_pushed_tree\n/$1/g'
+  mutate "#356: прибирається й дерево невдалого push" 's/      fail_task push\n/      release_pushed_tree; fail_task push\n/g'
+  mutate "#356: без worktree prune" 's/    if hgit worktree prune >>"\$log" 2>&1; then/    if true; then/'
+  mutate "#356: прибирається й дерево без креденшала" 's/(    "\$GUARD" record ok\n)(    finish no-credential)/$1    release_pushed_tree\n$2/'
   mutate "add -A з атрибутами дерева агента" 's/hgit --attr-source="\$base" --work-tree="\$wt" add -A/hgit --work-tree="\$wt" add -A/'
   mutate "симлінки перевіряються раніше за identity" 's/(  elif \[\[ -n "\$git_snapshot" && "\$\(git_identity\)" != "\$git_snapshot" \]\]; then\n(?:    #[^\n]*\n)*    echo "[^\n]*\n)(  elif \(\(symrc != 0\)\); then\n    echo "[^\n]*\n  elif \[\[ -n "\$sym" \]\]; then\n    echo "[^\n]*\n)/$2$1/' lib
   wait
