@@ -43,9 +43,16 @@ die() { # die <код> <повідомлення>
   exit "$1"
 }
 
+# Середовище не вибирає, ЯКИЙ репозиторій звіряти (рецензія #351): git — лише за текою.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 ROOT="$(git rev-parse --show-toplevel)" || die 2 "не git-дерево"
-# Тест задає своє «~/hart»; у житті — тека в домашньому каталозі.
-HART_DIR="${TRIM_HART_DIR:-$HOME/hart}"
+# Підміни для тесту діють лише з TRIM_TEST=1; у житті — ~/hart і інсталятор з цього дерева.
+if [[ "${TRIM_TEST:-}" == 1 ]]; then
+  HART_DIR="${TRIM_HART_DIR:-$HOME/hart}"
+else
+  HART_DIR="$HOME/hart"
+fi
 [[ "$(realpath "$ROOT")" == "$(realpath -m "$HART_DIR")" ]] ||
   die 2 "скрипт запущено з $ROOT, а обрізати треба $HART_DIR (запускайте з нього)"
 SELF_REL="tools/scripts/t470-trim-permissions.sh"
@@ -59,8 +66,8 @@ LOCAL="$ROOT/.claude/settings.local.json"
 PROFILE_REL=".claude/settings.orchestrator.json"
 # Той самий каталог копій, що й в інсталятора: поза репозиторієм.
 BACKUP_DIR="${FLATCRAFT_BACKUP_DIR:-$HOME/.flatcraft-backups}"
-# Тест підміняє інсталятор заглушкою; у житті — файл із цього ж дерева.
-INSTALLER="${TRIM_INSTALLER:-$ROOT/$INSTALLER_REL}"
+INSTALLER="$ROOT/$INSTALLER_REL"
+[[ "${TRIM_TEST:-}" == 1 && -n "${TRIM_INSTALLER:-}" ]] && INSTALLER="$TRIM_INSTALLER"
 # Правила черги A8, без яких оркестратор не працює (рішення yurii #231).
 A8_CTL_RULES=('Bash(ssh a8-ctl status)' 'Bash(ssh a8-ctl enqueue)' 'Bash(ssh a8-ctl requeue *)')
 
@@ -156,6 +163,9 @@ stamp="$(date +%Y%m%dT%H%M%S)"
 
 # Крок 1 — інсталятор. Він сам робить копію локального файла і сам відмовляє, не
 # змінивши нічого. Відмова тут = стоп до будь-якої зміни трекованого файла.
+rollback_hint() { # що вже змінено, якщо дальший крок упав
+  echo "  Особистий файл уже рівно профіль; його копія — найновіша settings.local.*.json у $BACKUP_DIR" >&2
+}
 if ! bash "$INSTALLER" --replace; then
   echo "відмова: інсталятор не застосував профіль — .claude/settings.json не змінено" >&2
   exit 1
@@ -168,16 +178,18 @@ if ((!tracked_same)); then
   if [[ -e "$TRACKED" ]]; then
     tracked_backup="$BACKUP_DIR/settings.json.$stamp.json"
     install -m 600 "$TRACKED" "$tracked_backup" ||
-      { echo "НЕ ВДАЛОСЯ: копія $TRACKED → $tracked_backup; settings.json не змінено" >&2; exit 1; }
+      { echo "НЕ ВДАЛОСЯ: копія $TRACKED → $tracked_backup; settings.json не змінено" >&2; rollback_hint; exit 1; }
   fi
-  # Проіндексована версія може відрізнятися від робочої — її теж у копію.
+  # Проіндексована версія може відрізнятися від робочої — її теж у копію. Без копії індекс
+  # не скидаємо: `git reset` нижче її знищив би (рецензія #351).
   if ! git -C "$ROOT" diff --cached --quiet -- "$TRACKED_REL"; then
-    git -C "$ROOT" show ":$TRACKED_REL" >"$BACKUP_DIR/settings.json.$stamp.staged.json" 2>/dev/null || true
+    git -C "$ROOT" show ":$TRACKED_REL" >"$BACKUP_DIR/settings.json.$stamp.staged.json" ||
+      { echo "НЕ ВДАЛОСЯ: копія проіндексованої версії; settings.json не змінено" >&2; rollback_hint; exit 1; }
   fi
   trap 'rm -f "$TRACKED.tmp"' EXIT
   # Байти — прямо з git, а не через змінну: $(…) зрізає кінцеві переводи рядка.
   git -C "$ROOT" show "HEAD:$TRACKED_REL" >"$TRACKED.tmp" ||
-    { echo "НЕ ВДАЛОСЯ: git show HEAD:$TRACKED_REL; settings.json не змінено" >&2; exit 1; }
+    { echo "НЕ ВДАЛОСЯ: git show HEAD:$TRACKED_REL; settings.json не змінено" >&2; rollback_hint; exit 1; }
   mv "$TRACKED.tmp" "$TRACKED"
   # Проіндексована правка лишилася б в індексі: повертаємо індекс цього файла до HEAD.
   git -C "$ROOT" reset -q -- "$TRACKED_REL"

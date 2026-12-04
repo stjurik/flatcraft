@@ -18,7 +18,9 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="${GUARD_UNDER_TEST:-$HERE/guard-destructive.sh}"
 fail=0
-T="$(mktemp -d)"
+# Тека тесту — поза /tmp: хук дозволяє `enqueue < /tmp/…`, і корінь /tmp перекрив би перевірки
+# ~/hart і `..` (мутанти #351 виживали саме через це).
+T="$(mktemp -d "$HOME/.guard-test.XXXXXX")"
 M=""
 trap 'rm -rf "$T" ${M:+"$M"}' EXIT
 T="$(cd "$T" && pwd -P)"
@@ -300,9 +302,13 @@ done <<'EOF'
 пропуск|ssh a8-ctl status
 пропуск|ssh a8-ctl requeue 12
 EOF
-expect пропуск "$SCRATCH" 'ssh a8-ctl requeue --reset-pause worker-x-3 064'
+expect пропуск "$SCRATCH" 'ssh a8-ctl requeue worker-x-3 064'
+expect блок "$SCRATCH" 'ssh a8-ctl requeue --reset-pause worker-x-3'
 expect пропуск "$SCRATCH" 'ssh a8-ctl pause'
-expect пропуск "$SCRATCH" 'git commit -m "ssh a8-ctl requeue 1 > x"'
+expect пропуск "$SCRATCH" 'ssh a8-ctl resume'
+# Текст `ssh a8-ctl …` в аргументі — теж тригер (сирий рядок, F1): такі тексти — через файл.
+expect блок "$SCRATCH" 'git commit -m "ssh a8-ctl requeue 1 > x"'
+expect пропуск "$SCRATCH" 'git commit -m "a8-ctl: requeue 1"'
 expect пропуск "$SCRATCH" 'grep -n a8-ctl docs/x.md'
 expect блок "$SCRATCH" 'ssh a8-ctl  status'
 expect блок "$SCRATCH" $'ssh a8-ctl status\nrm -f x'
@@ -321,13 +327,37 @@ expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/.ssh/id.json'
 expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart/.claude/settings.local.json'
 expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/link/settings.json'
 expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/../../.ssh/x.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/../../hart/q.json'
 expect блок "$SCRATCH" 'ssh a8-ctl enqueue < /etc/x.json'
 expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/task.txt'
 expect блок - 'ssh a8-ctl enqueue < q/task.json'
 expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/task.json > x'
+# Жорстке посилання на секрет під «чистим» шляхом; /tmp — і за іншого TMPDIR (рецензія #351).
+mkdir -p "$T/hart-wt/tmp-x/sec"
+echo s >"$T/hart-wt/tmp-x/sec/key" && ln "$T/hart-wt/tmp-x/sec/key" "$T/hart-wt/tmp-x/q/hl.json"
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/hl.json'
+expect пропуск "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart/q.json'
+TMPDIR="$T/scratch" expect пропуск "$SCRATCH" 'ssh a8-ctl enqueue < /tmp/task.json'
+# Сирий рядок (F1): `ssh a8-ctl` будь-де в тексті — лише ціла форма, хоч би що думав розбір.
+expect блок "$SCRATCH" $'git status # <<X\nssh a8-ctl requeue 1 > x'
+expect блок "$SCRATCH" "bash <<< 'ssh a8-ctl status > x'"
+expect блок "$SCRATCH" 'echo "ssh a8-ctl status"'
+expect пропуск "$SCRATCH" 'grep -n a8-ctl docs/x.md'
 hook "$SCRATCH" 'ssh a8-ctl requeue 1 > x'
 grep -q 'повтори дозволеною формою' "$T/err" &&
   ok "відмова для a8-ctl називає дозволені форми" || bad "відмова для a8-ctl без переліку форм: $(<"$T/err")"
+
+# ─── 13. `<<` — heredoc лише справжній (рецензія #351, F1) ─────────────────
+# Раніше будь-яке `<<` ховало наступні рядки: `# <<X` (коментар) і `$((1<<2))` (арифметика)
+# пропускали `git reset --hard` на наступному рядку з rc=0.
+expect блок "$HART" $'git status # <<X\ngit reset --hard HEAD~1'
+expect блок "$HART" $'git status # <<X\ngit reset --hard HEAD~1\nX'
+expect блок "$HART" $'echo $((1<<2))\ngit reset --hard\n2'
+expect блок "$HART" $'((x=1<<2))\ngit reset --hard\n2'
+expect блок "$HART" $'cat <<X\ngit reset --hard'
+expect пропуск "$HART" $'cat <<\'EOF\' > /dev/null\ngit reset --hard\nEOF'
+expect пропуск "$HART" $'cat <<EOF > /dev/null\ntext\nEOF\ngit status'
+expect пропуск "$HART" 'echo $((16#ff)); git status'
 
 # ─── Мутанти: кожен механізм розбору тримається тестом (#216) ──────────────
 mutant_names=() mutant_from=() mutant_to=()
@@ -361,12 +391,20 @@ mutant '~/.flatcraft не захищено (Sonnet #218, 14)' '    if under(p, H
 mutant 'тіла heredoc — як команди (Sonnet #218, 15)' '    cmd = strip_heredocs(cmd.replace("\\\n", ""))' '    cmd = cmd.replace("\\\n", "")'
 mutant 'скорочені довгі опції — пропуск' '    return any(a.startswith("--") and len(a) > 2 and name.startswith(a.split("=", 1)[0])' '    return any(a.split("=", 1)[0] == name'
 mutant 'a8-ctl: ssh не відстежується (#343)' '        A8CTL.append(True)' '        pass'
-mutant 'a8-ctl: форми не перевіряються (#343)' $'    if A8CTL:\n        a8ctl_gate(cmd, cwd)' $'    if False:\n        a8ctl_gate(cmd, cwd)'
+mutant 'a8-ctl: форми не перевіряються (#343)' $'    if A8CTL or A8_RAW.search(cmd):\n        a8ctl_gate(cmd, cwd)' $'    if False:\n        a8ctl_gate(cmd, cwd)'
 mutant 'a8-ctl: збіг з початку, не цілим рядком (#343)' '    if any(f.fullmatch(c) for f in A8_FORMS):' '    if any(f.match(c) for f in A8_FORMS):'
 mutant 'a8-ctl: enqueue з будь-якого файла (#343)' '    if m and enqueue_source_ok(m.group(2), cwd):' '    if m:'
 mutant 'a8-ctl: приховані теки дозволено (#343)' '            return not any(part.startswith(".") for part in rel)' '            return True'
 mutant 'a8-ctl: симлінки дозволено (#343)' $'    if os.path.realpath(full) != full:\n        return False  # симлінк десь на шляху' $'    if False:\n        return False  # симлінк десь на шляху'
 mutant 'a8-ctl: user@a8-ctl не відстежується (#343)' ' or a.endswith("@a8-ctl")' ''
+mutant 'a8-ctl: сирий рядок не тригер (#351, F1)' '    if A8CTL or A8_RAW.search(cmd):' '    if A8CTL:'
+mutant 'a8-ctl: resume не форма (#351)' '(status|pause|resume)' '(status|pause)'
+mutant 'a8-ctl: enqueue з ~/hart не дозволено (#351)' '    for root in (HART, WT, "/tmp"):' '    for root in (WT, "/tmp"):'
+mutant 'a8-ctl: .. дозволено (#351)' '    if ".." in path.split("/") or (path.startswith("~") and not path.startswith("~/")):' '    if path.startswith("~") and not path.startswith("~/"):'
+mutant 'a8-ctl: жорсткі посилання дозволено (#351)' '    if os.path.lexists(full) and os.stat(full).st_nlink != 1:' '    if False:'
+mutant 'heredoc: коментар не відрізняється (#351, F1)' '        if c == "#" and ctx != "dq" and word_start(cmd, i):' '        if False:'
+mutant 'heredoc: арифметика не відрізняється (#351, F1)' '        elif cmd.startswith("$((", i) or (cmd.startswith("((", i) and word_start(cmd, i)):' '        elif False:'
+mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
   M="$(mktemp -d)"

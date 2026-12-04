@@ -76,7 +76,6 @@ import os
 import re
 import shlex
 import sys
-import tempfile
 
 HOME = os.path.realpath(os.path.expanduser("~"))
 HART = os.path.realpath(os.path.join(HOME, "hart"))
@@ -122,11 +121,16 @@ class A8Block(Exception):
 # Тому команда з `ssh … a8-ctl` проходить, лише якщо ВЕСЬ рядок — одна з форм нижче,
 # дослівно, з одинарними пробілами. Будь-що інше (конвеєр, `>`, `$(…)`, `;`, параметр
 # ssh, другий рядок) — блок. `pause`/`resume` у профілі немає (потрібен клік yurii),
-# але форма та сама, щоб клік не впирався в хук.
+# але форма та сама, щоб клік не впирався в хук. `requeue --reset-pause` через ssh A8 відхиляє
+# сам (`a8-queue.sh`), тож хук його теж не пускає (рецензія #351).
+# Тригер — і розбір (`ssh … a8-ctl` як команда), і СИРИЙ рядок (`ssh a8-ctl` будь-де): allow
+# Claude Code звіряє саме з текстом, тож рядок, що його містить, мусить бути цілою формою, хоч
+# би що розбір думав про heredoc чи коментарі (рецензія #351, F1).
+A8_RAW = re.compile(r"(?<![A-Za-z0-9._/-])ssh\s+a8-ctl(?![A-Za-z0-9._-])")
 A8_ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 A8_FORMS = [
     re.compile(r"ssh a8-ctl (status|pause|resume)"),
-    re.compile(rf"ssh a8-ctl requeue( --reset-pause)?( {A8_ID})+"),
+    re.compile(rf"ssh a8-ctl requeue( {A8_ID})+"),
 ]
 A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.json)")
 
@@ -184,15 +188,50 @@ def chdir(cwds, path):
     return [resolve(path, c) for c in cwds]
 
 
+def word_start(cmd, i):
+    return i == 0 or cmd[i - 1] in " \t\n;&|()"
+
+
 def strip_heredocs(cmd):
     """Прибирає тіла heredoc. Розділювач у лапках — тіло лише дані; без лапок — у тілі
-    лишаються тільки `$( … )` і `` `…` ``: їх bash виконує."""
+    лишаються тільки `$( … )` і `` `…` ``: їх bash виконує.
+
+    Тіло прибирається, лише коли `<<` — справжній heredoc (рецензія #351, F1: раніше
+    будь-яке `<<` ховало наступні рядки від перевірки). Не heredoc: `<<` у коментарі
+    (`#` на початку слова — далі до кінця рядка bash нічого не виконує, але НАСТУПНИЙ рядок
+    виконує) і в арифметиці `$(( … ))` / `(( … ))`. Розділювача далі немає — тіло не
+    прибирається: рядки лишаються командами (fail closed)."""
     out, i, n, stack, pending = [], 0, len(cmd), ["top"], []
     while i < n:
         c, ctx = cmd[i], stack[-1]
         if c == "\\":
             out.append(cmd[i : i + 2])
             i += 2
+            continue
+        if ctx == "arith":
+            if cmd.startswith("))", i):
+                stack.pop()
+                out.append("))")
+                i += 2
+                continue
+            if c == "(":
+                stack.append("arith-paren")
+            out.append(c)
+            i += 1
+            continue
+        if ctx == "arith-paren":
+            if c == ")":
+                stack.pop()
+            elif c == "(":
+                stack.append("arith-paren")
+            out.append(c)
+            i += 1
+            continue
+        if c == "#" and ctx != "dq" and word_start(cmd, i):
+            e = cmd.find("\n", i)
+            e = n if e < 0 else e
+            out.append(cmd[i:e])  # коментар: `<<` у ньому не heredoc
+            i = e
             continue
         if ctx == "dq":
             if c == '"':
@@ -213,6 +252,12 @@ def strip_heredocs(cmd):
             continue
         if c == '"':
             stack.append("dq")
+        elif cmd.startswith("$((", i) or (cmd.startswith("((", i) and word_start(cmd, i)):
+            k = 3 if c == "$" else 2
+            stack.append("arith")
+            out.append(cmd[i : i + k])
+            i += k
+            continue
         elif cmd.startswith("$(", i):
             stack.append("sub")
             out.append("$(")
@@ -246,13 +291,17 @@ def strip_heredocs(cmd):
             out.append("\n")
             i += 1
             for word, quoted, tabs in pending:
-                body = []
+                body, start, closed = [], i, False
                 while i < n:
                     e = cmd.find("\n", i)
                     line, i = (cmd[i:], n) if e < 0 else (cmd[i:e], e + 1)
                     if (line.lstrip("\t") if tabs else line) == word:
+                        closed = True
                         break
                     body.append(line)
+                if not closed:
+                    i = start  # розділювача немає — це не тіло heredoc, а команди
+                    break
                 if not quoted:
                     out.extend(s + "\n" for s in substitutions("\n".join(body)))
             pending = []
@@ -725,7 +774,11 @@ def enqueue_source_ok(path, cwd):
     full = os.path.normpath(full)
     if os.path.realpath(full) != full:
         return False  # симлінк десь на шляху
-    for root in (HART, WT, os.path.realpath(tempfile.gettempdir())):
+    # Жорстке посилання на секрет мало б той самий вміст під «чистим» шляхом (рецензія #351).
+    if os.path.lexists(full) and os.stat(full).st_nlink != 1:
+        return False
+    # /tmp — фіксовано, не TMPDIR: середовище хука може мати інший TMPDIR (рецензія #351).
+    for root in (HART, WT, "/tmp"):
         if under(full, root) and full != root:
             rel = os.path.relpath(full, root).split(os.sep)
             return not any(part.startswith(".") for part in rel)
@@ -765,7 +818,7 @@ def main():
     cwd = ev.get("cwd")
     cwd = os.path.normpath(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None
     check(cmd, [cwd])
-    if A8CTL:
+    if A8CTL or A8_RAW.search(cmd):
         a8ctl_gate(cmd, cwd)
 
 
@@ -782,8 +835,7 @@ except Block as e:
 except A8Block:
     print(
         "guard-destructive: заблоковано — команда з `ssh a8-ctl` не в дозволеній формі. "
-        "Дозволено лише цілим рядком: `ssh a8-ctl status`, `ssh a8-ctl requeue "
-        "[--reset-pause] <id>…`, `ssh a8-ctl enqueue [--urgent] < <файл>.json` (файл у "
+        "Дозволено лише цілим рядком: `ssh a8-ctl status`, `ssh a8-ctl requeue <id>…`, `ssh a8-ctl enqueue [--urgent] < <файл>.json` (файл у "
         "~/hart, ~/hart-wt чи /tmp, без прихованих тек і симлінків), `ssh a8-ctl "
         "pause|resume`. Без `|`, `>`, `$(…)`, `;`, `&&`: вивід читай як є. Це помилка "
         "форми, а не заборона дії — повтори дозволеною формою (hart-inbox #32).",

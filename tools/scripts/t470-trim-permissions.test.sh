@@ -63,7 +63,7 @@ fi
 exit 0
 STUB
   export TRIM_INSTALLER="$T/stub.sh" STUB_LOG="$T/stub.log" STUB_ROOT="$H"
-  export FLATCRAFT_BACKUP_DIR="$T/backups" TRIM_HART_DIR="$H"
+  export FLATCRAFT_BACKUP_DIR="$T/backups" TRIM_HART_DIR="$H" TRIM_TEST=1
   : >"$STUB_LOG"
   unset STUB_FAIL STUB_CHECK_RC STUB_DIRTY_ON_CHECK
 }
@@ -184,6 +184,46 @@ rc=$?
 [[ $rc == 2 ]] && untouched "$before" && ok "відмова: дерево — не ~/hart" || bad "не ~/hart пройшов (rc=$rc): $out"
 teardown
 
+# Без TRIM_TEST=1 підміни з середовища не діють: дерево — справжній ~/hart, а не тимчасове.
+setup
+echo "$DIRTY" >"$H/.claude/settings.json"
+before="$(sums)"
+out="$(cd "$H" && TRIM_TEST= bash "$SELF_REL" --apply 2>&1)"
+rc=$?
+[[ $rc == 2 && "$out" == *"обрізати треба $HOME/hart"* ]] && untouched "$before" &&
+  ok "без TRIM_TEST підміна TRIM_HART_DIR не діє" || bad "TRIM_HART_DIR діє без TRIM_TEST (rc=$rc): $out"
+teardown
+
+# GIT_DIR з середовища не вибирає, який репозиторій звіряти.
+setup
+echo "$DIRTY" >"$H/.claude/settings.json"
+git init -q -b main "$T/other" && git -C "$T/other" commit -q --allow-empty -m x
+out="$(cd "$H" && GIT_DIR="$T/other/.git" bash "$SELF_REL" --apply 2>&1)"
+rc=$?
+[[ $rc == 0 ]] && clean_tracked && ok "GIT_DIR із середовища ігнорується" || bad "GIT_DIR змінив поведінку (rc=$rc): $out"
+teardown
+
+# Кожен файл, що виконується чи читається далі, звіряється з HEAD.
+for f in tools/scripts/install-orchestrator-profile.sh tools/scripts/guard-destructive.sh \
+  tools/scripts/log-permission-request.sh; do
+  setup
+  mkdir -p "$(dirname "$H/$f")" && echo '# v1' >"$H/$f" && git -C "$H" add "$f" &&
+    git -C "$H" commit -qm "add $f" && git -C "$H" push -q origin main 2>/dev/null
+  echo '# правка' >>"$H/$f"
+  refuse "$f у дереві не як у HEAD" "$f змінено" --apply
+  teardown
+done
+
+# Скрипт, запущений не з власного місця в дереві, — відмова.
+setup
+cp "$H/$SELF_REL" "$T/copy.sh"
+before="$(sums)"
+out="$(cd "$H" && bash "$T/copy.sh" --apply 2>&1)"
+rc=$?
+[[ $rc == 2 && "$out" == *"запущено не"* ]] && untouched "$before" && ok "відмова: копія скрипта поза деревом" ||
+  bad "копія поза деревом пройшла (rc=$rc): $out"
+teardown
+
 # ─── 5. Невідомий аргумент або два — відмова, нічого не змінено ───────────────
 for args in "--force" "--apply --apply" "apply"; do
   setup
@@ -280,6 +320,14 @@ if [[ -z "${TRIM_UNDER_TEST:-}" ]] && ((fail == 0)); then
   rc=1' '  :'
     mutate 'без umask 077' 'umask 077' ':'
     mutate 'показ без deny' 'for k in allow deny ask additionalDirectories; do' 'for k in allow; do'
+    mutate 'TRIM_HART_DIR без TRIM_TEST' '  HART_DIR="$HOME/hart"
+fi' '  HART_DIR="${TRIM_HART_DIR:-$HOME/hart}"
+fi'
+    mutate 'GIT_DIR з середовища' 'unset GIT_DIR GIT_WORK_TREE' 'unset GIT_WORK_TREE'
+    mutate 'хуки не звіряються' "tools/scripts/guard-destructive.sh \\
+  tools/scripts/log-permission-request.sh; do" "; do"
+    mutate 'інсталятор не звіряється' 'for f in "$SELF_REL" "$INSTALLER_REL" "$PROFILE_REL"' 'for f in "$SELF_REL" "$PROFILE_REL"'
+    mutate 'місце скрипта не звіряється' '[[ "$(realpath "$0")" == "$(realpath "$ROOT/$SELF_REL")" ]] ||' 'true ||'
   }
 fi
 
