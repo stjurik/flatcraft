@@ -26,8 +26,12 @@
 # правди — пізніший рядок `Propagating selected model override to backend:
 # label="…"` (docs/promts/orchestrator-autonomy.md §3.3). Якщо такого рядка
 # в лозі немає — довіряти аргументу небезпечно (agy міг узяти дефолт), тож
-# колонка журналу пише «невідомо → <модель з аргументу>» (agy-stats-summary.sh
-# саме так рахує сумнів проти моделі).
+# колонка журналу пише «невідомо → <модель за замовчуванням у момент виклику>» — поле
+# `model` у ~/.gemini/antigravity-cli/settings.json (рішення yurii 2026-09-23,
+# orchestrator-autonomy.md §3.1): сумнів іде проти тієї моделі, що могла виконати запит,
+# а не запитаної. Ідентифікатор із таблиці пишеться міткою — журнал і лічильник ключують
+# модель за міткою (рецензія #342). Поля немає — «невідомо →» без моделі: лічильник тоді
+# відмовить на вигадках і змусить дописати модель руками.
 #
 # Інтерфейс: tools/scripts/agy-call.sh <worktree> <файл-контексту> <модель> <мітка>
 # Змінні: AGY (дефолт agy), AGY_CALL_LOGS (дефолт $HOME/hart-wt/tmp-agy-logs),
@@ -55,12 +59,20 @@ CTX="$2"
 MODEL="$3"
 LABEL="$4"
 
+# Hydrogen і Neon — рішення yurii 2026-12-02 (hart-inbox #31): Flash і Argon зникли з agy 01.12.
+# Старі рядки лишаються, щоб старі журнали й виклики читались однаково; agy їх відхиляє.
 declare -A MODEL_LABEL=(
+  [gemini-4-hydrogen-high]="Gemini 4 Hydrogen (High)"
+  [gemini-4-neon-medium]="Gemini 4 Neon (Medium)"
   [gemini-3.8-flash-high]="Gemini 3.8 Flash (High)"
   [gemini-4-argon-medium]="Gemini 4 Argon (Medium)"
   [claude-sonnet-5-5-high]="Claude Sonnet 5.5 (High)"
 )
+# Пул — лише для рядка звіту про квоту. Для Hydrogen і Neon окремого рядка в /usage не бачили
+# (оркестратор, 01.12) — беремо «Gemini Models»; НЕ ПЕРЕВІРЕНО для Neon.
 declare -A MODEL_POOL=(
+  [gemini-4-hydrogen-high]="Gemini Models"
+  [gemini-4-neon-medium]="Gemini Models"
   [gemini-3.8-flash-high]="Gemini Models"
   [gemini-4-argon-medium]="Gemini 4 Argon"
   [claude-sonnet-5-5-high]="Claude and GPT models"
@@ -225,7 +237,12 @@ if [[ -n "$DETECTED_LABEL" ]]; then
   LABEL_MISMATCH=0
   [[ "$DETECTED_LABEL" == "$LABEL_FOR_MODEL" ]] || LABEL_MISMATCH=1
 else
-  MODEL_COL="невідомо → $MODEL"
+  # Тест підміняє файл налаштувань змінною AGY_SETTINGS.
+  default_model="$(jq -r '.model // empty' "${AGY_SETTINGS:-$HOME/.gemini/antigravity-cli/settings.json}" 2>/dev/null || true)"
+  if [[ -n "$default_model" && -n "${MODEL_LABEL[$default_model]+x}" ]]; then
+    default_model="${MODEL_LABEL[$default_model]}"
+  fi
+  MODEL_COL="невідомо →${default_model:+ $default_model}"
   LABEL_MISMATCH=1
 fi
 

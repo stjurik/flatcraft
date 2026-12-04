@@ -43,11 +43,13 @@ while [ $# -gt 0 ]; do
 done
 case "$model" in
   gemini-3.8-flash-high) label="Gemini 3.8 Flash (High)" ;;
+  gemini-4-hydrogen-high) label="Gemini 4 Hydrogen (High)" ;;
+  gemini-4-neon-medium) label="${STUB_NEON_LABEL:-Gemini 4 Neon (Medium)}" ;;
   *) label="Unknown" ;;
 esac
 {
   echo 'I resolved via default: label="Gemini 3.1 Pro (High)"'
-  echo "I Propagating selected model override to backend: label=\"$label\""
+  [ -n "${STUB_NO_PROPAGATE:-}" ] || echo "I Propagating selected model override to backend: label=\"$label\""
 } >"$log"
 if [ "${STUB_SCOPE:-0}" = 1 ]; then
   echo x >"$STUB_WT/rogue-from-test.txt"
@@ -96,6 +98,33 @@ row1="$TMP/logs/happy1.row.md"
 check "happy: рядок журналу існує" "$ok3"
 if [ -f "$row1" ] && grep -qF 'ok —' "$row1"; then ok4=1; else ok4=0; fi
 check "happy: рядок журналу містить «ok —»" "$ok4"
+
+# 1h. Нові моделі (рішення 2026-12-02): Hydrogen і Neon — у таблиці, мітка звіряється.
+reset_calls
+ch="$(ctx hydro)"
+"$SCRIPT" "$TMP/wt" "$ch" gemini-4-hydrogen-high hydro1 >/dev/null 2>&1
+[ "$?" = 0 ] && okh=1 || okh=0
+check "Hydrogen: модель у таблиці, мітка збіглась → rc=0" "$okh"
+cn="$(ctx neon)"
+STUB_NEON_LABEL="Gemini 4 Argon (Medium)" "$SCRIPT" "$TMP/wt" "$cn" gemini-4-neon-medium neon1 >/dev/null 2>&1
+[ "$?" = 5 ] && okn=1 || okn=0
+check "Neon: у лозі мітка іншої моделі → rc=5" "$okn"
+cn2="$(ctx neon2)"
+"$SCRIPT" "$TMP/wt" "$cn2" gemini-4-neon-medium neon2 >/dev/null 2>&1
+[ "$?" = 0 ] && okn2=1 || okn2=0
+check "Neon: модель у таблиці, мітка збіглась → rc=0" "$okn2"
+# Рядка «Propagating …» немає → сумнів іде проти моделі ЗА ЗАМОВЧУВАННЯМ (поле `model` у
+# settings.json agy, рішення yurii 2026-09-23), а не запитаної; ідентифікатор — міткою
+# (рецензія #342).
+printf '{"model":"gemini-4-hydrogen-high"}\n' >"$TMP/agy-settings.json"
+cn3="$(ctx neon3)"
+AGY_SETTINGS="$TMP/agy-settings.json" STUB_NO_PROPAGATE=1 "$SCRIPT" "$TMP/wt" "$cn3" gemini-4-neon-medium neon3 >/dev/null 2>&1
+if grep -qF '| невідомо → Gemini 4 Hydrogen (High) |' "$TMP/logs/neon3.row.md" 2>/dev/null; then okn3=1; else okn3=0; fi
+check "без мітки в лозі: «невідомо → <модель за замовчуванням>» міткою, не запитана модель" "$okn3"
+cn4="$(ctx neon4)"
+AGY_SETTINGS="$TMP/no-such.json" STUB_NO_PROPAGATE=1 "$SCRIPT" "$TMP/wt" "$cn4" gemini-4-neon-medium neon4 >/dev/null 2>&1
+if grep -qE '\| невідомо → \|' "$TMP/logs/neon4.row.md" 2>/dev/null && ! grep -qF 'Neon' "$TMP/logs/neon4.row.md"; then okn4=1; else okn4=0; fi
+check "налаштувань немає: «невідомо →» без моделі, запитану не підставлено" "$okn4"
 
 # 2. Відмова ДО виклику agy: поганий виклик (не 4 аргументи) → rc=2, agy не викликано.
 reset_calls
