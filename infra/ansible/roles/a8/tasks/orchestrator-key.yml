@@ -1,0 +1,19 @@
+---
+# Ключ a8-ctl оркестратора на A8 → a8_ctl_local_pubkey (ADR-044 п.3, S3a).
+#
+# Імпортують двоє: tasks/main.yml — перед перевіркою формату, відкликанням і
+# авторизацією ключів a8-ctl; tasks/verify.yml — перед V22j. Один файл, щоб
+# роль і verify брали той самий список a8_ctl_pubkeys (контрприклад E).
+#
+# Джерело — лише root-файл .pub у a8_orch_ctl_dir: оркестратор його не змінить,
+# тож і ключ, який роль ставить в authorized_keys агента, не підмінить. set_fact
+# сильніший за group_vars: значення з інвентаря сюди не дійде. Файла немає —
+# задача падає: verify без ключа, який мав поставити main.yml, — червоний.
+- name: Read the orchestrator a8-ctl public key from the root file
+  ansible.builtin.slurp:
+    src: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+  register: a8_orch_ctl_pub
+
+- name: Put the orchestrator key into a8_ctl_local_pubkey
+  ansible.builtin.set_fact:
+    a8_ctl_local_pubkey: "{{ a8_orch_ctl_pub.content | b64decode | trim }}"

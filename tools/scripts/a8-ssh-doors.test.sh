@@ -103,6 +103,15 @@ $LINE
 
 $LINE"
 expect "коментарі, порожні рядки й дубль того самого рядка → 0" 0 "рядків 2" "$d" "${A[@]}" --key "$KEY"
+# S3a (ADR-044 п.3): два ключі a8-ctl — T470 і оркестратор на самій A8 ($OLD тут —
+# просто другий валідний ключ). V22j передає обидва з a8_ctl_pubkeys.
+LOCAL_LINE="restrict,command=\"/usr/local/bin/a8-ctl\" $OLD orchestrator@a8 a8-ctl local"
+setup "$d" "$LINE
+$LOCAL_LINE"
+expect "S3a: обидва ключі (T470 і локальний) з рядками a8-ctl → 0" 0 "рядків 2" "$d" "${A[@]}" --key "$KEY a8-ctl@t470" --key "$OLD orchestrator@a8"
+expect "S3a: verify без локального ключа в списку — його рядок «не з поточних» → 1" 1 "не з поточних" "$d" "${A[@]}" --key "$KEY a8-ctl@t470"
+setup "$d" "$LINE"
+expect "S3a: локальний ключ у списку, а рядка немає — двері зачинені → 1" 1 "двері зачинені" "$d" "${A[@]}" --key "$KEY a8-ctl@t470" --key "$OLD orchestrator@a8"
 setup "$d" - "$(grep -v '^allowusers' <<<"$T_OK")"
 expect "без AllowUsers, ключа не задано й файла немає → 0" 0 "" "$d" "${A[@]}"
 setup "$d" - "$(grep -v '^allowusers agent' <<<"$T_OK")"
