@@ -67,6 +67,9 @@ def _export(
             "parameters": params,
             "thickness_mm": t,
             "material_code": material,
+            # Обов'язкове з #335 (густина з бази → маса в PDF); значення тут не
+            # впливає на гейти, які перевіряє цей файл.
+            "density_kg_m3": 7850,
         },
     )
     assert res.status_code != 500, res.text

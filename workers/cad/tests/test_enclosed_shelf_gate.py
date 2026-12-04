@@ -70,6 +70,24 @@ class TestEnclosedShelfGateUnit:
             == []
         )
 
+    def test_рівність_m_t_r_невалідна_гілка_геометрії(self) -> None:
+        # Issue #329: M == t+r (7.5 == 5+2.5), h=7.5 → гілка геометрії, не
+        # мінімальної полиці — інакше повідомлення суперечить сам собі
+        # («не менше 7.5 … зараз 7.5 мм»).
+        errs = validate_enclosed_shelf(
+            "enclosed_shelf",
+            {"stiffening_rib": {"height_mm": 7.5}, "bend_radius_mm": 2.5},
+            5,
+        )
+        assert len(errs) == 1
+        assert errs[0].code == "FLANGE_TOO_SHORT"
+        detail = errs[0].detail
+        assert "більше за 7.5" in detail
+        assert "товщина 5" in detail
+        assert "радіус 2.5" in detail
+        assert "не менше" not in detail
+        assert "мінімальна полиця" not in detail
+
     def test_ребро_більше_m_але_на_межі_t_r_невалідне(self) -> None:
         # M=7.5 < t+r=13 — тут діє геометрія (товщина+радіус), не мінімальна полиця.
         errs = validate_enclosed_shelf(
@@ -287,6 +305,7 @@ class TestEnclosedShelfGateServer:
                 },
                 "thickness_mm": 2.5,
                 "material_code": "cold_rolled_steel",
+                "density_kg_m3": 7850,
             },
         )
         assert res.status_code == 422, res.text
@@ -306,6 +325,7 @@ class TestEnclosedShelfGateServer:
                 },
                 "thickness_mm": 2,
                 "material_code": "cold_rolled_steel",
+                "density_kg_m3": 7850,
             },
         )
         assert res.status_code == 422, res.text
@@ -320,6 +340,7 @@ class TestEnclosedShelfGateServer:
                 "parameters": {**ENCLOSED_SHELF_VALID_PARAMS, "side_perforation": SIDE},
                 "thickness_mm": 2,
                 "material_code": "cold_rolled_steel",
+                "density_kg_m3": 7850,
             },
         )
         assert res.status_code == 200, res.text
@@ -333,6 +354,7 @@ class TestEnclosedShelfGateServer:
                 "parameters": {**ENCLOSED_SHELF_VALID_PARAMS, **params},
                 "thickness_mm": t,
                 "material_code": "cold_rolled_steel",
+                "density_kg_m3": 7850,
             },
         )
         if res.status_code != 422:
@@ -422,6 +444,7 @@ class TestSideHolesNearBendExport:
                 "parameters": params,
                 "thickness_mm": 2.5,
                 "material_code": material,
+                "density_kg_m3": 7850,
             },
         )
         if res.status_code != 422:
@@ -485,6 +508,7 @@ class TestSideHolesNearBendExport:
                 },
                 "thickness_mm": 2.5,
                 "material_code": "cold_rolled_steel",
+                "density_kg_m3": 7850,
             },
         )
         assert res.status_code == 422, res.text
