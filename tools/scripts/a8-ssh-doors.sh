@@ -29,7 +29,10 @@
 #   - Що T470 справді входить: це доводить лише `ssh a8-ctl status` з T470.
 #
 # Використання (від root — sshd -T читає ключі хоста):
-#   a8-ssh-doors.sh --agent agent --admin yurii [--key "ssh-ed25519 AAAA… коментар"]…
+#   a8-ssh-doors.sh --agent agent --admin yurii [--key "ssh-ed25519 AAAA… коментар"]… [--closed orchestrator]…
+#   --closed <користувач> — sshd мусить його НЕ пускати (AllowUsers/DenyUsers/AllowGroups/
+#   DenyGroups): orchestrator з власним ~/.ssh/authorized_keys пройшов би повз пісочницю
+#   (S3a, рецензія #354, п.7). Роль sshd не чіпає — це вимога до конфігурації A8.
 #   (--key=<рядок> теж можна; ключів може бути кілька або жодного)
 # Вихід: 0 — двері такі, як описано; 1 — порушення (кожне рядком «✗»); 2 — виклик.
 #
@@ -45,13 +48,14 @@ ID="${A8_ID:-id}"
 CTL_OPTS='restrict,command="/usr/local/bin/a8-ctl"'
 
 agent="" admin=""
-keys=()
+keys=() closed=()
 while (($#)); do
   case "$1" in
     --agent) agent="${2:-}"; shift 2 || exit 2 ;;
     --admin) admin="${2:-}"; shift 2 || exit 2 ;;
     --key) keys+=("${2:-}"); shift 2 || exit 2 ;;
     --key=*) keys+=("${1#--key=}"); shift ;;
+    --closed) closed+=("${2:-}"); shift 2 || exit 2 ;;
     *) echo "a8-ssh-doors: невідомий аргумент: $1" >&2; exit 2 ;;
   esac
 done
@@ -87,7 +91,11 @@ cfg_values() { sed -n "s/^$1 //p" <<<"$2"; }
 
 # Відмова sshd у доступі — порушення лише тоді, коли доступ мусить бути (need=1).
 # agent без заданого ключа a8-ctl не мусить проходити AllowUsers — так навіть краще.
-deny_access() { ((need)) && bad+=("$1"); }
+denials=0
+deny_access() {
+  denials=$((denials + 1))
+  ((need)) && bad+=("$1")
+}
 
 root_checked=0
 check_user() { # check_user <користувач> <роль: агент|адмін> <need: 1 — мусить входити>
@@ -200,6 +208,17 @@ if ((${#bad[@]} == before)); then
   ((${#wanted[@]} > 0)) && ok+=("$agent (агент): sshd пускає, лише ключем; паролів немає") ||
     ok+=("$agent (агент): ключа a8-ctl не задано — проходити AllowUsers не мусить; паролів немає")
 fi
+# Закриті користувачі: sshd мусить відкинути їх ще до ключа.
+for u in ${closed[@]+"${closed[@]}"}; do
+  [[ -n "$u" ]] || { bad+=("--closed без імені"); continue; }
+  before_d=$denials
+  check_user "$u" закритий 0
+  if ((denials == before_d)); then
+    bad+=("$u (закритий): sshd пускає його ключем з ~$u/.ssh — потрібен DenyUsers $u або AllowUsers без нього (docs/19 §B.2)")
+  else
+    ok+=("$u (закритий): sshd не пускає")
+  fi
+done
 check_match_blocks
 
 # ─── Файли ключів agent ──────────────────────────────────────────────────────
