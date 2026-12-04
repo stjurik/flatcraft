@@ -121,6 +121,25 @@ else
   bad "спільна дата для моделі без власного старту не діє: '$dflt'"
 fi
 
+# Дефолт без змінної: Hydrogen і Neon — з 2026-12-02 (рішення yurii, hart-inbox #31; тінь
+# Neon до цієї дати в іспит не входить). Neon стоїть ДРУГИМ у переліку — так тест ловить і
+# неправильний роздільник, і межу: виклик саме 2026-12-02 — уже у вікні (рецензія #342).
+{
+  head -4 "$T/stats.md"
+  echo "| 2026-11-25 | n1 тінь | Gemini 4 Neon (Medium) | ok | так | 1/0 | **1** — тінь |"
+  echo "| 2026-12-02 | n2 | Gemini 4 Neon (Medium) | ok | так | 1/0 | **0** — чисто |"
+  echo "| 2026-12-01 | y1 | Gemini 4 Hydrogen (High) | ok | так | 1/0 | **1** — до старту |"
+  echo "| 2026-12-02 | y2 | Gemini 4 Hydrogen (High) | ok | так | 1/0 | **0** — чисто |"
+} >"$T/defaultwin.md"
+dw="$(bash "$SCRIPT" "$T/defaultwin.md" 2>&1)"
+nn="$(grep -F '| Gemini 4 Neon (Medium) |' <<<"$dw")"
+hy="$(grep -F '| Gemini 4 Hydrogen (High) |' <<<"$dw")"
+if [[ "$nn" == *"| Gemini 4 Neon (Medium) | 2 | 1 | 0 | 0% | 0 |"* && "$hy" == *"| Gemini 4 Hydrogen (High) | 2 | 1 | 0 | 0% | 0 |"* ]]; then
+  ok "дефолт: Neon і Hydrogen — з 2026-12-02 (тінь і ранні виклики — лише в «усього»)"
+else
+  bad "дефолтні дати старту не діють: Neon='$nn' Hydrogen='$hy'"
+fi
+
 # Межа саме 10, а не «скільки-небудь»: 9 викликів, усі з вигадками, — ще
 # рано. Без цього випадку поріг 5 замість 10 проходив набір (мутація M5).
 {
@@ -632,6 +651,9 @@ if [[ -z "${AGY_STATS_SUMMARY_UNDER_TEST:-}" && $fail == 0 ]]; then
     mutate "зсунутий рядок рахується" 'END { if (bad) exit 3 }' 'END { }' lib
     mutate "\\| не екранується" '{ gsub(/\\\|/, "\037") }' '{ }' lib
     mutate "читаються будь-які файли теки" "-maxdepth 1 -type f -name '*.md'" "-type f" lib
+    mutate "дефолту дат старту немає" '${AGY_MODEL_WINDOW_STARTS:-Gemini 4 Hydrogen (High)=2026-12-02;Gemini 4 Neon (Medium)=2026-12-02}' '${AGY_MODEL_WINDOW_STARTS:-}'
+    mutate "роздільник дат старту — кома" 'nm = split(mws, pairs, ";")' 'nm = split(mws, pairs, ",")'
+    mutate "день старту — ще не у вікні" 'if (date < ((model in mstart) ? mstart[model] : ws)) next' 'if (date <= ((model in mstart) ? mstart[model] : ws)) next'
     mutate "лише архів, без journal_rows" 'journal_rows "$FILE" | awk' "sed 's/\\\\|/\\x1f/g' \"\$FILE\" | awk"
   }
   rm -rf "$M"

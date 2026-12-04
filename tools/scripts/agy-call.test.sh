@@ -49,7 +49,7 @@ case "$model" in
 esac
 {
   echo 'I resolved via default: label="Gemini 3.1 Pro (High)"'
-  echo "I Propagating selected model override to backend: label=\"$label\""
+  [ -n "${STUB_NO_PROPAGATE:-}" ] || echo "I Propagating selected model override to backend: label=\"$label\""
 } >"$log"
 if [ "${STUB_SCOPE:-0}" = 1 ]; then
   echo x >"$STUB_WT/rogue-from-test.txt"
@@ -109,6 +109,16 @@ cn="$(ctx neon)"
 STUB_NEON_LABEL="Gemini 4 Argon (Medium)" "$SCRIPT" "$TMP/wt" "$cn" gemini-4-neon-medium neon1 >/dev/null 2>&1
 [ "$?" = 5 ] && okn=1 || okn=0
 check "Neon: у лозі мітка іншої моделі → rc=5" "$okn"
+cn2="$(ctx neon2)"
+"$SCRIPT" "$TMP/wt" "$cn2" gemini-4-neon-medium neon2 >/dev/null 2>&1
+[ "$?" = 0 ] && okn2=1 || okn2=0
+check "Neon: модель у таблиці, мітка збіглась → rc=0" "$okn2"
+# Рядка «Propagating …» немає → у журнал іде МІТКА з таблиці, а не CLI-ідентифікатор:
+# лічильник ключує модель за міткою (рецензія #342).
+cn3="$(ctx neon3)"
+STUB_NO_PROPAGATE=1 "$SCRIPT" "$TMP/wt" "$cn3" gemini-4-neon-medium neon3 >/dev/null 2>&1
+if grep -qF '| невідомо → Gemini 4 Neon (Medium) |' "$TMP/logs/neon3.row.md" 2>/dev/null; then okn3=1; else okn3=0; fi
+check "без мітки в лозі: журнал пише «невідомо → <мітка>», а не ідентифікатор" "$okn3"
 
 # 2. Відмова ДО виклику agy: поганий виклик (не 4 аргументи) → rc=2, agy не викликано.
 reset_calls

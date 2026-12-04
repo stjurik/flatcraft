@@ -26,8 +26,9 @@
 # правди — пізніший рядок `Propagating selected model override to backend:
 # label="…"` (docs/promts/orchestrator-autonomy.md §3.3). Якщо такого рядка
 # в лозі немає — довіряти аргументу небезпечно (agy міг узяти дефолт), тож
-# колонка журналу пише «невідомо → <модель з аргументу>» (agy-stats-summary.sh
-# саме так рахує сумнів проти моделі).
+# колонка журналу пише «невідомо → <мітка моделі з аргументу>» (agy-stats-summary.sh
+# саме так рахує сумнів проти моделі). Саме мітка, а не CLI-ідентифікатор: журнал і
+# лічильник ключують модель за міткою, інакше сумнів лягав би не на ту модель (рецензія #342).
 #
 # Інтерфейс: tools/scripts/agy-call.sh <worktree> <файл-контексту> <модель> <мітка>
 # Змінні: AGY (дефолт agy), AGY_CALL_LOGS (дефолт $HOME/hart-wt/tmp-agy-logs),
@@ -233,7 +234,7 @@ if [[ -n "$DETECTED_LABEL" ]]; then
   LABEL_MISMATCH=0
   [[ "$DETECTED_LABEL" == "$LABEL_FOR_MODEL" ]] || LABEL_MISMATCH=1
 else
-  MODEL_COL="невідомо → $MODEL"
+  MODEL_COL="невідомо → $LABEL_FOR_MODEL"
   LABEL_MISMATCH=1
 fi
 
