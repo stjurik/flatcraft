@@ -28,6 +28,13 @@
 #   tools/scripts/install-orchestrator-profile.sh --check     # лише перевірити: 0 = усе на місці
 #   tools/scripts/install-orchestrator-profile.sh --replace   # дозволи — РІВНО профіль
 #   … --host a8                                                # профіль оркестратора на A8 (S3b)
+#   … --print --host a8                                        # лише надрукувати профіль A8 (для root-файла)
+#
+# root-файл A8 (рішення Архітектора 04.12, hart-inbox #35; ADR-044 п.4, редакція 5 у
+# #338). `allowUnsandboxedCommands: false` з settings.local.json може не діяти
+# (Claude Code обмежує цей ключ для project/local settings), тож на A8 крок кличе
+# `claude -p --settings /usr/local/libexec/a8-orch/settings.a8.json`. Файл (root, 0644)
+# роль генерує з `--print --host a8` на контролері; `--check --host a8` звіряє і його.
 #
 # --host a8 (ADR-044 п.4–5, постановка S3, етап S3b). На A8 профіль = профіль T470
 # + накладка `.claude/settings.orchestrator.a8.json`: заборони на секрети й /proc,
@@ -57,7 +64,7 @@ BACKUP_DIR="${FLATCRAFT_BACKUP_DIR:-$HOME/.flatcraft-backups}"
 MODE="" HOST=t470 host_set=0
 while (($#)); do
   case "$1" in
-    --check | --replace) [[ -z "$MODE" ]] || { MODE=bad; break; }; MODE="$1" ;;
+    --check | --replace | --print) [[ -z "$MODE" ]] || { MODE=bad; break; }; MODE="$1" ;;
     --host)
       if ((host_set)) || [[ "${2:-}" != a8 && "${2:-}" != t470 ]]; then MODE=bad; break; fi
       HOST="$2" host_set=1
@@ -66,8 +73,9 @@ while (($#)); do
   esac
   shift
 done
+[[ "$MODE" == --print && "$HOST" != a8 ]] && MODE=bad
 if [[ "$MODE" == bad ]]; then
-  echo "використання: $(basename "$0") [--check | --replace] [--host a8|t470]" >&2
+  echo "використання: $(basename "$0") [--check | --replace] [--host a8|t470] | --print --host a8" >&2
   exit 2
 fi
 WORK_DIR="$(mktemp -d)"
@@ -325,6 +333,19 @@ if ! jq -e --arg c "$(hook_cmd guard-destructive.sh)" '
   echo "відмова: у профілі немає хука PreToolUse (matcher Bash) guard-destructive.sh — локальний файл не змінено" >&2
   exit 1
 fi
+# Профіль A8 для root-файла --settings: ~/ розгорнуто в домашню теку orchestrator, а
+# не в $HOME того, хто друкує (друкує контролер, не A8).
+A8_HOME=/home/orchestrator
+A8_SETTINGS="${FLATCRAFT_A8_SETTINGS:-/usr/local/libexec/a8-orch/settings.a8.json}" # шов — лише для тестів
+a8_print() {
+  jq -S --arg h "$A8_HOME" '.permissions.additionalDirectories |= (if . == null then null
+    else map(if startswith("~/") then $h + .[1:] else . end) end)' "$PROFILE"
+}
+if [[ "$MODE" == --print ]]; then
+  a8_print
+  exit 0
+fi
+
 # Файл хука з коміту, на який зараз указує main на origin. SHA — з ls-remote
 # (відповідь самого origin); об'єкти git адресуються вмістом, тож підмінити
 # файл за справжнім SHA локально не можна.
@@ -418,6 +439,15 @@ old_claude() { # друкує попередження, якщо claude з PATH 
   echo "  ⚠ Claude Code у терміналі — $v, а профіль діє, як написано, з $MIN_CLAUDE: заборона видалення гілки через «:гілка» тут не діє — оновіть: claude update"
 }
 
+# root-файл A8: рівно профіль A8 (порівняння JSON, не байтів).
+root_ok=1
+if [[ "$HOST" == a8 ]]; then
+  if [[ ! -f "$A8_SETTINGS" ]] || ! jq -e . "$A8_SETTINGS" >/dev/null 2>&1 ||
+    [[ "$(jq -S . "$A8_SETTINGS")" != "$(a8_print)" ]]; then
+    root_ok=0
+  fi
+fi
+
 if [[ "$MODE" == --check ]]; then
   # Небезпечні дозволи в локальному файлі — сказати, а не мовчати, і за будь-якого
   # результату перевірки: перша редакція називала їх лише тоді, коли профіль уже
@@ -429,7 +459,7 @@ if [[ "$MODE" == --check ]]; then
     echo "  ⚠ у локальному файлі дозволи, що пропускають довільні дії — прибирає --replace:"
     sed 's/^/    • /' <<<"$risky"
   }
-  if same_as_sets "$merged" "$current" && [[ "$hs" == ok || "$hs" == none ]]; then
+  if same_as_sets "$merged" "$current" && [[ "$hs" == ok || "$hs" == none ]] && ((root_ok)); then
     echo "OK: профіль оркестратора вже в $LOCAL"
     # Інформація, не помилка: скільки дозволів накопичилось понад профіль.
     extra="$(jq -n --argjson l "$current" --slurpfile p "$PROFILE" \
@@ -441,6 +471,8 @@ if [[ "$MODE" == --check ]]; then
   fi
   same_as_sets "$merged" "$current" ||
     echo "НЕ ВСТАНОВЛЕНО: у $LOCAL бракує частини профілю — запустіть без --check" >&2
+  ((root_ok)) ||
+    echo "НЕ ВСТАНОВЛЕНО: root-файл $A8_SETTINGS (claude -p --settings) немає чи він розійшовся з профілем A8 — його ставить роль A8" >&2
   [[ "$hs" == noorigin ]] && echo "НЕ ПЕРЕВІРЕНО: немає зв'язку з origin — копію хука нема з чим звірити" >&2
   [[ "$hs" == notonmain ]] && echo "НЕ ВСТАНОВЛЕНО: tools/scripts/$notonmain ще немає на main на origin — профіль ставиться після merge" >&2
   for f in ${hooks_missing[@]+"${hooks_missing[@]}"}; do
