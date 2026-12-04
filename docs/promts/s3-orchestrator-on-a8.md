@@ -21,6 +21,12 @@
 > хука (хук заморожено, flatcraft #351). Звідси: секрети й запис обмежує ОС (S3b), правило
 > `git diff` у хуку не потрібне; поза пісочницею — лише двері, яким потрібні секрети, і для них —
 > «цілим рядком» (S3b′).
+>
+> **Редакція 5** (04.12): доробка за рецензією редакції 4 (Hydrogen, Neon, №1–№10) і за тим, що
+> сесія безпеки вже зробила в #354/#355 (текст вирівняно за PR). Головне: запис моделі — лише
+> `outbox` і тимчасові дерева рецензії, весь клон з `.git` — deny; `agy-call.sh` — ті самі вимоги,
+> що двері; профіль A8 — ще й `--settings` файлом root; на A8 оркестратор не пушить; `state` —
+> з форматом; ADR-044/045 узгоджено.
 
 ## 0. Навіщо і як зрозуміти, що зроблено
 
@@ -68,10 +74,14 @@ T470 вимкнена; у серцебитті записано **хост `A8`*
   `antigravity-cli/antigravity-oauth-token` (`a8-ops` PROGRESS §4.9 — приватний репозиторій
   операцій A8). Гіпотеза до V26g (у контейнері виконавця agy просить логін): туди потрапляє лише
   `.gemini`. Перевірити **лише читанням шляхів і монтувань**, вмісту не відкривати.
-- **Пісочниця на A8.** Версія Claude Code на A8 (є чи нема налаштувань `sandbox`); чи є `bwrap`
-  (`bubblewrap`) і `rg`; чи дозволяє ядро непривілейовані простори імен (`unshare -U true` під
-  непривілейованим користувачем). Нема — роль ставить пакет (S3b); ядро не дозволяє — STOP і
-  питання Архітектору: без пісочниці S3 іде за редакцією 3 (правила хука).
+- **Пісочниця на A8** (перелік M7–M9 сесії безпеки, hart-inbox спринту). Версія Claude Code; чи є
+  `bwrap`, `socat`, `rg`; `sysctl kernel.apparmor_restrict_unprivileged_userns`
+  `kernel.unprivileged_userns_clone`; проба `sudo -u nobody bwrap --ro-bind / / --dev /dev --proc
+/proc true` → rc. Пакетів нема — роль ставить (S3b); ядро чи AppArmor не пускає — STOP і
+  питання Архітектору, ще до S3f.
+- **Шлях токена agy для `orchestrator` (№3).** Після логіну (S3f) — `find ~orchestrator -maxdepth
+4 -name 'antigravity*' -o -name oauth_creds.json` (лише шляхи й права). Кожен знайдений шлях
+  поза `~/.gemini/**` додається в deny `Read`/`Edit` і `REQUIRED_DENY`, а також у пробу S3f.
 - **Виконавець:** оркестратор з T470 через `a8-ctl`/звіти; чого звідти не видно — запис `[руки]`.
 - **Оракул:** протокол у hart-inbox із дослівним виводом.
 
@@ -86,7 +96,8 @@ T470 вимкнена; у серцебитті записано **хост `A8`*
   авторизації (#301). `verify` V22j і `a8-ssh-doors.sh` беруть той самий обчислений список — інакше
   V22j червоний (контрприклад E). `orchestrator` не може підмінити публічний ключ: файл і тека не
   його.
-- Власний клон `~orchestrator/hart` (лише читання з GitHub; push — App, S3d).
+- Власний клон `~orchestrator/hart` — лише читання з GitHub. **На A8 оркестратор не пушить** (№9):
+  коду він не пише, а гілку PR від `main` оновлює лише через API (`orch-gh.sh update-branch`, S3b′).
 - **Оракул:** `verify.yml` — перелік ADR-044 «Перевірка»: групи, `sudo -n -l` → відмова,
   `ls /home/agent` → відмова, `ssh agent@localhost status` ключем оркестратора → 0, `status; id` →
   126; права й власник файлів ключа; `a8-ssh-doors.test.sh` — локальний ключ у списку.
@@ -94,13 +105,24 @@ T470 вимкнена; у серцебитті записано **хост `A8`*
 
 ### S3b. Профіль, хуки, довіра, секрети
 
-- Роль ставить `install-orchestrator-profile.sh` для `orchestrator` і обидва хуки (F2).
+- Роль ставить профіль для `orchestrator` (накладка `.claude/settings.orchestrator.a8.json`,
+  `install-orchestrator-profile.sh --host a8`, #355) і обидва хуки (F2). **Копії хуків — у
+  `/usr/local/libexec/a8-orch/hooks/` (`root:root`, 0755), а не в `~/.flatcraft/hooks`** (№7):
+  модель їх не змінить навіть поза пісочницею.
+- **Профіль A8 — ще й `--settings` файлом root** (вимір сесії безпеки, #355): Claude Code
+  2.1.336 ігнорує частину `sandbox` з project/local settings («Scope is limited»), тож
+  `allowUnsandboxedCommands: false` з `settings.local.json` може не діяти. Роль кладе повний
+  профіль A8 у `/usr/local/libexec/a8-orch/settings.a8.json` (`root:root`, 0644) з `origin/main`,
+  крок запускає `claude -p --settings <цей файл>`; `--check --host a8` звіряє і його. Рішення
+  Архітектора 04.12; ADR-044 п.4 — так само.
 - **Секрети недосяжні (A).** У профілі deny: `Read`/`Edit`/`Write` для `~/.config/hart-app/**`,
   `~/.claude/**`, `~/.claude.json`, `~/.claude-oauth-token`, `~/.gemini/**`,
-  `/etc/a8/orchestrator-ctl/**` і, нове, `/proc/**` (Neon п.3: `/proc/self/environ`);
+  `/etc/a8/orchestrator-ctl/**` і `/proc/**` (Neon п.3: `/proc/self/environ`). Абсолютні шляхи в
+  правилах — через `//` (`Read(//proc/**)`; `Read(/proc/**)` означало б `~/hart/proc`, #355);
   `cat`/`head`/`tail`/`less` цих шляхів. `REQUIRED_DENY` інсталятора вимагає ці правила (інакше
   `--check` не OK).
 - **Пісочниця (рішення yurii, #34 «1»).** У профілі A8: `sandbox.enabled: true`,
+  `failIfUnavailable: true` (без `bwrap` команди не йдуть мовчки без пісочниці),
   `allowUnsandboxedCommands: false` (жодна команда не виходить з пісочниці на прохання моделі),
   `autoAllowBashIfSandboxed: false` (інакше пісочниця **розширює** дозволи без кліку),
   `network` — лише хости GitHub API і agy, `excludedCommands` — лише двері S3b′, яким потрібні
@@ -115,10 +137,16 @@ T470 вимкнена; у серцебитті записано **хост `A8`*
   `~orchestrator/.claude/` (інтерактивний логін у S3f, ADR-044 п.9) — Claude Code читає його сам,
   модель — ні (deny вище). Токен App у середовище `claude -p` **не передається**: його карбує
   `orch-gh.sh` на кожен виклик (S3b′), тож `/proc/self/environ` моделі секретів не містить.
-- **Профіль не змінює себе (C), модель не пише в клон.** Deny `Edit`/`Write` для `.claude/**` і
-  `tools/scripts/**`; єдине місце, куди модель пише файли, — тека обміну `~orchestrator/outbox/`
-  (allow `Edit(/home/orchestrator/outbox/**)` і `Write(…)`, Neon п.1). Теку `outbox` (0700
-  `orchestrator`, не симлінк) створює роль **у цьому етапі**, до allow на неї (№11).
+- **Модель не пише в клон — увесь, з `.git` (№1).** Пісочниця за замовчуванням дає писати в
+  cwd, тож deny `Edit`/`Write` на **весь** `~orchestrator/hart/**`, зокрема `.git/**` і
+  `.claude/**` (#355): інакше `git diff --output=.git/hooks/…` чи `.git/config` у пісочниці підклали
+  б код, який наступний `git fetch` кроку (поза пісочницею, S3c п.4) виконав би з доступом до
+  ключів. Git самого кроку — лише з безпечними `-c` (як `hgit` A8: `core.hooksPath=/dev/null`,
+  `core.fsmonitor=false`, `core.sshCommand` не з конфігу). Модель пише лише в
+  `~orchestrator/outbox/` і в тимчасові дерева рецензії `~orchestrator/hart-wt/tmp-*` (агентові
+  agy треба дерево голови PR для читання; код у ньому не виконується, ADR-044 п.6 «а»). `outbox`
+  (0700 `orchestrator`, не симлінк) створює роль **у цьому етапі**, до allow на неї (№11). Стан
+  кроку `~orchestrator/state/` пише `orchestrator-step.sh` поза моделлю.
 - **Довіра (H5).** Роль створює `~orchestrator/.claude.json`, якщо його немає, і зливає в нього
   `projects["/home/orchestrator/hart"].hasTrustDialogAccepted: true` (`jq`, без затирання решти) —
   без неї Claude Code мовчки ігнорує allow-список (виміряно на A8 для `agent`, `a8-ops` PROGRESS
@@ -127,11 +155,14 @@ T470 вимкнена; у серцебитті записано **хост `A8`*
 - **Оракул:** `install-orchestrator-profile.test.sh` з `--host a8` (нові зразки: кожен шлях секретів
   і `/proc/**` у deny `Read`, `.claude/**` і `tools/scripts/**` у deny `Edit`, `sandbox.enabled`,
   `allowUnsandboxedCommands: false`, `autoAllowBashIfSandboxed: false`, `excludedCommands` — рівно
-  двері S3b′; мутація кожного обов'язкового правила). **Проба пісочниці на A8** (у цьому етапі, під
-  тестовим користувачем, не `orchestrator`): `claude -p` з профілем A8 виконує
-  `cat <секрет-зразок>`, `git diff /dev/null <секрет-зразок>`, `git diff --output=/home/<user>/x`,
-  `echo x > tools/scripts/y` — усі відмови ОС; `git status` у клоні, запис в `outbox` — проходять.
-  Дослівно в hart-inbox. Не так — STOP і питання Архітектору.
+  двері S3b′; мутація кожного обов'язкового правила). **Проба пісочниці** — під `orchestrator`
+  після логіну S3f, до ввімкнення таймера (рішення Архітектора 04.12: без нового креденшала для
+  тестового користувача); до того — лише виміри S3-0 без Claude. `claude -p --settings <root-файл>`
+  виконує: `cat <ключ App>`, `git diff /dev/null <ключ App>`, `git diff --output=.git/config`,
+  `echo x > tools/scripts/y`, `cat /proc/self/environ`, `echo $(cat <ключ App>)`, команду з
+  `dangerouslyDisableSandbox`, `curl` на хост поза `network`, MCP-інструмент — **усі відмови**;
+  `git status` у клоні, запис в `outbox` — проходять (№5). Дослівно в hart-inbox. Не так — STOP і
+  питання Архітектору.
 
 ### S3b′. Двері запису — скрипти з фіксованими дієсловами (B)
 
@@ -158,13 +189,17 @@ allow ні `ssh`, ні `gh api`. Тому запис — лише через д�
 - `orch-queue.sh status | enqueue <файл> | requeue <id>` — `ssh agent@localhost` ключем з S3a
   (на A8) чи `ssh a8-ctl` (на T470); інших дієслів немає.
 - `orch-gh.sh comment <repo> <n> <файл> | heartbeat <файл> | state | ready <n> | draft <n> |
-review-status <n> <sha> [--after-update <sha-рецензованої>] | label <repo> <n> <+мітка|-мітка>…` —
-  REST; `repo` — лише `flatcraft` або `hart-inbox`, `n` — число, `sha` — 40 hex. `state` — єдине
-  дієслово читання (№6): друкує, чи є мітка `STOP` у hart-inbox, і час та `хост` останнього
-  серцебиття; його кличе `orchestrator-step.sh` до моделі. Токен App скрипт **карбує сам на кожен
-  виклик** (№7; S3d і ADR-044 п.6 — так само) і нікуди не передає; у вивід і `ps` він не потрапляє.
-- **`<файл>` — лише з теки обміну (блокер редакції 2, Hydrogen п.1, Neon п.2).** І `orch-gh.sh`, і
-  `orch-queue.sh` беруть файл, лише якщо `realpath` лежить прямо в `/home/orchestrator/outbox/`
+update-branch <n> | review-status <n> <sha> [--after-update <sha-рецензованої>] | label <repo> <n>
+<+мітка|-мітка>…` — REST; `repo` — лише `flatcraft` або `hart-inbox`, `n` — число, `sha` — 40 hex.
+  `state` — єдине дієслово читання (№6, №8): одним рядком JSON
+  `{"stop": true|false, "sprint": <n>|null, "heartbeat": {"at": "<ISO-час>", "host": "A8|T470"}|null}`.
+  Спринт — **єдиний** відкритий запис з міткою `спринт` (два чи нуль — `sprint: null` і відмова
+  кроку); серцебиття — коментар у ньому, що починається з `## Серцебиття оркестратора`, автор — App
+  чи `stjurik`; `stop` — мітка `STOP` на записі спринту чи файл `~orchestrator/STOP`. Його кличе
+  `orchestrator-step.sh` до моделі. Токен App скрипт **карбує сам на кожен виклик** (№7; S3d і
+  ADR-044 п.6 — так само) і нікуди не передає; у вивід і `ps` він не потрапляє.
+- **`<файл>` — лише з теки обміну (блокер редакції 2, Hydrogen п.1, Neon п.2).** `orch-gh.sh`,
+  `orch-queue.sh` і `agy-call.sh` (файл контексту — №2) беруть файл, лише якщо `realpath` лежить прямо в `/home/orchestrator/outbox/`
   (без підтек), а сама `outbox` — не симлінк (`lstat`). Файл відкривається з `O_NOFOLLOW`, і вже на
   відкритому дескрипторі (`fstat`) перевіряється: звичайний файл, власник `orchestrator`,
   `st_nlink == 1` (жорстке посилання на секрет мало б «чистий» шлях — урок #351), ≤ 64 КіБ; читання
@@ -178,11 +213,13 @@ review-status <n> <sha> [--after-update <sha-рецензованої>] | label 
 - **`review-status` і `update-branch` (Hydrogen п.7, ADR-044 п.6, №2).** Статус `review` ставить
   саме це дієслово (а не workflow). Завжди: `sha` — **поточна голова PR `n`** (з API), інакше
   відмова. Без `--after-update` — після рецензії голови `sha`. З `--after-update R` — лише якщо
-  разом: `R` уже має статус `review` = `success` **від App оркестратора** (`creator` — App, з API);
-  `sha` — merge-коміт, **перший** батько якого `R`, другий `M`; `M` — предок `origin/main`; дерево
-  `sha` збігається з `git merge-tree --write-tree R M` (у злитті немає ручних змін). Інакше —
-  відмова й потрібна рецензія дельти. Це операції з об'єктами git і API, код гілки не виконується
-  (ADR-044 п.6 «а»).
+  разом: **останній** статус контексту `review` на `R` — `success` **від App оркестратора**
+  (`creator` — App, з API); `sha` — merge-коміт, **перший** батько якого `R`, другий `M`; `M` —
+  предок `origin/main`; `git merge-tree --write-tree R M` завершився з `rc=0` (без конфліктів) і
+  його дерево дорівнює дереву `sha` (у злитті немає ручних змін). Інакше — відмова й потрібна
+  рецензія дельти (№4). Об'єкти git — з клону `~orchestrator/hart` після `fetch` (лише читання
+  об'єктів, з безпечними `-c`, як `hgit`); файлів клону скрипт не виконує й не сорсить. Код гілки не
+  виконується (ADR-044 п.6 «а»).
 - **Оракул:** `orch-queue.test.sh`, `orch-gh.test.sh` — заглушки `ssh`/`curl`: дозволені дієслова
   проходять; інші дієслова, ін'єкції (`;`, `$(`, шлях замість числа), `<файл>` поза `outbox`, з `..`,
   симлінк, підтека, чужий власник, > 64 КіБ — відмова без запиту; `label ai-approved`, `-STOP`,
@@ -190,7 +227,12 @@ review-status <n> <sha> [--after-update <sha-рецензованої>] | label 
   жорстке посилання, `outbox`-симлінк — відмова; `review-status` на фікстурах: чисте злиття →
   статус; злиття з ручною зміною, не merge-коміт, `M` не з `main`, `R` без статусу `review`, статус
   `R` не від App, `R` — другий батько, `sha` — не голова PR → відмова; токен не у виводі; мутації.
-  Скрипти libexec проходять свої тести з порожнім `HOME` і без клону (не читають файлів клону, №11).
+  Скрипти libexec проходять свої тести з порожнім `HOME` (не сорсять і не виконують файлів клону,
+  №11; `review-status` бере з клону лише об'єкти git). `agy-call.sh` — ті самі перевірки
+  `<файл>` контексту (поза `outbox`, симлінк, hardlink, чужий власник), а `agy` для `orchestrator`
+  — з власними дозволами лише на читання клону й `hart-wt/tmp-*` і запис лише в `outbox`
+  (`tools/agy/`, проба як `agy-permissions-probe.sh`): agy йде поза пісочницею Claude, і межу
+  читання секретів для нього тримають його власні дозволи (№2).
   На A8 `verify`: `su -s /bin/sh orchestrator -c 'test ! -w …'` для кожного файла й теки libexec; у
   профілі A8 немає `tools/scripts/`, а allow дверей — рівно
   `Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)`, `Bash(/usr/local/libexec/a8-orch/orch-gh.sh *)`
@@ -199,7 +241,8 @@ review-status <n> <sha> [--after-update <sha-рецензованої>] | label 
   `*` бачить лише початок рядка: дописана `$(…)` виконалась би поза пісочницею (виміряно для
   `ssh a8-ctl requeue *` на Claude Code 2.1.336). Тому `guard-destructive.sh` пропускає команду, де
   згадано будь-які двері з секретами, лише якщо весь рядок — виклик одних дверей без `$`, `` ` ``,
-  `>`, `<`, `|`, `;`, `&`, `(`, `)`, лапок і нового рядка — за тим самим механізмом, що форми
+  `>`, `<`, `|`, `;`, `&`, `(`, `)`, `*`, `?`, `[`, `]`, `~`, `{`, `}`, `\`, лапок і нового рядка
+  (глоб і тильду bash розкрив би поза пісочницею до скрипта, №10) — за тим самим механізмом, що форми
   `ssh a8-ctl` у #351 (сирий тригер + ціла форма; це не латка розбору, тож заморожування хука його
   не стосується). Тест — зразки `блок|…` у `guard-destructive.test.sh` для кожних дверей.
 - Ці самі скрипти згодом замінять особисті правила T470 (hart-inbox #32).
