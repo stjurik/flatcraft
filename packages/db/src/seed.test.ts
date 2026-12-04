@@ -2,6 +2,10 @@
  * Перевіряє форму seed-даних. Інтеграційний тест (вставка у реальну Postgres)
  * — окремо, після `docker compose up`.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -10,6 +14,46 @@ import {
   STANDARD_THICKNESSES_MM,
   STAINLESS_EXCLUDED_THICKNESS_MM,
 } from "./seed.js";
+
+// CLAUDE.md §7 і довідник матеріалів — одне й те саме (flatcraft #344, оракул 1): раніше §7
+// називав мідь і латунь, а вибрати їх було неможливо. Ключове слово з рядка «Матеріали» §7 —
+// для кожного коду сіду; міді й латуні в переліку MVP немає (рішення yurii 2026-12-04, «б»).
+const CLAUDE_MD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../CLAUDE.md");
+const SECTION7_KEYWORD: Record<string, string> = {
+  cold_rolled_steel: "холоднокатана",
+  hot_rolled_steel: "гарячекатана",
+  galvanized_steel: "оцинкована",
+  stainless_304: "304",
+  stainless_430: "430",
+  aluminum_amg3: "АМг3",
+  aluminum_5754: "5754",
+};
+
+describe("CLAUDE.md §7 ↔ SEED_MATERIALS", () => {
+  const row = readFileSync(CLAUDE_MD, "utf8")
+    .split("\n")
+    .find((l) => l.startsWith("| Матеріали"));
+
+  it("рядок «Матеріали» є", () => {
+    expect(row).toBeDefined();
+  });
+
+  it("кожен матеріал сіду названо в §7", () => {
+    for (const m of SEED_MATERIALS) {
+      const keyword = SECTION7_KEYWORD[m.code];
+      expect(keyword, `немає ключового слова для ${m.code}`).toBeDefined();
+      expect(row).toContain(keyword);
+    }
+  });
+
+  it("міді й латуні немає ні в переліку MVP §7, ні в сіді", () => {
+    const mvpList = (row ?? "").split("(")[0] ?? "";
+    expect(mvpList).not.toMatch(/мідь|латун/i);
+    const codes = SEED_MATERIALS.map((m) => m.code);
+    expect(codes).not.toContain("copper");
+    expect(codes).not.toContain("brass");
+  });
+});
 
 describe("SEED_MATERIALS", () => {
   it("містить 7 матеріалів", () => {

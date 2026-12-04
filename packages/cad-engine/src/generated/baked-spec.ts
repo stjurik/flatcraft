@@ -179,9 +179,7 @@ export const bakedSpec: BendMachineSpec = {
       "stainless_304": 0.45,
       "stainless_430": 0.44,
       "aluminum_5754": 0.33,
-      "aluminum_amg3": 0.33,
-      "copper": 0.38,
-      "brass": 0.38
+      "aluminum_amg3": 0.33
     },
     "ratio_correction": [
       {
@@ -210,9 +208,7 @@ export const bakedSpec: BendMachineSpec = {
       "stainless_304": 2.5,
       "stainless_430": 2.5,
       "aluminum_5754": 1.5,
-      "aluminum_amg3": 1.5,
-      "copper": 1.5,
-      "brass": 1.5
+      "aluminum_amg3": 1.5
     }
   }
 };
