@@ -122,7 +122,7 @@ const stiffeningRibValidator: ProfileValidator<EnclosedShelfParameters> = (param
   if (rib.height_mm >= minFlangeMm && rib.height_mm > tr) return [];
   const threshold = Math.max(minFlangeMm, tr);
   const message =
-    minFlangeMm >= tr
+    minFlangeMm > tr
       ? `Збільшіть «Висота ребра» до мінімум ${fmt(threshold)} мм (мінімальна полиця після гиба) — зараз ${fmt(rib.height_mm)} мм.`
       : `Збільшіть «Висота ребра» до більше ${fmt(threshold)} мм ` +
         `(товщина ${fmt(thicknessMm)} + радіус ${fmt(params.bend_radius_mm)}) — ` +

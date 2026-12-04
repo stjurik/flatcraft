@@ -153,6 +153,29 @@ describe("enclosedShelfDefinition — stiffeningRibValidator (Argon-контрп
     expect(ribIssue?.code).toBe("FLANGE_TOO_SHORT");
   });
 
+  // Issue #329: при M == t+r (7.5 == 5+2.5) обирається гілка геометрії, не
+  // мінімальної полиці — інакше повідомлення суперечить сам собі («не
+  // менше 7.5 … зараз 7.5 мм»).
+  it("M == t+r (7.5 == 5+2.5), h=7.5 → issue FLANGE_TOO_SHORT, повідомлення про товщину+радіус", () => {
+    const issues = runValidators(
+      {
+        ...enclosedShelfDefinition.defaults,
+        bend_radius_mm: 2.5,
+        stiffening_rib: { height_mm: 7.5 },
+      },
+      5,
+    );
+    const ribIssue = issues.find((i) => i.field === "stiffening_rib.height_mm");
+    expect(ribIssue?.code).toBe("FLANGE_TOO_SHORT");
+    const m = ribIssue?.message ?? "";
+    expect(m).toContain("більше");
+    expect(m).toContain("7.5");
+    expect(m).toContain("товщина 5");
+    expect(m).toContain("радіус 2.5");
+    expect(m).not.toContain("не менше");
+    expect(m).not.toContain("мінімальна полиця");
+  });
+
   it("height_mm > t+r > M (13.5 при t=8, r=5) → без issue на stiffening_rib.height_mm", () => {
     const issues = runValidators(
       {
