@@ -2941,7 +2941,8 @@ _Шаблон нової ADR:_
 
 5. **Профіль і хуки ставить роль, а не людина.** `install-orchestrator-profile.sh` і копії
    **обох** хуків — `log-permission-request.sh` і `guard-destructive.sh` (без першого
-   `--check` падає, F2) — роль встановлює для `orchestrator`; `verify.yml` запускає `--check`.
+   `--check` падає, F2) — роль встановлює для `orchestrator`; `verify.yml` запускає
+   `--check --host a8` (профіль A8: пісочниця, libexec — постановка S3).
    Так закривається клас «профіль не встановлено» (#285). S3 ще додає в профіль:
    - deny на запис у `infra/**` — зараз його там немає (F1);
    - ~~allow рівно на `bash tools/scripts/merge-ready.sh …`~~ — _скасовано ADR-045 п.6 (merge —
@@ -2980,15 +2981,17 @@ _Шаблон нової ADR:_
 
    Встановлення — лише на `flatcraft` і `hart-inbox`. Приватний ключ — файлом
    `~orchestrator/.config/hart-app/private-key.pem` (0600), ніколи не друкується і не
-   потрапляє в чат. Токен встановлення (живе годину) карбується на кожен крок. App не
-   входить у список обходу захисту `main`.
+   потрапляє в чат. Токен встановлення (живе годину) карбує `orch-gh.sh` на кожен свій виклик
+   (постановка S3, етап S3b′; до моделі він не потрапляє). App не входить у список обходу
+   захисту `main`.
 
    **Межа ключа App (рецензія #297, S1, S2, S2+).** На 2026-11-02 захист `main` дозволяв merge
    без схвалення (`required_approving_review_count: 0`). _Стан на 2026-12-02 (API):_ 1 Approve,
    `require_code_owner_reviews`, CODEOWNERS `* @hartworke` (#325) — merge без Approve yurii
-   механічно неможливий. Права App (Contents і Pull requests на
-   запис) дають merge через API в обхід `merge-ready.sh`, а Issues на запис — мітку
-   `ai-approved`, яка запускає `ai-fix.yml` з токеном Claude. Ключ App і логіни лежать під
+   механічно неможливий. До цього (на 2026-11-02) права App (Contents і Pull requests на
+   запис) давали merge через API в обхід `merge-ready.sh`; Issues на запис і досі дають мітку
+   `ai-approved`, яка запускає `ai-fix.yml` з токеном Claude (тому `orch-gh.sh label` її не
+   ставить — постановка S3, S3b′). Ключ App і логіни лежать під
    тим самим uid, що виконував би код гілок PR (тести, оракули). Отже, код гілки, написаний
    агентом, міг би дочитати ключ, і тоді «merge лише через `merge-ready.sh`» тримався б
    тільки на тексті. Прогоном НЕ ПЕРЕВІРЕНО: користувача `orchestrator` ще немає. Варіанти:
@@ -3106,7 +3109,7 @@ _Шаблон нової ADR:_
 - `/home/agent` — 0750, `agent:agent`; `ls /home/agent` від `orchestrator` → відмова;
 - у `authorized_keys` агента обидва ключі, кожен з `restrict` і `command=`;
 - `ssh agent@localhost status` ключем оркестратора → 0, а `status; id` → 126;
-- `install-orchestrator-profile.sh --check` від `orchestrator` → OK;
+- `install-orchestrator-profile.sh --check --host a8` від `orchestrator` → OK;
 - таймер активний; останнє серцебиття свіже.
 
 ## ADR-045: Організація системи — ролі, ідентичності, цикли, гейти, етапи
