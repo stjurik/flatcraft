@@ -293,6 +293,9 @@
     chdir: "{{ a8_orch_home }}"
   become: true
   become_user: "{{ a8_orch_user }}"
+  # У check mode command усе одно стартує (перевіряє creates) — від користувача, якого
+  # на чистій машині ще немає (рецензія дельти #354, п.1).
+  when: not ansible_check_mode
 
 # ─── 4. Swap і swappiness (docs/19 §B.5) ───────────────────────────────────
 - name: Check if swap file exists

@@ -1390,7 +1390,7 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_ctl_pubkey:' "$DEFAULTS_Y"; then
   fi
 fi
 
-# Інваріант 19 — ключ a8-ctl оркестратора на A8 у списку ключів (S3a, ADR-044 п.3).
+# Інваріант 20 — ключ a8-ctl оркестратора на A8 у списку ключів (S3a, ADR-044 п.3).
 #
 # ЧОМУ. Пару генерує роль під root, а в a8_ctl_pubkeys ключ потрапляє з root-файла
 # через tasks/orchestrator-key.yml (контрприклад E постановки S3). Кожна вада тут
@@ -1424,7 +1424,10 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
   fi
   # Група orchestrator — окремою задачею ПЕРЕД користувачем з `group:` (рецензія дельти
   # #354, п.1): `user` групи не створює й на чистій машині падає.
-  grp="$(first_line '^[[:space:]]+(ansible\.builtin\.)?group:[[:space:]]*$' "$TASKS/main.yml")"
+  # Саме задача групи з name a8_orch_user (рецензія дельти #354, п.6), а не перша-ліпша.
+  grp="$(awk '/^[[:space:]]+(ansible\.builtin\.)?group:[[:space:]]*$/ { g = NR; next }
+    g && /^[[:space:]]+name:[[:space:]]*"\{\{ a8_orch_user \}\}"[[:space:]]*$/ { print g; exit }
+    /^- / { g = 0 }' "$TASKS/main.yml")"
   usr="$(first_line '^[[:space:]]+group:[[:space:]]*"\{\{ a8_orch_user \}\}"' "$TASKS/main.yml")"
   if [[ -n "$usr" ]] && { [[ -z "$grp" ]] || ((grp > usr)); }; then
     violations+=("tasks/main.yml: користувач orchestrator з group: (${usr}) без задачі ansible.builtin.group перед ним (${grp:-—}) — на чистій машині роль упаде (S3a)")

@@ -19,7 +19,7 @@
 Після виконання цього документа існує машина A8, на якій:
 
 1. Ubuntu Server 24.04 LTS, вмикається автоматично після зникнення живлення, не засинає.
-2. Три системні користувачі з різними правами: `yurii` (адмін), `runner` (CI), `agent` (агенти).
+2. Системні користувачі з різними правами: `yurii` (адмін), `runner` (CI), `agent` (агенти) і, з S3a (ADR-044 п.1), `orchestrator` (оркестратор на A8: без sudo, поза `docker` і `agent`, ssh його не пускає — §B.2).
 3. Docker + toolchain (Node 22, pnpm, uv, системні залежності Playwright).
 4. Зареєстрований self-hosted GitHub Actions runner — **лише після** переходу репо в private.
 5. Робочі інтерактивні логіни: `claude setup-token`, `agy` (Gemini), `cloudflared`, Discord-бот.
