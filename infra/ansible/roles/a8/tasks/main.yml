@@ -324,12 +324,17 @@
     argv:
       - grep
       - -rlE
-      # Наш файл і його копії (`a8-bwrap.orig`, `.dpkg-*`) — не чужий профіль.
-      - --exclude=a8-bwrap*
-      # Лише ЗАГОЛОВКИ профілів, прив'язаних до /usr/bin/bwrap: `profile ІМ'Я /usr/bin/bwrap … {`,
-      # `profile /usr/bin/bwrap {`, `/usr/bin/bwrap flags=(…) {`. Не `/usr/bin/bwrap-helper`
-      # і не рядки-правила чужих профілів (`/usr/bin/bwrap rix,`) — рецензія дельти #355.
-      - "^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/usr/bin/bwrap([[:space:]]+flags=\\([^)]*\\))?[[:space:]]*\\{"
+      # Наш файл і його копії — не чужий профіль; рівно ці імена, а не все з таким
+      # початком (рецензія дельти f22324c..44f200e, п.2).
+      - --exclude=a8-bwrap
+      - --exclude=a8-bwrap.orig
+      - --exclude=a8-bwrap~
+      - --exclude=a8-bwrap.dpkg-*
+      # Лише ЗАГОЛОВКИ профілів, прив'язаних до /usr/bin/bwrap: необов'язкове `profile [ІМ'Я]`,
+      # шлях, будь-які групи `(…)` з `ім'я=` чи без (`flags=`, `xattrs=`, `flags = (…)`), далі
+      # `{` або кінець рядка (`{` на наступному). Не `/usr/bin/bwrap-helper`, не коментар і не
+      # рядки-правила чужих профілів (`/usr/bin/bwrap rix,`) — рецензії дельт #355.
+      - "^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/usr/bin/bwrap([[:space:]]+([a-z_]+[[:space:]]*=[[:space:]]*)?\\([^)]*\\))*[[:space:]]*(\\{.*)?$"
       - /etc/apparmor.d
   register: a8_bwrap_other_profiles
   changed_when: false
