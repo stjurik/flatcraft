@@ -972,7 +972,8 @@
     # обмеження AppArmor мусить його відкинути. Проходить — обмеження вимкнене чи
     # обійдене, і проба bwrap вище нічого не каже про профіль.
     - [unshare, -Urm, "true"]
-    - [sysctl, -n, kernel.apparmor_restrict_unprivileged_userns]
+    # Прямо з /proc/sys — без залежності від PATH (рецензія дельти #355, п.3).
+    - [cat, /proc/sys/kernel/apparmor_restrict_unprivileged_userns]
   register: a8_v_orch_probe
   changed_when: false
   failed_when: false
@@ -1028,7 +1029,8 @@
       довіра {{ a8_orch_repo_dir }}={{ a8_v_orch_trust }};
       settings.a8.json {{ a8_v_orch_settings.stat.pw_name | default('немає') }} {{ a8_v_orch_settings.stat.mode | default('—') }};
       .claude.json {{ a8_v_orch_more.results[0].stat.pw_name | default('—') }} {{ a8_v_orch_more.results[0].stat.mode | default('—') }};
-      libexec {{ a8_v_orch_more.results[1].stat.pw_name | default('—') }} {{ a8_v_orch_more.results[1].stat.mode | default('—') }};
+      {% for r in a8_v_orch_more.results[1:] %}{{ r.item }} {{ r.stat.pw_name | default('немає') }} {{ r.stat.mode | default('—') }}
+      dir={{ r.stat.isdir | default('—') }} link={{ r.stat.islnk | default('—') }}; {% endfor %}
       bwrap rc={{ a8_v_orch_probe.results[0].rc }} {{ a8_v_orch_probe.results[0].stderr | default('') }};
       ls /home/{{ a8_v_admin | default('—', true) }} від orchestrator rc={{ a8_v_orch_probe.results[1].rc }} (адмін порожній — червоний);
       контроль unshare -Urm rc={{ a8_v_orch_probe.results[2].rc }} (мусить бути ≠ 0);

@@ -10,9 +10,3 @@
 - name: Reload systemd
   ansible.builtin.systemd_service:
     daemon_reload: true
-
-- name: Load the AppArmor profile for bwrap
-  # Профіль змінився — завантажити його в ядро (рішення Архітектора 05.12, S3b).
-  ansible.builtin.command:
-    argv: [apparmor_parser, -r, /etc/apparmor.d/a8-bwrap]
-  changed_when: true
