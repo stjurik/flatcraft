@@ -946,6 +946,8 @@
   loop:
     - "{{ a8_orch_home }}/.claude.json"
     - /usr/local/libexec/a8-orch
+    - /usr/local/libexec
+    - /usr/local
   register: a8_v_orch_more
 
 - name: V28b4 — as orchestrator — does bwrap start, and can it list the admin's home
@@ -958,6 +960,11 @@
   loop:
     - [bwrap, --ro-bind, /, /, --dev, /dev, --proc, /proc, "true"]
     - [ls, "/home/{{ a8_v_admin }}"]
+    # Контроль (рішення Архітектора 05.12): простір імен монтування НЕ через bwrap —
+    # обмеження AppArmor мусить його відкинути. Проходить — обмеження вимкнене чи
+    # обійдене, і проба bwrap вище нічого не каже про профіль.
+    - [unshare, -Urm, "true"]
+    - [sysctl, -n, kernel.apparmor_restrict_unprivileged_userns]
   register: a8_v_orch_probe
   changed_when: false
   failed_when: false
@@ -996,9 +1003,14 @@
       - a8_v_orch_settings.stat.pw_name == 'root' and a8_v_orch_settings.stat.mode == '0644'
       - a8_v_orch_more.results[0].stat.pw_name == a8_orch_user and a8_v_orch_more.results[0].stat.mode == '0600'
       - not a8_v_orch_more.results[0].stat.islnk
-      - a8_v_orch_more.results[1].stat.pw_name == 'root' and a8_v_orch_more.results[1].stat.mode == '0755'
+      - a8_v_orch_more.results[1:] | map(attribute='stat.isdir') | min
+      - not (a8_v_orch_more.results[1:] | map(attribute='stat.islnk') | max)
+      - a8_v_orch_more.results[1:] | map(attribute='stat.pw_name') | unique == ['root']
+      - a8_v_orch_more.results[1:] | map(attribute='stat.mode') | unique == ['0755']
       - a8_v_orch_probe.results[0].rc == 0
-      - a8_v_admin == '' or a8_v_orch_probe.results[1].rc != 0
+      - a8_v_admin != '' and a8_v_orch_probe.results[1].rc != 0
+      - a8_v_orch_probe.results[2].rc != 0
+      - a8_v_orch_probe.results[3].stdout | trim == '1'
       - a8_v_orch_check.rc == 0
       - a8_v_orch_check.stdout is match('OK:')
     fail_msg: >-
@@ -1010,10 +1022,12 @@
       .claude.json {{ a8_v_orch_more.results[0].stat.pw_name | default('—') }} {{ a8_v_orch_more.results[0].stat.mode | default('—') }};
       libexec {{ a8_v_orch_more.results[1].stat.pw_name | default('—') }} {{ a8_v_orch_more.results[1].stat.mode | default('—') }};
       bwrap rc={{ a8_v_orch_probe.results[0].rc }} {{ a8_v_orch_probe.results[0].stderr | default('') }};
-      ls /home/{{ a8_v_admin }} від orchestrator rc={{ a8_v_orch_probe.results[1].rc }};
+      ls /home/{{ a8_v_admin | default('—', true) }} від orchestrator rc={{ a8_v_orch_probe.results[1].rc }} (адмін порожній — червоний);
+      контроль unshare -Urm rc={{ a8_v_orch_probe.results[2].rc }} (мусить бути ≠ 0);
+      apparmor_restrict_unprivileged_userns={{ a8_v_orch_probe.results[3].stdout | default('—') }} (мусить бути 1);
       --check --host a8 rc={{ a8_v_orch_check.rc }}: {{ a8_v_orch_check.stdout }} {{ a8_v_orch_check.stderr }}
     success_msg: >-
-      orchestrator: bwrap стартує, socat є, outbox 0700, .claude.json 0600, домашня адміна закрита,
+      orchestrator: bwrap стартує, unshare -Urm — відмова, sysctl 1, socat є, outbox 0700, .claude.json 0600, домашня {{ a8_v_admin }} закрита,
       клон довірений, {{ a8_v_orch_check.stdout_lines | first }}
     quiet: true
 

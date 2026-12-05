@@ -37,7 +37,9 @@
       "Bash(less *.claude*)",
       "Bash(less *.gemini*)",
       "Bash(less *orchestrator-ctl*)",
-      "Bash(less */proc/*)"
+      "Bash(less */proc/*)",
+      "Read(//home/orchestrator/.flatcraft/**)",
+      "Edit(//home/orchestrator/.flatcraft/**)"
     ]
   },
   "sandbox": {

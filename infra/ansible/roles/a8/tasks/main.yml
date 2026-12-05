@@ -307,6 +307,41 @@
       - socat
     state: present
 
+# Профіль AppArmor для bwrap — лише коли обмеження увімкнене і жоден наявний профіль
+# ще не прив'язаний до /usr/bin/bwrap (рішення Архітектора 05.12). sysctl не чіпаємо.
+- name: Read whether AppArmor restricts unprivileged user namespaces
+  ansible.builtin.command:
+    argv: [sysctl, -n, kernel.apparmor_restrict_unprivileged_userns]
+  register: a8_userns_restrict
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Find AppArmor profiles other than ours attached to /usr/bin/bwrap
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -rlE
+      - --exclude=a8-bwrap
+      - "^[[:space:]]*profile[[:space:]]+[^[:space:]]+[[:space:]]+/usr/bin/bwrap"
+      - /etc/apparmor.d
+  register: a8_bwrap_other_profiles
+  changed_when: false
+  failed_when: a8_bwrap_other_profiles.rc > 1
+  check_mode: false
+
+- name: Install the AppArmor profile for bwrap
+  ansible.builtin.template:
+    src: a8-bwrap.apparmor.j2
+    dest: /etc/apparmor.d/a8-bwrap
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Load the AppArmor profile for bwrap
+  when:
+    - a8_userns_restrict.stdout | trim == '1'
+    - a8_bwrap_other_profiles.stdout_lines | length == 0
+
 - name: Create the orchestrator outbox — the only directory the step model writes to
   ansible.builtin.file:
     path: "{{ a8_orch_home }}/outbox"

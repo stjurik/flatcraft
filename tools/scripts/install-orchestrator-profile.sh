@@ -193,7 +193,10 @@ REQUIRED_DENY=(
 # рівні ОС, не виміряно (рецензія #355, п.7).
 A8_SECRETS=('//home/orchestrator/.config/hart-app/**' '//home/orchestrator/.claude/**' '//home/orchestrator/.claude.json'
   '//home/orchestrator/.claude-oauth-token' '//home/orchestrator/.gemini/**' '//etc/a8/orchestrator-ctl/**')
-REQUIRED_DENY_A8=('Read(//proc/**)' 'Edit(.claude/**)' 'Edit(tools/scripts/**)' 'Edit(//home/orchestrator/hart/**)')
+# Копії хуків — у ~orchestrator/.flatcraft: хуки з root-файла виконуються звідти (рецензія
+# дельти #355, блокер) — явний абсолютний шлях, як для секретів.
+REQUIRED_DENY_A8=('Read(//proc/**)' 'Edit(.claude/**)' 'Edit(tools/scripts/**)' 'Edit(//home/orchestrator/hart/**)'
+  'Edit(//home/orchestrator/.flatcraft/**)')
 for _s in "${A8_SECRETS[@]}"; do REQUIRED_DENY_A8+=("Read($_s)" "Edit($_s)"); done
 for _v in cat head tail less; do
   for _f in hart-app .claude .gemini orchestrator-ctl /proc/; do REQUIRED_DENY_A8+=("Bash($_v *$_f*)"); done
@@ -386,11 +389,13 @@ mkdir "$HOOK_WANT_DIR"
 authentic_hook() { # authentic_hook <шлях у репо> <куди> — файл з origin/main
   # код 1 — немає зв'язку з origin; 3 — зв'язок є, а файла на main ще немає (до merge).
   local sha
-  sha="$(git -C "$ROOT" ls-remote origin refs/heads/main 2>/dev/null | cut -f1)"
+  # Без хуків, fsmonitor і ext:: — git тут працює в клоні, як і роль (рецензія #355).
+  local G=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "$ROOT")
+  sha="$("${G[@]}" ls-remote origin refs/heads/main 2>/dev/null | cut -f1)"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
-  git -C "$ROOT" cat-file -e "$sha^{commit}" 2>/dev/null ||
-    git -C "$ROOT" fetch -q origin main 2>/dev/null || return 1
-  git -C "$ROOT" show "$sha:$1" >"$2" 2>/dev/null || return 3
+  "${G[@]}" cat-file -e "$sha^{commit}" 2>/dev/null ||
+    "${G[@]}" fetch -q --upload-pack=git-upload-pack origin main 2>/dev/null || return 1
+  "${G[@]}" show "$sha:$1" >"$2" 2>/dev/null || return 3
 }
 
 current='{}'
