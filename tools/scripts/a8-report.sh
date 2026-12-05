@@ -141,8 +141,9 @@ section "Черга"
 emit "$(remote 'sudo -u agent ls -la /home/agent/agent-queue/ /home/agent/agent-queue/urgent/ /home/agent/agent-queue/running/ /home/agent/agent-queue/done/ /home/agent/agent-queue/failed/ /home/agent/agent-queue/rejected/ 2>&1')"
 
 section "Worktree і диск"
-# Worktree після успішної задачі НЕ прибираються — кожен несе node_modules і
-# .venv. Цей розділ існує, щоб витік було видно числом, а не здогадом.
+# Дерево успішної (запушеної) задачі тік прибирає одразу після push (#356); дерева
+# впалих задач і no-credential лишаються як доказ — кожне несе node_modules і .venv.
+# Цей розділ існує, щоб їхнє число й розмір було видно, а не вгадувано.
 # Глоб МУСИТЬ розкриватися всередині `bash -c` від agent. Поза ним його
 # розкривала оболонка yurii, а `/home/agent` має права 750: `*` ішов у du
 # дослівно, du падав, і `||` друкував «(жодного worktree)», поки їх було два
