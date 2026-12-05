@@ -324,10 +324,12 @@
     argv:
       - grep
       - -rlE
-      - --exclude=a8-bwrap
-      # Усі форми прив'язки: `profile ІМ'Я /usr/bin/bwrap`, `profile /usr/bin/bwrap`,
-      # `/usr/bin/bwrap {`; і не `/usr/bin/bwrap-helper` (рецензія дельти #355, п.2).
-      - "^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/usr/bin/bwrap([[:space:]]|\\{|$)"
+      # Наш файл і його копії (`a8-bwrap.orig`, `.dpkg-*`) — не чужий профіль.
+      - --exclude=a8-bwrap*
+      # Лише ЗАГОЛОВКИ профілів, прив'язаних до /usr/bin/bwrap: `profile ІМ'Я /usr/bin/bwrap … {`,
+      # `profile /usr/bin/bwrap {`, `/usr/bin/bwrap flags=(…) {`. Не `/usr/bin/bwrap-helper`
+      # і не рядки-правила чужих профілів (`/usr/bin/bwrap rix,`) — рецензія дельти #355.
+      - "^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/usr/bin/bwrap([[:space:]]+flags=\\([^)]*\\))?[[:space:]]*\\{"
       - /etc/apparmor.d
   register: a8_bwrap_other_profiles
   changed_when: false
@@ -363,13 +365,15 @@
          or ((a8_apparmor_loaded.content | default('') | b64decode) is not search('(?m)^a8-bwrap ')) }}
   when: a8_bwrap_profile is not skipped
 
+# Вантажимо ЩОРАЗУ, коли профілем керує роль (рецензія дельти f22324c, п.1): рядок
+# `a8-bwrap ` у списку ядра доводить ім'я, а не вміст — після збою `apparmor_parser -r` на
+# новій версії шаблону ядро лишилося б зі старою, а повтор був би зеленим. `-r` замінює
+# профіль на вміст файла; «змінено» — лише коли файл змінився чи профілю в ядрі не було.
 - name: Load the AppArmor profile for bwrap
   ansible.builtin.command:
     argv: [apparmor_parser, -r, /etc/apparmor.d/a8-bwrap]
-  changed_when: true
-  when:
-    - a8_bwrap_profile is not skipped
-    - a8_bwrap_needs_load | bool
+  changed_when: a8_bwrap_needs_load | bool
+  when: a8_bwrap_profile is not skipped
 
 - name: Create the orchestrator outbox — the only directory the step model writes to
   ansible.builtin.file:
@@ -449,7 +453,7 @@
 # git лише в таких задачах (become: true, become_user orchestrator, без тек агента).
 - name: Remember the orchestrator clone HEAD
   ansible.builtin.command:
-    argv: [git, -C, "{{ a8_orch_repo_dir }}", rev-parse, HEAD]
+    argv: [git, -c, core.hooksPath=/dev/null, -c, core.fsmonitor=false, -C, "{{ a8_orch_repo_dir }}", rev-parse, HEAD]
   register: a8_orch_head_before
   changed_when: false
   when: not ansible_check_mode
@@ -500,7 +504,7 @@
 
 - name: Read the orchestrator clone HEAD after the checkout
   ansible.builtin.command:
-    argv: [git, -C, "{{ a8_orch_repo_dir }}", rev-parse, HEAD]
+    argv: [git, -c, core.hooksPath=/dev/null, -c, core.fsmonitor=false, -C, "{{ a8_orch_repo_dir }}", rev-parse, HEAD]
   register: a8_orch_head_after
   changed_when: a8_orch_head_after.stdout != a8_orch_head_before.stdout
   when: not ansible_check_mode
