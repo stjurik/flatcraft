@@ -189,7 +189,10 @@ REQUIRED_DENY=(
 # закрив би /proc. Клон — лише читання: пісочниця за замовчуванням дає писати в
 # cwd, а модель пише лише в ~/outbox (allow у накладці).
 # shellcheck disable=SC2088 # ~ — частина правила Claude Code, не шлях для shell
-A8_SECRETS=('~/.config/hart-app/**' '~/.claude/**' '~/.claude.json' '~/.claude-oauth-token' '~/.gemini/**' '//etc/a8/orchestrator-ctl/**')
+# Шляхи — явні //home/orchestrator/…: чи розгортає Claude Code `~/` у забороні на
+# рівні ОС, не виміряно (рецензія #355, п.7).
+A8_SECRETS=('//home/orchestrator/.config/hart-app/**' '//home/orchestrator/.claude/**' '//home/orchestrator/.claude.json'
+  '//home/orchestrator/.claude-oauth-token' '//home/orchestrator/.gemini/**' '//etc/a8/orchestrator-ctl/**')
 REQUIRED_DENY_A8=('Read(//proc/**)' 'Edit(.claude/**)' 'Edit(tools/scripts/**)' 'Edit(//home/orchestrator/hart/**)')
 for _s in "${A8_SECRETS[@]}"; do REQUIRED_DENY_A8+=("Read($_s)" "Edit($_s)"); done
 for _v in cat head tail less; do
@@ -262,9 +265,12 @@ jq -e 'type == "object"' "$PROFILE" >/dev/null || { echo "відмова: про
 if [[ "$HOST" == a8 ]]; then
   OVERLAY="$ROOT/.claude/settings.orchestrator.a8.json"
   jq -e 'type == "object"' "$OVERLAY" >/dev/null 2>&1 || { echo "відмова: немає чи не JSON-об'єкт $OVERLAY" >&2; exit 2; }
-  # Списки дозволів — об'єднання; sandbox — лише з накладки.
+  # Списки дозволів — об'єднання; sandbox — лише з накладки. additionalDirectories
+  # профілю T470 (~/hart-wt) на A8 не переходять: модель пише лише в ~/outbox
+  # (рецензія #355, п.6).
   jq -s '.[0] as $b | .[1] as $o | $b
-    | .permissions = reduce ((($o.permissions // {}) | keys)[]) as $k (($b.permissions // {});
+    | del(.permissions.additionalDirectories)
+    | .permissions = reduce ((($o.permissions // {}) | keys)[]) as $k ((.permissions // {});
         .[$k] = ((.[$k] // []) + $o.permissions[$k] | unique))
     | .sandbox = $o.sandbox' "$PROFILE" "$OVERLAY" >"$WORK_DIR/profile.a8.json"
   PROFILE="$WORK_DIR/profile.a8.json"
@@ -294,6 +300,19 @@ if [[ "$HOST" == a8 ]] && ! jq -e '.sandbox as $s
       and (($s.excludedCommands // []) | sort) == ($ARGS.positional | map(. + " *") | sort)' \
     "$PROFILE" --args "${A8_DOORS[@]}" >/dev/null; then
   echo "відмова: пісочниця профілю A8 не така, як вимагає S3b — enabled і failIfUnavailable true, allowUnsandboxedCommands і autoAllowBashIfSandboxed false, excludedCommands рівно двері S3b′ — локальний файл не змінено" >&2
+  exit 1
+fi
+# Будь-що інше в sandbox — лише послаблення (filesystem.allowWrite, enableWeaker*,
+# allowAllUnixSockets…), мережа — точні імена без шаблонів; запис — лише outbox, без
+# additionalDirectories (рецензія #355, п.3).
+if [[ "$HOST" == a8 ]] && ! jq -e '.sandbox as $s
+    | (($s | keys) - ["enabled", "failIfUnavailable", "allowUnsandboxedCommands", "autoAllowBashIfSandboxed", "excludedCommands", "network"]) == []
+      and ((($s.network // {}) | keys) - ["allowedDomains"]) == []
+      and all(($s.network.allowedDomains // [])[]; test("^[a-z0-9-]+(\\.[a-z0-9-]+)+$"))
+      and ((.permissions.additionalDirectories // []) | length) == 0
+      and ([(.permissions.allow // [])[] | select(test("^(Edit|Write|MultiEdit|NotebookEdit)\\("))]
+           - ["Edit(//home/orchestrator/outbox/**)"]) == []' "$PROFILE" >/dev/null; then
+  echo "відмова: профіль A8 послаблює межу — у sandbox лише enabled/failIfUnavailable/allowUnsandboxedCommands/autoAllowBashIfSandboxed/excludedCommands/network.allowedDomains (точні імена), запис лише Edit(//home/orchestrator/outbox/**), без additionalDirectories — локальний файл не змінено" >&2
   exit 1
 fi
 
@@ -333,14 +352,10 @@ if ! jq -e --arg c "$(hook_cmd guard-destructive.sh)" '
   echo "відмова: у профілі немає хука PreToolUse (matcher Bash) guard-destructive.sh — локальний файл не змінено" >&2
   exit 1
 fi
-# Профіль A8 для root-файла --settings: ~/ розгорнуто в домашню теку orchestrator, а
-# не в $HOME того, хто друкує (друкує контролер, не A8).
-A8_HOME=/home/orchestrator
+# Профіль A8 для root-файла --settings. additionalDirectories на A8 немає (рецензія #355,
+# п.6), тож ~/ розгортати нічого — друкується сам профіль.
 A8_SETTINGS="${FLATCRAFT_A8_SETTINGS:-/usr/local/libexec/a8-orch/settings.a8.json}" # шов — лише для тестів
-a8_print() {
-  jq -S --arg h "$A8_HOME" '.permissions.additionalDirectories |= (if . == null then null
-    else map(if startswith("~/") then $h + .[1:] else . end) end)' "$PROFILE"
-}
+a8_print() { jq -S . "$PROFILE"; }
 if [[ "$MODE" == --print ]]; then
   a8_print
   exit 0
@@ -370,6 +385,11 @@ current='{}'
 # `~/` у additionalDirectories розгортається тут, у локальному файлі: чи розгортає
 # його Claude Code сам, документація не каже, а в git абсолютного шляху з іменем
 # користувача бути не повинно.
+# A8 (рецензія #355, п.2): локальний файл — РІВНО профіль, без злиття з наявним: людини,
+# яка прочитала б «⚠», на A8 немає, а defaultMode, disableAllHooks, зайвий allow чи хук
+# у локальному файлі інакше лишались би й --check казав би OK. Тому для a8 режим —
+# завжди «замінити», а --check вимагає точної рівності.
+if [[ "$HOST" == a8 ]]; then current_for_merge='{}'; else current_for_merge="$current"; fi
 merged="$(jq -s --arg mode "$MODE" --arg home "$HOME" '
   .[0] as $l | .[1] as $p
   | def grants: ["allow", "additionalDirectories"];
@@ -389,7 +409,7 @@ merged="$(jq -s --arg mode "$MODE" --arg home "$HOME" '
     else .hooks = reduce ($p.hooks | keys[]) as $e (($l.hooks // {});
       .[$e] = (((.[$e] // []) + $p.hooks[$e]) | unique))
     end
-' <(printf '%s' "$current") "$PROFILE")"
+' <(printf '%s' "$current_for_merge") "$PROFILE")"
 
 # Порівняння як МНОЖИН. Claude Code дописує новий дозвіл у кінець списку, коли
 # yurii тисне «більше не питати», тож порядок у локальному файлі не наш. Перша

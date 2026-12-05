@@ -933,6 +933,31 @@
     follow: false
   register: a8_v_orch_settings
 
+- name: V28b3 — stat the orchestrator Claude Code config and the libexec directory
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ a8_orch_home }}/.claude.json"
+    - /usr/local/libexec/a8-orch
+  register: a8_v_orch_more
+
+- name: V28b4 — as orchestrator — does bwrap start, and can it list the admin's home
+  # Дешева проба без логіну Claude (рецензія #355, п.4): на Ubuntu 24.04 з
+  # kernel.apparmor_restrict_unprivileged_userns bwrap може не стартувати — тоді пісочниця
+  # Claude Code не працює, а з failIfUnavailable крок не запуститься. Не 0 — питання
+  # Архітектору ще до S3f (hart-inbox #35).
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [bwrap, --ro-bind, /, /, --dev, /dev, --proc, /proc, "true"]
+    - [ls, "/home/{{ a8_v_admin }}"]
+  register: a8_v_orch_probe
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
 - name: V28c — read the orchestrator Claude Code config
   ansible.builtin.slurp:
     src: "{{ a8_orch_home }}/.claude.json"
@@ -963,6 +988,11 @@
       - a8_v_orch_trust | string == 'True'
       - a8_v_orch_settings.stat.exists and not a8_v_orch_settings.stat.islnk
       - a8_v_orch_settings.stat.pw_name == 'root' and a8_v_orch_settings.stat.mode == '0644'
+      - a8_v_orch_more.results[0].stat.pw_name == a8_orch_user and a8_v_orch_more.results[0].stat.mode == '0600'
+      - not a8_v_orch_more.results[0].stat.islnk
+      - a8_v_orch_more.results[1].stat.pw_name == 'root' and a8_v_orch_more.results[1].stat.mode == '0755'
+      - a8_v_orch_probe.results[0].rc == 0
+      - a8_v_admin == '' or a8_v_orch_probe.results[1].rc != 0
       - a8_v_orch_check.rc == 0
       - a8_v_orch_check.stdout is match('OK:')
     fail_msg: >-
@@ -971,8 +1001,14 @@
       {{ a8_v_outbox.stat.pw_name | default('—') }} {{ a8_v_outbox.stat.mode | default('—') }};
       довіра {{ a8_orch_repo_dir }}={{ a8_v_orch_trust }};
       settings.a8.json {{ a8_v_orch_settings.stat.pw_name | default('немає') }} {{ a8_v_orch_settings.stat.mode | default('—') }};
+      .claude.json {{ a8_v_orch_more.results[0].stat.pw_name | default('—') }} {{ a8_v_orch_more.results[0].stat.mode | default('—') }};
+      libexec {{ a8_v_orch_more.results[1].stat.pw_name | default('—') }} {{ a8_v_orch_more.results[1].stat.mode | default('—') }};
+      bwrap rc={{ a8_v_orch_probe.results[0].rc }} {{ a8_v_orch_probe.results[0].stderr | default('') }};
+      ls /home/{{ a8_v_admin }} від orchestrator rc={{ a8_v_orch_probe.results[1].rc }};
       --check --host a8 rc={{ a8_v_orch_check.rc }}: {{ a8_v_orch_check.stdout }} {{ a8_v_orch_check.stderr }}
-    success_msg: "orchestrator: bwrap і socat є, outbox 0700, клон довірений, {{ a8_v_orch_check.stdout_lines | first }}"
+    success_msg: >-
+      orchestrator: bwrap стартує, socat є, outbox 0700, .claude.json 0600, домашня адміна закрита,
+      клон довірений, {{ a8_v_orch_check.stdout_lines | first }}
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────

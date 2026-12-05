@@ -665,7 +665,7 @@ out="$(run --host a8)"
 rc=$?
 if [[ $rc == 0 ]] && jq -e '.sandbox.enabled == true and .sandbox.failIfUnavailable == true
     and .sandbox.allowUnsandboxedCommands == false and .sandbox.autoAllowBashIfSandboxed == false
-    and (.permissions.deny | index("Read(//proc/**)") and index("Read(~/.gemini/**)") and index("Edit(//home/orchestrator/hart/**)")
+    and (.permissions.deny | index("Read(//proc/**)") and index("Read(//home/orchestrator/.gemini/**)") and index("Edit(//home/orchestrator/hart/**)")
          and index("Read(//etc/a8/orchestrator-ctl/**)") and index("Bash(cat *hart-app*)") and index("Edit(tools/scripts/**)"))
     and (.permissions.allow | index("Edit(//home/orchestrator/outbox/**)"))
     and (.permissions.deny | index("Bash(gh pr merge:*)"))' "$LOCAL" >/dev/null; then
@@ -708,8 +708,8 @@ a8_refuses "42: зайва команда поза пісочницею — ві
 a8_refuses "42: двері з * без пробілу — відмова" '.sandbox.excludedCommands[0] = "/usr/local/libexec/a8-orch/orch-gh.sh*"' "пісочниця профілю A8"
 a8_refuses "43: без Read(//proc/**) — відмова" '.permissions.deny -= ["Read(//proc/**)"]' "Read(//proc/**)"
 a8_refuses "43: /proc відносним шляхом замість // — відмова" '.permissions.deny = (.permissions.deny - ["Read(//proc/**)"] + ["Read(/proc/**)"])' "Read(//proc/**)"
-a8_refuses "44: без Read ключа App — відмова" '.permissions.deny -= ["Read(~/.config/hart-app/**)"]' "Read(~/.config/hart-app/**)"
-a8_refuses "44: без Read логіна agy — відмова" '.permissions.deny -= ["Read(~/.gemini/**)"]' "Read(~/.gemini/**)"
+a8_refuses "44: без Read ключа App — відмова" '.permissions.deny -= ["Read(//home/orchestrator/.config/hart-app/**)"]' "Read(//home/orchestrator/.config/hart-app/**)"
+a8_refuses "44: без Read логіна agy — відмова" '.permissions.deny -= ["Read(//home/orchestrator/.gemini/**)"]' "Read(//home/orchestrator/.gemini/**)"
 a8_refuses "44: без заборони cat ключа a8-ctl — відмова" '.permissions.deny -= ["Bash(cat *orchestrator-ctl*)"]' "Bash(cat *orchestrator-ctl*)"
 a8_refuses "45: клон записуваний — відмова" '.permissions.deny -= ["Edit(//home/orchestrator/hart/**)"]' "Edit(//home/orchestrator/hart/**)"
 a8_refuses "45: модель правила профілю — відмова" '.permissions.deny -= ["Edit(.claude/**)"]' "Edit(.claude/**)"
@@ -737,9 +737,9 @@ done
 out="$(run --print --host a8)"
 if [[ $? == 0 && ! -f "$LOCAL" && ! -d "$T/hooks" ]] && jq -e '.sandbox.allowUnsandboxedCommands == false
     and (.permissions.deny | index("Read(//proc/**)"))
-    and (.permissions.additionalDirectories | index("/home/orchestrator/hart-wt"))
+    and (.permissions | has("additionalDirectories") | not)
     and (.hooks.PreToolUse | length > 0)' <<<"$out" >/dev/null; then
-  ok "49: --print --host a8 — профіль A8 (пісочниця, заборони, хуки, ~/ → /home/orchestrator), нічого не записано"
+  ok "49: --print --host a8 — профіль A8 (пісочниця, заборони, хуки, без additionalDirectories), нічого не записано"
 else
   bad "49: --print --host a8: $out"
 fi
@@ -755,8 +755,11 @@ out="$(run --check --host a8)"
 root_settings
 out="$(run --check --host a8)"
 [[ $? == 0 ]] && ok "50: root-файл = профіль A8 — OK" || bad "50: рівний root-файл не OK: $out"
+teardown
+setup
+run >/dev/null
 out="$(run --check)"
-[[ $? == 0 ]] && ok "50: --check без --host root-файла не вимагає (T470)" || bad "50: T470 вимагає root-файл: $out"
+[[ $? == 0 && ! -f "$T/settings.a8.json" ]] && ok "50: --check без --host root-файла не вимагає (T470)" || bad "50: T470 вимагає root-файл: $out"
 teardown
 a8_refuses_print() { # той самий набір відмов і для --print
   setup
@@ -769,6 +772,34 @@ a8_refuses_print() { # той самий набір відмов і для --pri
 }
 a8_refuses_print "51: --print з послабленою пісочницею — відмова" '.sandbox.allowUnsandboxedCommands = true' "пісочниця профілю A8"
 a8_refuses_print "51: --print без Read(//proc/**) — відмова" '.permissions.deny -= ["Read(//proc/**)"]' "Read(//proc/**)"
+
+# ─── 52–55. A8: локальний файл — рівно профіль; накладка без послаблень (рецензія #355) ──
+setup
+run --host a8 >/dev/null
+root_settings
+for f in '.permissions.defaultMode = "bypassPermissions"' '.disableAllHooks = true' '.permissions.allow += ["Bash(git *)"]' \
+  '.hooks.Stop = [{"hooks":[{"type":"command","command":"true"}]}]' '.permissions.additionalDirectories = ["/"]'; do
+  cp "$LOCAL" "$T/local.ok"
+  jq "$f" "$T/local.ok" >"$LOCAL"
+  run --check --host a8 >/dev/null
+  [[ $? == 1 ]] && ok "52: локально «$f» — --check --host a8 не OK" || bad "52: --check OK при «$f»"
+  run --host a8 >/dev/null
+  cmp -s <(jq -S . "$LOCAL") <(jq -S . "$T/local.ok") && ok "52: повторне встановлення прибрало «$f»" || bad "52: «$f» лишилось після встановлення"
+done
+jq -e '.permissions | has("additionalDirectories") | not' "$LOCAL" >/dev/null &&
+  ok "55: на A8 additionalDirectories з профілю T470 не переходять" || bad "55: additionalDirectories на A8: $(jq -c .permissions.additionalDirectories "$LOCAL")"
+teardown
+a8_refuses "53: sandbox.filesystem.allowWrite — відмова" '.sandbox.filesystem = {"allowWrite": ["/"]}' "послаблює межу"
+a8_refuses "53: enableWeakerNestedSandbox — відмова" '.sandbox.enableWeakerNestedSandbox = true' "послаблює межу"
+a8_refuses "53: мережа «*» — відмова" '.sandbox.network.allowedDomains += ["*"]' "послаблює межу"
+a8_refuses "53: мережа «*.github.com» — відмова" '.sandbox.network.allowedDomains += ["*.github.com"]' "послаблює межу"
+a8_refuses "53: network.allowAllUnixSockets — відмова" '.sandbox.network.allowAllUnixSockets = true' "послаблює межу"
+a8_refuses "54: Edit без * поза outbox — відмова" '.permissions.allow += ["Edit(//home/orchestrator/.bashrc)"]' "послаблює межу"
+a8_refuses "54: Write(…) — відмова" '.permissions.allow += ["Write(//etc/x)"]' "послаблює межу"
+a8_refuses "54: additionalDirectories у накладці — відмова" '.permissions.additionalDirectories = ["/etc"]' "послаблює межу"
+a8_refuses "44: без Edit логіна Claude — відмова" '.permissions.deny -= ["Edit(//home/orchestrator/.claude/**)"]' "Edit(//home/orchestrator/.claude/**)"
+a8_refuses "44: без заборони less ключа App — відмова" '.permissions.deny -= ["Bash(less *hart-app*)"]' "Bash(less *hart-app*)"
+a8_refuses "45: без Edit(tools/scripts/**) — відмова" '.permissions.deny -= ["Edit(tools/scripts/**)"]' "Edit(tools/scripts/**)"
 
 # ─── 27. Жодного `| grep -q` під pipefail ──────────────────────────────────
 # Регресія 2026-09-27: `printf … | grep -qxF` у danger_in зрідка казав «не знайдено»
@@ -834,12 +865,18 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'A8: allowUnsandboxedCommands не вимагається' 'and $s.allowUnsandboxedCommands == false and' 'and'
   mutant 'A8: autoAllowBashIfSandboxed не вимагається' ' and $s.autoAllowBashIfSandboxed == false' ''
   mutant 'A8: excludedCommands будь-які' $'\n      and (($s.excludedCommands // []) | sort) == ($ARGS.positional | map(. + " *") | sort)' ''
+  mutant 'A8: локальний файл зливається з наявним' "if [[ \"\$HOST\" == a8 ]]; then current_for_merge='{}'; else" 'if false; then current_for_merge=x; else'
+  mutant 'A8: шаблон у мережі дозволено' '      and all(($s.network.allowedDomains // [])[]; test("^[a-z0-9-]+(\\.[a-z0-9-]+)+$"))' ''
+  mutant 'A8: зайві ключі sandbox дозволено' '    | (($s | keys) - ["enabled", "failIfUnavailable", "allowUnsandboxedCommands", "autoAllowBashIfSandboxed", "excludedCommands", "network"]) == []
+      and' '    | true and'
+  mutant 'A8: Edit поза outbox дозволено' '- ["Edit(//home/orchestrator/outbox/**)"]) == []' '| length >= 0)'
+  mutant 'A8: additionalDirectories T470 переходять' '    | del(.permissions.additionalDirectories)' ''
+  mutant 'A8: лише cat, без head/tail/less' 'for _v in cat head tail less; do' 'for _v in cat; do'
   mutant 'A8: root-файл не звіряється' '  if same_as_sets "$merged" "$current" && [[ "$hs" == ok || "$hs" == none ]] && ((root_ok)); then' '  if same_as_sets "$merged" "$current" && [[ "$hs" == ok || "$hs" == none ]]; then'
   mutant 'A8: --print до перевірок профілю' 'if [[ "$HOST" == a8 ]]; then
   OVERLAY=' 'if [[ "$MODE" == --print ]]; then cat "$PROFILE"; exit 0; fi
 if [[ "$HOST" == a8 ]]; then
   OVERLAY='
-  mutant 'A8: ~/ у root-файлі не розгорнуто' 'else map(if startswith("~/") then $h + .[1:] else . end) end)' 'else . end)'
   mutant 'A8: --print без --host a8' '[[ "$MODE" == --print && "$HOST" != a8 ]] && MODE=bad' ':'
   mutant 'A8: sandbox не потрапляє в локальний файл' '  | if ($p | has("sandbox")) then .sandbox = $p.sandbox else . end' ''
 }
