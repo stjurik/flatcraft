@@ -47,6 +47,23 @@ describe("loadSpec — happy path з реального YAML", () => {
     expect(ranges[ranges.length - 1]?.ratio_max).toBeGreaterThanOrEqual(999);
   });
 
+  // flatcraft #344 («б», рішення yurii 2026-12-04): матеріал, якого немає в жодній
+  // material_groups, гнути не можна (MATERIAL_NOT_ALLOWED) — тож і K-фактор, і відступ отвору
+  // для нього в матриці лише вводять в оману. Множини мусять збігатися.
+  it("k_factor і hole_to_bend_distance — рівно матеріали груп гибу, без міді й латуні", async () => {
+    const yaml = await readFile(DATA_PATH, "utf8");
+    const spec = loadSpec(yaml);
+    const inGroups = [
+      ...new Set(Object.values(spec.material_groups).flatMap((g) => g.members)),
+    ].sort();
+    expect(Object.keys(spec.k_factor.default_by_material).sort()).toEqual(inGroups);
+    expect(Object.keys(spec.hole_to_bend_distance.coefficient_by_material).sort()).toEqual(
+      inGroups,
+    );
+    expect(inGroups).not.toContain("copper");
+    expect(inGroups).not.toContain("brass");
+  });
+
   it("hole_to_bend_distance формула і коефіцієнти за матеріалом", async () => {
     const yaml = await readFile(DATA_PATH, "utf8");
     const spec = loadSpec(yaml);

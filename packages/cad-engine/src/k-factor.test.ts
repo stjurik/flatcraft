@@ -80,8 +80,8 @@ describe("computeKFactor", () => {
     ["stainless_430", 2.5, 1, 0.374],
     ["aluminum_5754", 2, 10, 0.363],
     ["aluminum_amg3", 4, 4, 0.33],
-    ["copper", 1, 0.5, 0.323],
-    ["brass", 2, 6, 0.418],
+    ["galvanized_steel", 2, 1, 0.34],
+    ["hot_rolled_steel", 1, 4, 0.462],
   ] as const)("%s t=%s R=%s → K=%s", (materialCode, thicknessMm, innerRadiusMm, expectedK) => {
     const k = computeKFactor({ materialCode, thicknessMm, innerRadiusMm }, spec);
     expect(k).toBeCloseTo(expectedK, 9);
