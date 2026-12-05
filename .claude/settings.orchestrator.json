@@ -71,6 +71,7 @@
       "Edit(docs/03_DECISIONS.md)",
       "Edit(docs/12_TEMPLATE_CONTRACT.md)",
       "Edit(.github/**)",
+      "Edit(infra/**)",
       "Edit(packages/db/src/migrations/**)",
       "Edit(packages/db/src/schema.ts)",
       "Edit(workers/cad/tests/snapshots/**)",
