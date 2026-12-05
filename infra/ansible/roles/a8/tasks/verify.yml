@@ -794,6 +794,12 @@
   ansible.builtin.stat:
     path: "{{ item.path }}"
   loop: &a8_v_orch_files
+    # Батьківська тека теж (рецензії #354/#355): file state=directory створює відсутніх
+    # батьків з власником і режимом дитини — виміряно в лабораторії 05.12.
+    - path: "{{ a8_config_dir }}"
+      owner: root
+      group: root
+      mode: "0755"
     - path: "{{ a8_orch_home }}"
       owner: "{{ a8_orch_user }}"
       group: "{{ a8_orch_user }}"
