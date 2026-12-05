@@ -2124,6 +2124,14 @@ mut16 "S3a: другий slurp перекриває перший" "$OKEY_T" '  r
     src: /home/orchestrator/k.pub
   register: a8_orch_ctl_pub
 ' "джерело ключа оркестратора не root-файл"
+mut16 "S3a: група orchestrator не створюється перед користувачем" "$TASKS_M" '- name: Ensure the orchestrator group exists
+  # Перед користувачем: `user` з явним `group:` групи не створює і на чистій машині
+  # падає «Group … does not exist» (рецензія дельти #354, п.1).
+  ansible.builtin.group:
+    name: "{{ a8_orch_user }}"
+    state: present
+
+' '' "без задачі ansible.builtin.group перед ним"
 mut16 "S3a: a8_ctl_pubkeys без локального ключа" "$DEF_T" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey, a8_ctl_local_pubkey] | map('trim') | select | list }}\"" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey] | map('trim') | select | list }}\"" "a8_ctl_pubkeys не з [a8_ctl_pubkey, a8_ctl_local_pubkey]"

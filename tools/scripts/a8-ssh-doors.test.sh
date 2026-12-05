@@ -115,14 +115,37 @@ expect "S3a: verify без локального ключа в списку — �
 setup "$d" "$LINE"
 expect "closed: AllowUsers yurii agent — orchestrator не входить → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
 setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")"
-expect "closed: AllowUsers немає — orchestrator увійде своїм ключем → 1" 1 "orchestrator (закритий): sshd пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+expect "closed: AllowUsers немає — orchestrator увійде своїм ключем → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
 setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
 denyusers orchestrator"
 expect "closed: AllowUsers немає, DenyUsers orchestrator → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
 setup "$d" "$LINE" "$T_OK
 allowusers o*"
-expect "closed: AllowUsers o* пускає orchestrator → 1" 1 "orchestrator (закритий): sshd пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+expect "closed: AllowUsers o* пускає orchestrator → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
 expect "closed: порожнє ім'я → 1" 1 "--closed без імені" "$d" "${A[@]}" --key "$KEY" --closed ""
+# Рецензія дельти #354, п.2–4: лише певна відмова — доказ для --closed.
+setup "$d" "$LINE" "$T_OK
+allowusers orchestrator@10.0.0.1"
+expect "closed: AllowUsers orchestrator@адреса — не доказ відмови → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denyusers orchestrator@10.0.0.1"
+expect "closed: DenyUsers orchestrator@адреса — не доказ → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denyusers !orchestrator"
+expect "closed: DenyUsers !orchestrator — не доказ → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+closed_groups_id() { # id: orchestrator — лише у власній групі
+  printf '#!/usr/bin/env bash\n[[ "$1" == -Gn ]] || exit 2\ncase "$2" in agent) echo "agent docker" ;; orchestrator) echo orchestrator ;; *) echo "$2 sudo" ;; esac\n' >"$d/bin/id"
+  chmod +x "$d/bin/id"
+}
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+allowgroups sudo
+allowgroups docker"
+closed_groups_id
+expect "closed: AllowGroups sudo docker, orchestrator лише у своїй → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denygroups orchestrator"
+closed_groups_id
+expect "closed: DenyGroups orchestrator → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
 setup "$d" "$LINE"
 expect "S3a: локальний ключ у списку, а рядка немає — двері зачинені → 1" 1 "двері зачинені" "$d" "${A[@]}" --key "$KEY a8-ctl@t470" --key "$OLD orchestrator@a8"
 setup "$d" - "$(grep -v '^allowusers' <<<"$T_OK")"
@@ -275,6 +298,17 @@ expect_mut "немає перевірки «ключ задано — рядок
 mutant "адміна не перевіряємо" 'check_user "$admin" адмін 1' ':'
 setup "$d" "$LINE" "$(grep -v '^allowusers yurii' <<<"$T_OK")"
 expect_mut "адміна не перевіряємо" "$d" "${A[@]}" --key "$KEY"
+mutant "--closed: сумнів рахується як відмова" '  [[ -n "${2:-}" ]] || denials=$((denials + 1))' '  denials=$((denials + 1))'
+setup "$d" "$LINE" "$T_OK
+allowusers orchestrator@10.0.0.1"
+expect_mut "--closed: сумнів рахується як відмова" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+mutant "--closed: відмову не вимагаємо" '  if ((denials == before_d)); then' '  if false; then'
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")"
+expect_mut "--closed: відмову не вимагаємо" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+mutant "--closed: DenyUsers з @ — певна відмова" "    if [[ \"\$e\" == '!'* || \"\$e\" == *@* ]]; then" "    if [[ \"\$e\" == '!'* ]]; then"
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denyusers orchestrator@10.0.0.1"
+expect_mut "--closed: DenyUsers з @ — певна відмова" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
 mutant "запис з @ зараховується як «пускає»" '        glob_match "$u" "$upart" && maybe+=" $e"' '        glob_match "$u" "$upart" && allowed=1'
 setup "$d" "$LINE" "${T_OK/allowusers agent/allowusers agent@203.0.113.9}"
 expect_mut "запис з @ зараховується як «пускає»" "$d" "${A[@]}" --key "$KEY"

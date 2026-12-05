@@ -152,6 +152,13 @@
 # це НЕ доводить»). Тому: без sudo, поза docker (= root) і поза групою agent,
 # домашня тека 0700, а /home/agent — явно 0750, не дефолтом дистрибутива (F5).
 # Доказ — V27 у verify.yml.
+- name: Ensure the orchestrator group exists
+  # Перед користувачем: `user` з явним `group:` групи не створює і на чистій машині
+  # падає «Group … does not exist» (рецензія дельти #354, п.1).
+  ansible.builtin.group:
+    name: "{{ a8_orch_user }}"
+    state: present
+
 - name: Ensure orchestrator user exists without sudo, docker or agent groups
   ansible.builtin.user:
     name: "{{ a8_orch_user }}"
@@ -227,8 +234,15 @@
     group: "{{ a8_orch_user }}"
     mode: "0640"
 
+- name: Stat the orchestrator a8-ctl public key file
+  ansible.builtin.stat:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+  register: a8_orch_pub_stat
+
 - name: The public key is root's file
-  when: a8_orch_key_stat.stat.exists
+  # Своя перевірка наявності (рецензія дельти #354, п.7): без .pub зрозуміле
+  # повідомлення дасть orchestrator-key.yml, а не ця задача.
+  when: a8_orch_pub_stat.stat.exists
   ansible.builtin.file:
     path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
     owner: root
