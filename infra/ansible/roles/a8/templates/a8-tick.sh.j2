@@ -1185,15 +1185,24 @@ if stop_requested; then stop_task "перед push"; fi
 # ─── 7a. Дерево запушеної задачі — прибрати (#356) ────────────────────────
 # Дерево задачі з залежностями важить ~2.6 ГБ, і тік його не прибирав: 04.12 на A8
 # лежало ~50 дерев, диску лишалось на ~20 задач. Після УСПІШНОГО push дерево більше
-# не потрібне: крок «6-чисте» довів, що воно тотожне $tip, а $tip уже на origin;
-# доробка задачі йде новим id і новим деревом. Тож прибираємо одразу після push —
-# без запиту до GitHub (у тіку немає токена API) і без очікування merge.
-# Гілка $branch у головному клоні лишається. Дерева впалих задач (failed, не той
-# тип — fail_task, release_or_keep) і no-credential НЕ чіпаємо: це доказ для людини.
+# не потрібне: запушений $tip — це те, що перевірив оракул, а доробка задачі йде новим
+# id і новим деревом. Тож прибираємо одразу — без запиту до GitHub (у тіку немає
+# токена API) і без очікування merge.
+# Що губиться: оракул іде ПІСЛЯ «6-чисте» і може писати в дерево — його вихід і
+# ігноровані файли зникають разом з деревом. Доказ зеленої задачі — коміт на origin,
+# журнал і лог задачі, а не дерево.
+# ПІСЛЯ finish, не до (рецензія #359, Б1): видалення 2.6 ГБ — найдовший крок; якби тік
+# обірвався посеред нього, задача лишилась би в running/, а наступний тік записав би
+# її як orphan і зарахував падіння, хоча гілка вже на origin. Після finish задача вже
+# в done/, і обрив лишає лише недовидалене дерево — його прибере `worktree prune` чи
+# людина.
+# Гілка $branch у головному клоні лишається. Дерева впалих задач (fail_task,
+# release_or_keep) і no-credential НЕ чіпаємо: це доказ для людини. (Виняток, що був і
+# до #356: збій імпорту задачі gemini прибирає її дерево, а задача йде у failed/.)
 # `worktree prune` прибирає й осиротілі записи (тека зникла, запис лишився — як
 # 04.12 з worker-wall-shelf-min-flange-2); hgit відмовляє, якщо в .git/worktrees
 # симлінк (#292), тож prune не піде за ним. Невдача прибирання задачу не валить —
-# лише подія в журналі.
+# лише подія worktree_kept у журналі.
 release_pushed_tree() {
   if hgit worktree remove --force "$wt" >>"$log" 2>&1; then
     if hgit worktree prune >>"$log" 2>&1; then
@@ -1217,8 +1226,8 @@ case "$A8_PUSH_CREDENTIAL_KIND" in
     if GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_push -o IdentitiesOnly=yes -o BatchMode=yes" \
       hgit push --receive-pack=git-receive-pack "$A8_PUSH_SSH_URL" "$tip:refs/heads/$branch" >>"$log" 2>&1; then
       "$GUARD" record ok
-      release_pushed_tree
       finish ok ok pushed done
+      release_pushed_tree
     else
       fail_task push
     fi
@@ -1227,8 +1236,8 @@ case "$A8_PUSH_CREDENTIAL_KIND" in
     if GIT_ASKPASS=/usr/local/bin/a8-git-askpass GIT_TERMINAL_PROMPT=0 \
       hgit push --receive-pack=git-receive-pack origin "$tip:refs/heads/$branch" >>"$log" 2>&1; then
       "$GUARD" record ok
-      release_pushed_tree
       finish ok ok pushed done
+      release_pushed_tree
     else
       fail_task push
     fi
