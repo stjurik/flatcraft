@@ -408,9 +408,16 @@
     a8_repo_dir: "{{ a8_orch_repo_dir }}"
 
 - name: Mark the orchestrator clone as trusted
+  # Від ВЛАСНИКА конфігу, не від root (hart-inbox #35, 05.12; доведено в лабораторії):
+  # помічник іде за симлінком ~/.claude.json, і від root orchestrator отримав би у своїй
+  # теці копію чужого JSON, закритого лише правами теки. Від orchestrator симлінк нічого не
+  # дає: чужого файла він не прочитає — MISSING (rc 3), і застосування падає (fail closed;
+  # задача вище щойно створила конфіг, тож справжньої відсутності тут не буває).
   ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_orch_repo_dir }}"
   register: a8_orch_trust
   changed_when: "'CHANGED' in a8_orch_trust.stdout"
+  become: true
+  become_user: "{{ a8_orch_user }}"
   when: not ansible_check_mode
 
 - name: Create the libexec directory of the orchestrator

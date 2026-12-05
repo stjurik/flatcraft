@@ -2137,6 +2137,14 @@ mut16 "S3a: задача групи — для іншої групи" "$TASKS_M"
     state: present' '  ansible.builtin.group:
     name: other
     state: present' "без задачі ansible.builtin.group перед ним"
+# Інваріант 21 — помічник довіри оркестратора від orchestrator, не від root (hart-inbox #35).
+TRUST_RUN='  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"
+  become: true
+  become_user: "{{ a8_orch_user }}"'
+mut16 "21: помічник довіри від root" "$TASKS_M" "$TRUST_RUN" '  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"' "a8-orch-trust запускається не від orchestrator"
+mut16 "21: помічник довіри від іншого користувача" "$TASKS_M" "$TRUST_RUN" '  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"
+  become: true
+  become_user: "{{ a8_agent_user }}"' "a8-orch-trust запускається не від orchestrator"
 mut16 "S3a: a8_ctl_pubkeys без локального ключа" "$DEF_T" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey, a8_ctl_local_pubkey] | map('trim') | select | list }}\"" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey] | map('trim') | select | list }}\"" "a8_ctl_pubkeys не з [a8_ctl_pubkey, a8_ctl_local_pubkey]"

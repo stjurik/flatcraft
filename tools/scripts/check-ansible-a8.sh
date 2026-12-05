@@ -1437,6 +1437,22 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
   if [[ -z "$vimp" || -z "$vj" ]] || ((vimp > vj)); then
     violations+=("verify.yml: import orchestrator-key.yml (${vimp:-—}) не перед V22j (${vj:-—}) — \`--tags verify\` звірить authorized_keys без ключа оркестратора (контрприклад E)")
   fi
+  # Інваріант 21 — помічник довіри оркестратора виконується від orchestrator, не від
+  # root (hart-inbox #35, 05.12): від root він іде за симлінком ~/.claude.json і копіює
+  # чужий JSON у теку orchestrator (доведено в лабораторії). Кожна задача, що ЗАПУСКАЄ
+  # a8-orch-trust (не встановлює — без dest:), мусить мати become_user a8_orch_user.
+  while IFS= read -r bad_trust; do
+    [[ -n "$bad_trust" ]] && violations+=("tasks/main.yml:$bad_trust: a8-orch-trust запускається не від orchestrator — root піде за симлінком ~/.claude.json (інваріант 21)")
+  done < <(awk '
+    function flush() { if (run && !bu) print start; run = 0; bu = 0 }
+    /^- / { flush(); start = NR; dest = 0 }
+    /^[[:space:]]+dest:/ { dest = 1 }
+    /a8-orch-trust/ && !/^[[:space:]]*#/ && !/^[[:space:]]+dest:/ { run = 1 }
+    /^[[:space:]]+become_user:[[:space:]]*"\{\{ a8_orch_user \}\}"[[:space:]]*$/ { bu = 1 }
+    END { flush() }' "$TASKS/main.yml" | while read -r n; do
+      # Задача встановлення (template з dest:) помічника не запускає.
+      sed -n "${n},/^- /p" "$TASKS/main.yml" | grep -qE '^[[:space:]]+dest:' || echo "$n"
+    done)
   for f in "$ROOT"/infra/ansible/group_vars/*.yml; do
     [[ -f "$f" ]] || continue
     while IFS= read -r hit; do
