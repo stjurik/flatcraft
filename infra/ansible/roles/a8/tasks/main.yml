@@ -453,7 +453,16 @@
 # git лише в таких задачах (become: true, become_user orchestrator, без тек агента).
 - name: Remember the orchestrator clone HEAD
   ansible.builtin.command:
-    argv: [git, -c, core.hooksPath=/dev/null, -c, core.fsmonitor=false, -C, "{{ a8_orch_repo_dir }}", rev-parse, HEAD]
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - rev-parse
+      - HEAD
   register: a8_orch_head_before
   changed_when: false
   when: not ansible_check_mode
@@ -504,7 +513,16 @@
 
 - name: Read the orchestrator clone HEAD after the checkout
   ansible.builtin.command:
-    argv: [git, -c, core.hooksPath=/dev/null, -c, core.fsmonitor=false, -C, "{{ a8_orch_repo_dir }}", rev-parse, HEAD]
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - rev-parse
+      - HEAD
   register: a8_orch_head_after
   changed_when: a8_orch_head_after.stdout != a8_orch_head_before.stdout
   when: not ansible_check_mode
