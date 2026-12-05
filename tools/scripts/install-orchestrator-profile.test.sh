@@ -796,6 +796,9 @@ a8_refuses "53: мережа «*.github.com» — відмова" '.sandbox.netw
 a8_refuses "53: network.allowAllUnixSockets — відмова" '.sandbox.network.allowAllUnixSockets = true' "послаблює межу"
 a8_refuses "54: Edit без * поза outbox — відмова" '.permissions.allow += ["Edit(//home/orchestrator/.bashrc)"]' "послаблює межу"
 a8_refuses "54: Write(…) — відмова" '.permissions.allow += ["Write(//etc/x)"]' "послаблює межу"
+a8_refuses "54: MultiEdit(…) — відмова" '.permissions.allow += ["MultiEdit(//home/orchestrator/x)"]' "послаблює межу"
+a8_refuses "54: NotebookEdit(…) — відмова" '.permissions.allow += ["NotebookEdit(//home/orchestrator/x.ipynb)"]' "послаблює межу"
+a8_refuses "45: без Edit копій хуків (~orchestrator/.flatcraft) — відмова" '.permissions.deny -= ["Edit(//home/orchestrator/.flatcraft/**)"]' "Edit(//home/orchestrator/.flatcraft/**)"
 a8_refuses "54: additionalDirectories у накладці — відмова" '.permissions.additionalDirectories = ["/etc"]' "послаблює межу"
 a8_refuses "44: без Edit логіна Claude — відмова" '.permissions.deny -= ["Edit(//home/orchestrator/.claude/**)"]' "Edit(//home/orchestrator/.claude/**)"
 a8_refuses "44: без заборони less ключа App — відмова" '.permissions.deny -= ["Bash(less *hart-app*)"]' "Bash(less *hart-app*)"
@@ -841,9 +844,9 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'чужий хук проходить' 'select(.type != "command" or .command != $ok[$e] or has("args"))' 'select(false)'
   mutant 'хук не прив'"'"'язаний до події' 'select(.type != "command" or .command != $ok[$e] or has("args"))' 'select(.type != "command" or (.command as $x | [$ok[]] | index($x)) == null or has("args"))'
   mutant 'guard-destructive не обов'"'"'язковий' 'if ! jq -e --arg c "$(hook_cmd guard-destructive.sh)"' 'if false && jq -e --arg c "$(hook_cmd guard-destructive.sh)"'
-  mutant 'файла немає на main = немає зв'"'"'язку' 'git -C "$ROOT" show "$sha:$1" >"$2" 2>/dev/null || return 3' 'git -C "$ROOT" show "$sha:$1" >"$2" 2>/dev/null || return 1'
+  mutant 'файла немає на main = немає зв'"'"'язку' '"${G[@]}" show "$sha:$1" >"$2" 2>/dev/null || return 3' '"${G[@]}" show "$sha:$1" >"$2" 2>/dev/null || return 1'
   mutant 'guard без || exit 2' "  [[ \"\$1\" != guard-destructive.sh ]] || printf ' || exit 2'" ''
-  mutant 'хук із робочого дерева' 'git -C "$ROOT" show "$sha:$1" >"$2"' 'cat "$ROOT/$1" >"$2"'
+  mutant 'хук із робочого дерева' '"${G[@]}" show "$sha:$1" >"$2"' 'cat "$ROOT/$1" >"$2"'
   mutant 'копія guard-destructive не звіряється' 'elif ! cmp -s "$HOOK_WANT_DIR/$f" "$HOOKS_DIR/$f"; then' 'elif [[ "$f" != guard-destructive.sh ]] && ! cmp -s "$HOOK_WANT_DIR/$f" "$HOOKS_DIR/$f"; then'
   mutant '--replace лишає одноразові allow' 'if $mode == "--replace" and (grants' 'if false and (grants'
   mutant '--replace скидає власні deny/ask' 'def grants: ["allow", "additionalDirectories"];' 'def grants: ["allow", "ask", "deny", "additionalDirectories"];'
@@ -860,7 +863,8 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'A8: заборони A8 не обов'"'"'язкові' '[[ "$HOST" == a8 ]] && required+=("${REQUIRED_DENY_A8[@]}")' ':'
   mutant 'A8: /proc не обов'"'"'язковий' "REQUIRED_DENY_A8=('Read(//proc/**)' " 'REQUIRED_DENY_A8=('
   mutant 'A8: секрети лише Edit' 'REQUIRED_DENY_A8+=("Read($_s)" "Edit($_s)")' 'REQUIRED_DENY_A8+=("Edit($_s)")'
-  mutant 'A8: клон записуваний' " 'Edit(//home/orchestrator/hart/**)')" ')'
+  mutant 'A8: клон записуваний' "'Edit(tools/scripts/**)' 'Edit(//home/orchestrator/hart/**)'" "'Edit(tools/scripts/**)'"
+  mutant 'A8: копії хуків записувані' $'\n  \'Edit(//home/orchestrator/.flatcraft/**)\')' ')'
   mutant 'A8: failIfUnavailable не вимагається' ' and $s.failIfUnavailable == true' ''
   mutant 'A8: allowUnsandboxedCommands не вимагається' 'and $s.allowUnsandboxedCommands == false and' 'and'
   mutant 'A8: autoAllowBashIfSandboxed не вимагається' ' and $s.autoAllowBashIfSandboxed == false' ''
