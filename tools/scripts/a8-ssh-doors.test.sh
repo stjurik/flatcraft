@@ -146,6 +146,20 @@ setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
 denygroups orchestrator"
 closed_groups_id
 expect "closed: DenyGroups orchestrator → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+# Рецензія дельти #354 (05.12), п.2 і п.7.
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denygroups !orchestrator"
+closed_groups_id
+expect "closed: DenyGroups !orchestrator — не доказ → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+allowgroups sudo
+allowgroups docker"
+printf '#!/usr/bin/env bash\n[[ "$1" == -Gn ]] || exit 2\ncase "$2" in agent) echo "agent docker" ;; orchestrator) exit 1 ;; *) echo "$2 sudo" ;; esac\n' >"$d/bin/id"
+expect "closed: id -Gn orchestrator падає — AllowGroups не доказ → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$T_OK"
+printf 'pubkeyauthentication no\n' >"$d/T.orchestrator"
+sed '/^pubkeyauthentication/d' "$d/T" >>"$d/T.orchestrator"
+expect "closed: PubkeyAuthentication no для orchestrator — не порушення, sshd не пускає → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
 setup "$d" "$LINE"
 expect "S3a: локальний ключ у списку, а рядка немає — двері зачинені → 1" 1 "двері зачинені" "$d" "${A[@]}" --key "$KEY a8-ctl@t470" --key "$OLD orchestrator@a8"
 setup "$d" - "$(grep -v '^allowusers' <<<"$T_OK")"

@@ -293,6 +293,9 @@
     chdir: "{{ a8_orch_home }}"
   become: true
   become_user: "{{ a8_orch_user }}"
+  # У check mode command усе одно стартує (перевіряє creates) — від користувача, якого
+  # на чистій машині ще немає (рецензія дельти #354, п.1).
+  when: not ansible_check_mode
 
 # ─── 3b. Профіль, пісочниця, довіра оркестратора (ADR-044 п.4–5, S3b) ──────
 # Межа для моделі кроку — пісочниця Claude Code (рішення yurii hart-inbox #34 «1»):
@@ -310,12 +313,11 @@
 # Профіль AppArmor для bwrap — лише коли обмеження увімкнене і жоден наявний профіль
 # ще не прив'язаний до /usr/bin/bwrap (рішення Архітектора 05.12). sysctl не чіпаємо.
 - name: Read whether AppArmor restricts unprivileged user namespaces
-  ansible.builtin.command:
-    argv: [sysctl, -n, kernel.apparmor_restrict_unprivileged_userns]
+  # Прямо з /proc/sys — без залежності від PATH (рецензія дельти #355, п.3).
+  ansible.builtin.slurp:
+    src: /proc/sys/kernel/apparmor_restrict_unprivileged_userns
   register: a8_userns_restrict
-  changed_when: false
   failed_when: false
-  check_mode: false
 
 - name: Find AppArmor profiles other than ours attached to /usr/bin/bwrap
   ansible.builtin.command:
@@ -323,7 +325,9 @@
       - grep
       - -rlE
       - --exclude=a8-bwrap
-      - "^[[:space:]]*profile[[:space:]]+[^[:space:]]+[[:space:]]+/usr/bin/bwrap"
+      # Усі форми прив'язки: `profile ІМ'Я /usr/bin/bwrap`, `profile /usr/bin/bwrap`,
+      # `/usr/bin/bwrap {`; і не `/usr/bin/bwrap-helper` (рецензія дельти #355, п.2).
+      - "^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/usr/bin/bwrap([[:space:]]|\\{|$)"
       - /etc/apparmor.d
   register: a8_bwrap_other_profiles
   changed_when: false
@@ -337,10 +341,35 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Load the AppArmor profile for bwrap
+  register: a8_bwrap_profile
   when:
-    - a8_userns_restrict.stdout | trim == '1'
+    - (a8_userns_restrict.content | default('') | b64decode | trim) == '1'
     - a8_bwrap_other_profiles.stdout_lines | length == 0
+
+# Завантаження — за станом ЯДРА, а не лише за зміною файла (рецензія дельти #355,
+# блокер): якщо попереднє застосування впало після шаблону, повтор бачить незмінений
+# файл, але профілю в ядрі немає — і вантажить його.
+- name: Read the AppArmor profiles loaded in the kernel
+  ansible.builtin.slurp:
+    src: /sys/kernel/security/apparmor/profiles
+  register: a8_apparmor_loaded
+  failed_when: false
+  when: a8_bwrap_profile is not skipped
+
+- name: Decide whether the bwrap profile must be loaded
+  ansible.builtin.set_fact:
+    a8_bwrap_needs_load: >-
+      {{ (a8_bwrap_profile is changed)
+         or ((a8_apparmor_loaded.content | default('') | b64decode) is not search('(?m)^a8-bwrap ')) }}
+  when: a8_bwrap_profile is not skipped
+
+- name: Load the AppArmor profile for bwrap
+  ansible.builtin.command:
+    argv: [apparmor_parser, -r, /etc/apparmor.d/a8-bwrap]
+  changed_when: true
+  when:
+    - a8_bwrap_profile is not skipped
+    - a8_bwrap_needs_load | bool
 
 - name: Create the orchestrator outbox — the only directory the step model writes to
   ansible.builtin.file:
@@ -461,6 +490,7 @@
   changed_when: false
   become: true
   become_user: "{{ a8_orch_user }}"
+  when: not ansible_check_mode # become до користувача, якого на чистій машині ще немає
 
 - name: Check out origin/main (detached) in the orchestrator clone
   ansible.builtin.command:
@@ -480,6 +510,7 @@
   changed_when: false
   become: true
   become_user: "{{ a8_orch_user }}"
+  when: not ansible_check_mode # become до користувача, якого на чистій машині ще немає
 
 - name: Read the orchestrator clone HEAD after the checkout
   ansible.builtin.command:
@@ -500,6 +531,7 @@
   changed_when: a8_orch_profile.stdout is search('Додано|Хук|Замінено')
   become: true
   become_user: "{{ a8_orch_user }}"
+  when: not ansible_check_mode # become до користувача, якого на чистій машині ще немає
 
 # ─── 4. Swap і swappiness (docs/19 §B.5) ───────────────────────────────────
 - name: Check if swap file exists

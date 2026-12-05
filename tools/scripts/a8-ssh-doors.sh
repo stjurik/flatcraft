@@ -103,7 +103,7 @@ deny_access() { # deny_access <повідомлення> [сумнів]
 
 root_checked=0
 check_user() { # check_user <користувач> <роль: агент|адмін> <need: 1 — мусить входити>
-  local u="$1" role="$2" need="$3" cfg rc e upart groups g allowed maybe v neg
+  local u="$1" role="$2" need="$3" cfg rc e upart groups g allowed maybe v neg groups_ok
   cfg="$("$SSHD" -T -C "user=$u,host=localhost,addr=127.0.0.1" 2>&1)"
   rc=$?
   if ((rc != 0)); then
@@ -164,7 +164,11 @@ check_user() { # check_user <користувач> <роль: агент|адм�
   fi
 
   # AllowGroups / DenyGroups — за групами з самої машини.
-  groups="$("$ID" -Gn "$u" 2>/dev/null)"
+  # Помилка id (користувача немає, NSS недоступний) — групи невідомі: відмова за
+  # AllowGroups тоді — сумнів, а не доказ (рецензія дельти #354, п.2).
+  groups_ok=1
+  groups="$("$ID" -Gn "$u" 2>/dev/null)" || groups_ok=0
+  [[ -n "$groups" ]] || groups_ok=0
   mapfile -t v_allow < <(cfg_values allowgroups "$cfg")
   if ((${#v_allow[@]} > 0)); then
     allowed=0
@@ -174,7 +178,7 @@ check_user() { # check_user <користувач> <роль: агент|адм�
     if ((allowed == 0)); then
       neg=0
       for e in "${v_allow[@]}"; do [[ "$e" == '!'* ]] && neg=1; done
-      if ((neg)); then
+      if ((neg || !groups_ok)); then
         deny_access "$u ($role): не в жодній з AllowGroups (${v_allow[*]}); групи: ${groups:-—}" сумнів
       else
         deny_access "$u ($role): не в жодній з AllowGroups (${v_allow[*]}); групи: ${groups:-—}"
