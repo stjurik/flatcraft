@@ -110,8 +110,9 @@ k_factor:
     stainless_430: 0.44
     aluminum_5754: 0.33
     aluminum_amg3: 0.33
-    copper: 0.38
-    brass: 0.38
+    # Мідь і латунь у MVP не підтримуємо (OQ-3; рішення yurii 2026-12-04, flatcraft #344 «б»):
+    # ESI параметрів їх гибки не дає, у material_groups їх немає. Кожен матеріал тут —
+    # член хоча б однієї групи (spec.test.ts).
   ratio_correction:
     - { ratio_min: 0.0, ratio_max: 1.0, multiplier: 0.85 }
     - { ratio_min: 1.0, ratio_max: 3.0, multiplier: 1.00 }
@@ -127,5 +128,3 @@ hole_to_bend_distance:
     stainless_430: 2.5
     aluminum_5754: 1.5
     aluminum_amg3: 1.5
-    copper: 1.5
-    brass: 1.5
