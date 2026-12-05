@@ -1038,7 +1038,8 @@
       apparmor_restrict_unprivileged_userns={{ a8_v_orch_probe.results[3].stdout | default('—') }} (мусить бути 1);
       --check --host a8 rc={{ a8_v_orch_check.rc }}: {{ a8_v_orch_check.stdout }} {{ a8_v_orch_check.stderr }}
     success_msg: >-
-      orchestrator: bwrap стартує, unshare -Urm — відмова, sysctl 1, socat є, outbox 0700, .claude.json 0600, домашня {{ a8_v_admin }} закрита,
+      orchestrator: bwrap стартує, unshare -Urm — відмова,
+      apparmor_restrict_unprivileged_userns = 1, socat є, outbox 0700, .claude.json 0600, домашня {{ a8_v_admin }} закрита,
       клон довірений, {{ a8_v_orch_check.stdout_lines | first }}
     quiet: true
 

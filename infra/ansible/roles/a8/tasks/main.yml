@@ -324,10 +324,17 @@
     argv:
       - grep
       - -rlE
+      # Наш файл і його копії — не чужий профіль; рівно ці імена, а не все з таким
+      # початком (рецензія дельти f22324c..44f200e, п.2).
       - --exclude=a8-bwrap
-      # Усі форми прив'язки: `profile ІМ'Я /usr/bin/bwrap`, `profile /usr/bin/bwrap`,
-      # `/usr/bin/bwrap {`; і не `/usr/bin/bwrap-helper` (рецензія дельти #355, п.2).
-      - "^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/usr/bin/bwrap([[:space:]]|\\{|$)"
+      - --exclude=a8-bwrap.orig
+      - --exclude=a8-bwrap~
+      - --exclude=a8-bwrap.dpkg-*
+      # Лише ЗАГОЛОВКИ профілів, прив'язаних до /usr/bin/bwrap: необов'язкове `profile [ІМ'Я]`,
+      # шлях, будь-які групи `(…)` з `ім'я=` чи без (`flags=`, `xattrs=`, `flags = (…)`), далі
+      # `{` або кінець рядка (`{` на наступному). Не `/usr/bin/bwrap-helper`, не коментар і не
+      # рядки-правила чужих профілів (`/usr/bin/bwrap rix,`) — рецензії дельт #355.
+      - "^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/usr/bin/bwrap([[:space:]]+([a-z_]+[[:space:]]*=[[:space:]]*)?\\([^)]*\\))*[[:space:]]*(\\{.*)?$"
       - /etc/apparmor.d
   register: a8_bwrap_other_profiles
   changed_when: false
@@ -363,13 +370,15 @@
          or ((a8_apparmor_loaded.content | default('') | b64decode) is not search('(?m)^a8-bwrap ')) }}
   when: a8_bwrap_profile is not skipped
 
+# Вантажимо ЩОРАЗУ, коли профілем керує роль (рецензія дельти f22324c, п.1): рядок
+# `a8-bwrap ` у списку ядра доводить ім'я, а не вміст — після збою `apparmor_parser -r` на
+# новій версії шаблону ядро лишилося б зі старою, а повтор був би зеленим. `-r` замінює
+# профіль на вміст файла; «змінено» — лише коли файл змінився чи профілю в ядрі не було.
 - name: Load the AppArmor profile for bwrap
   ansible.builtin.command:
     argv: [apparmor_parser, -r, /etc/apparmor.d/a8-bwrap]
-  changed_when: true
-  when:
-    - a8_bwrap_profile is not skipped
-    - a8_bwrap_needs_load | bool
+  changed_when: a8_bwrap_needs_load | bool
+  when: a8_bwrap_profile is not skipped
 
 - name: Create the orchestrator outbox — the only directory the step model writes to
   ansible.builtin.file:
@@ -404,9 +413,16 @@
     a8_repo_dir: "{{ a8_orch_repo_dir }}"
 
 - name: Mark the orchestrator clone as trusted
+  # Від ВЛАСНИКА конфігу, не від root (hart-inbox #35, 05.12; доведено в лабораторії):
+  # помічник іде за симлінком ~/.claude.json, і від root orchestrator отримав би у своїй
+  # теці копію чужого JSON, закритого лише правами теки. Від orchestrator симлінк нічого не
+  # дає: чужого файла він не прочитає — MISSING (rc 3), і застосування падає (fail closed;
+  # задача вище щойно створила конфіг, тож справжньої відсутності тут не буває).
   ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_orch_repo_dir }}"
   register: a8_orch_trust
   changed_when: "'CHANGED' in a8_orch_trust.stdout"
+  become: true
+  become_user: "{{ a8_orch_user }}"
   when: not ansible_check_mode
 
 - name: Create the libexec directory of the orchestrator
@@ -463,7 +479,16 @@
 # git лише в таких задачах (become: true, become_user orchestrator, без тек агента).
 - name: Remember the orchestrator clone HEAD
   ansible.builtin.command:
-    argv: [git, -C, "{{ a8_orch_repo_dir }}", rev-parse, HEAD]
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - rev-parse
+      - HEAD
   register: a8_orch_head_before
   changed_when: false
   when: not ansible_check_mode
@@ -514,7 +539,16 @@
 
 - name: Read the orchestrator clone HEAD after the checkout
   ansible.builtin.command:
-    argv: [git, -C, "{{ a8_orch_repo_dir }}", rev-parse, HEAD]
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - rev-parse
+      - HEAD
   register: a8_orch_head_after
   changed_when: a8_orch_head_after.stdout != a8_orch_head_before.stdout
   when: not ansible_check_mode
