@@ -1743,7 +1743,7 @@ EOF
   [[ "$(jl .result)" == stopped && "$(jl .detail)" == *"контейнер a8-a не зник"* &&
     "$(jl .detail)" == *"не повертаю в чергу"* && -e "$QD/failed/001-a.json" ]] && no_failures &&
     git -C "$ROOT/repo" rev-parse -q --verify refs/heads/ai/a >/dev/null && [[ -d "$ROOT/wt/a" ]] &&
-    ! on_origin a &&
+    ! git -C "$ROOT/origin.git" rev-parse -q --verify refs/heads/ai/a >/dev/null &&
     ok "20n: контейнер не зник на шляху зупинки → release_or_keep не чіпає git, гілку й worktree лишено, нічого не запушено" ||
     bad "20n stuck-on-stop: $(last); failed/: $(ls "$QD/failed" 2>/dev/null); wt: $([[ -d "$ROOT/wt/a" ]] && echo є || echo нема)"
   teardown
