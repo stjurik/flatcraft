@@ -2900,8 +2900,9 @@ _Шаблон нової ADR:_
    сьогодні межу тримає лише дефолт дистрибутива, а теки черги — 0755 (рецензія #297, F5).
    `verify.yml` перевіряє членство в групах, відсутність sudo і те, що `orchestrator` не
    читає саму `/home/agent`.
-2. **Власний клон репозиторію.** Оркестратор працює в `~orchestrator/hart` і в тимчасових
-   worktree `~orchestrator/hart-wt/tmp-*`. Головний клон агента (`/home/agent/hart`) він не
+2. **Власний клон репозиторію.** Оркестратор працює в `~orchestrator/hart`; тимчасові
+   worktree рецензії `~orchestrator/hart-wt/tmp-*` створюють і прибирають двері `agy-call.sh`, а не
+   модель (постановка S3, S3b′). Головний клон агента (`/home/agent/hart`) він не
    чіпає взагалі: контейнер агента пише в нього, і git на хості в цьому клоні — це клас #276
    (#290, #291).
 3. **Черга — лише через `a8-ctl`, і локально теж.** Механізм ★ — `ssh agent@localhost` з
@@ -2922,12 +2923,13 @@ _Шаблон нової ADR:_
 4. **Крок за таймером, свіжа сесія.** systemd-таймер `orchestrator-step` (кожні 30 хв і
    після завантаження) запускає `orchestrator-step.sh`:
    - `flock` — одночасно лише один крок;
-   - `~orchestrator/STOP` чи мітка `STOP` у hart-inbox → крок нічого не починає;
+   - `~orchestrator/STOP` чи мітка `STOP` на будь-якому відкритому записі hart-inbox → крок нічого
+     не починає;
    - свіжа сесія `claude -p` з промптом кроку (`docs/promts/orchestrator-step.md`) і станом
      у файлах `~orchestrator/state/` та в GitHub — ніколи в контексті моделі (ADR-039 §3).
      `state/` пише сам `orchestrator-step.sh`, поза моделлю; модель пише лише в
-     `~orchestrator/outbox/` і в тимчасові дерева рецензії `hart-wt/tmp-*`, а весь клон
-     `~orchestrator/hart/**`, з `.git/**`, для неї — deny `Edit`/`Write` (постановка S3, S3b);
+     `~orchestrator/outbox/`, а весь клон `~orchestrator/hart/**` з `.git/**` і всі
+     `~orchestrator/hart-wt/**` для неї — deny `Edit`/`Write` (постановка S3, S3b);
    - тайм-аут кроку; вихід класифікується (ліміт сесії ≠ `failed`, #205);
    - серцебиття — п.8.
 
@@ -2960,15 +2962,15 @@ _Шаблон нової ADR:_
 6. **Ідентичність оркестратора — GitHub App** (рішення yurii 2026-10-31, «4а»). Права
    мінімальні:
 
-   | Дозвіл репозиторію                           | Рівень         | Навіщо                                                                                           |
-   | -------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------ |
-   | Contents                                     | Read and write | push гілок задач; `main` захищений, прямий push відхиляє захист                                  |
-   | Pull requests                                | Read and write | коментарі, рецензії дослівно, оновлення гілки; merge — не App (ADR-045 п.6)                      |
-   | Issues                                       | Read and write | зведення в hart-inbox, мітки станів                                                              |
-   | Commit statuses                              | Read and write | статус `review` на голові PR — гейт «рецензія на голові» (ADR-045 п.6); рішення yurii 2026-12-01 |
-   | Checks, Actions                              | Read-only      | стан CI і логи падінь                                                                            |
-   | Metadata                                     | Read-only      | обов'язковий                                                                                     |
-   | Administration, Workflows, Secrets, усе інше | No access      | без `Workflows` App не може змінити `.github/workflows/**` навіть у гілці                        |
+   | Дозвіл репозиторію                           | Рівень         | Навіщо                                                                                                                                                |
+   | -------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Contents                                     | Read and write | оновлення гілки PR від `main` через API (`update-branch`); гілок оркестратор на A8 не пушить (постановка S3a). Чи вистачає меншого — перевірка на S3d |
+   | Pull requests                                | Read and write | коментарі, рецензії дослівно, оновлення гілки; merge — не App (ADR-045 п.6)                                                                           |
+   | Issues                                       | Read and write | зведення в hart-inbox, мітки станів                                                                                                                   |
+   | Commit statuses                              | Read and write | статус `review` на голові PR — гейт «рецензія на голові» (ADR-045 п.6); рішення yurii 2026-12-01                                                      |
+   | Checks, Actions                              | Read-only      | стан CI і логи падінь                                                                                                                                 |
+   | Metadata                                     | Read-only      | обов'язковий                                                                                                                                          |
+   | Administration, Workflows, Secrets, усе інше | No access      | без `Workflows` App не може змінити `.github/workflows/**` навіть у гілці                                                                             |
 
    _Перегляд 2026-12-01 (іменна згода yurii: «Так, дозволяю статус рецензії для App»):_
    «Commit statuses» — з читання на запис. Після розбору рецензій App ставить статус `review` на
@@ -3099,8 +3101,8 @@ _Шаблон нової ADR:_
 - Пункт 7 «а» не захищає від навмисної підробки згоди агентом з акаунтом yurii.
 - Merge у `main` токеном App без Approve `hartworke` механічно неможливий (захист `main` на
   2026-12-04, API: 1 Approve, `require_code_owner_reviews`, CODEOWNERS `* @hartworke`,
-  `dismiss_stale_reviews`, `enforce_admins`). Але App має `Contents: write` і пушить у гілки PR:
-  пуш після Approve знімає Approve (`dismiss_stale_reviews`), а підробку вмісту гілки до Approve
+  `dismiss_stale_reviews`, `enforce_admins`). Але App має `Contents: write` і технічно може пушити в
+  гілки PR (правило «на A8 оркестратор не пушить» тримає від помилки, а не від підробки): пуш після Approve знімає Approve (`dismiss_stale_reviews`), а підробку вмісту гілки до Approve
   стримують лише статус `review` на голові й очі yurii — від навмисної підробки агентом це не
   захищає (модель загроз «а»).
 
