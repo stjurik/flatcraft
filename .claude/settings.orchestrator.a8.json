@@ -47,11 +47,7 @@
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": false,
-    "excludedCommands": [
-      "/usr/local/libexec/a8-orch/orch-gh.sh *",
-      "/usr/local/libexec/a8-orch/orch-queue.sh *",
-      "/usr/local/libexec/a8-orch/agy-call.sh *"
-    ],
+    "excludedCommands": ["/usr/local/libexec/a8-orch/orch-queue.sh *"],
     "network": {
       "allowedDomains": ["github.com", "api.github.com"]
     }

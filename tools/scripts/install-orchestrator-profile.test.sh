@@ -705,7 +705,7 @@ a8_refuses "41: autoAllowBashIfSandboxed true — відмова" '.sandbox.auto
 a8_refuses "41: пісочниця вимкнена — відмова" '.sandbox.enabled = false' "пісочниця профілю A8"
 a8_refuses "41: без блоку sandbox — відмова" 'del(.sandbox)' "пісочниця профілю A8"
 a8_refuses "42: зайва команда поза пісочницею — відмова" '.sandbox.excludedCommands += ["git *"]' "пісочниця профілю A8"
-a8_refuses "42: двері з * без пробілу — відмова" '.sandbox.excludedCommands[0] = "/usr/local/libexec/a8-orch/orch-gh.sh*"' "пісочниця профілю A8"
+a8_refuses "42: двері з * без пробілу — відмова" '.sandbox.excludedCommands[0] = "/usr/local/libexec/a8-orch/orch-queue.sh*"' "пісочниця профілю A8"
 a8_refuses "43: без Read(//proc/**) — відмова" '.permissions.deny -= ["Read(//proc/**)"]' "Read(//proc/**)"
 a8_refuses "43: /proc відносним шляхом замість // — відмова" '.permissions.deny = (.permissions.deny - ["Read(//proc/**)"] + ["Read(/proc/**)"])' "Read(//proc/**)"
 a8_refuses "44: без Read ключа App — відмова" '.permissions.deny -= ["Read(//home/orchestrator/.config/hart-app/**)"]' "Read(//home/orchestrator/.config/hart-app/**)"
@@ -811,7 +811,8 @@ for f in '.permissions.defaultMode = "bypassPermissions"' '.disableAllHooks = tr
   jq "$f" "$T/local.ok" >"$LOCAL"
   run --check --host a8 >/dev/null
   [[ $? == 1 ]] && ok "52: локально «$f» — --check --host a8 не OK" || bad "52: --check OK при «$f»"
-  run --host a8 >/dev/null
+  out="$(run --host a8)"
+  [[ "$out" != *"Додано:"* && "$out" == *"Замінено:"* ]] || bad "52: підсумок на A8 — не «Замінено»: $out"
   cmp -s <(jq -S . "$LOCAL") <(jq -S . "$T/local.ok") && ok "52: повторне встановлення прибрало «$f»" || bad "52: «$f» лишилось після встановлення"
 done
 jq -e '.permissions | has("additionalDirectories") | not' "$LOCAL" >/dev/null &&
@@ -896,6 +897,7 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'A8: failIfUnavailable не вимагається' ' and $s.failIfUnavailable == true' ''
   mutant 'A8: allowUnsandboxedCommands не вимагається' 'and $s.allowUnsandboxedCommands == false and' 'and'
   mutant 'A8: autoAllowBashIfSandboxed не вимагається' ' and $s.autoAllowBashIfSandboxed == false' ''
+  mutant 'A8: підсумок «Додано -N»' '  if [[ "$MODE" == --replace || "$HOST" == a8 ]]; then' '  if [[ "$MODE" == --replace ]]; then'
   mutant 'A8: excludedCommands будь-які' $'\n      and (($s.excludedCommands // []) | sort) == ($ARGS.positional | map(. + " *") | sort)' ''
   mutant 'A8: правила T470 не прибираються' 'map(select(test("^Bash\\((ssh a8-ctl|bash tools/scripts/a8-report\\.sh|ansible-playbook |agy -p |git (add|commit|push|switch|worktree add) |gh pr create )") | not)' 'map(select(true)'
   mutant 'A8: tools/scripts не переписуються' '| sub("^Bash\\((bash )?tools/scripts/"; "Bash(/usr/local/libexec/a8-orch/")' ''

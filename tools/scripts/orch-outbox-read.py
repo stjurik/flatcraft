@@ -17,6 +17,7 @@
      st_nlink == 1 (жорстке посилання на секрет мало б «чистий» шлях — урок #351),
      читання — з того самого дескриптора, не більше 64 КіБ (більше — відмова).
 
+Повідомлення про відмову не повторюють аргумент моделі (рецензія #357 на bc3fd80, п.1).
 Шви для тесту (ORCH_OUTBOX, ORCH_OWNER_UID) діють, лише коли скрипт лежить у /tmp/
 (fail closed: копія в libexec, симлінк чи bind-mount шлях — швів немає, рецензія #357).
 `-I` у shebang: python не бере PYTHON* змінних і не додає теку скрипта й cwd у sys.path.
@@ -46,7 +47,7 @@ def main(argv: list[str]) -> int:
     arg = argv[1]
     parent, name = os.path.split(arg)
     if parent not in ("", outbox) or not NAME.match(name):
-        return refuse(f"«{arg}» — не ім'я файла прямо в {outbox}")
+        return refuse(f"аргумент — не ім'я файла прямо в {outbox}")
     try:
         dfd = os.open(outbox, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError as e:
@@ -55,15 +56,15 @@ def main(argv: list[str]) -> int:
         try:
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
         except OSError as e:
-            return refuse(f"{name}: {e.strerror} (симлінк чи файла немає)")
+            return refuse(f"файл: {e.strerror} (симлінк чи файла немає)")
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
-                return refuse(f"{name}: не звичайний файл")
+                return refuse("файл: не звичайний файл")
             if st.st_uid != owner:
-                return refuse(f"{name}: власник uid {st.st_uid}, а не {owner}")
+                return refuse(f"файл: власник uid {st.st_uid}, а не {owner}")
             if st.st_nlink != 1:
-                return refuse(f"{name}: жорстких посилань {st.st_nlink} — файл може бути чужим")
+                return refuse(f"файл: жорстких посилань {st.st_nlink} — він може бути чужим")
             # Читання до кінця файла (короткий read не обрізає), не більше MAX + 1.
             data = b""
             while len(data) <= MAX:
@@ -72,7 +73,7 @@ def main(argv: list[str]) -> int:
                     break
                 data += chunk
             if len(data) > MAX:
-                return refuse(f"{name}: більше {MAX} байт")
+                return refuse(f"файл: більше {MAX} байт")
         finally:
             os.close(fd)
     finally:

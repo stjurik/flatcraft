@@ -793,6 +793,7 @@
 - name: V27c — stat the homes, the a8-ctl directory and its files
   ansible.builtin.stat:
     path: "{{ item.path }}"
+    follow: false
   loop: &a8_v_orch_files
     # Батьківська тека теж (рецензії #354/#355): file state=directory створює відсутніх
     # батьків з власником і режимом дитини — виміряно в лабораторії 05.12.
@@ -903,7 +904,7 @@
 - name: V27h3 — the origin section pattern
   ansible.builtin.set_fact:
     a8_v_origin_re: >-
-      {{ '(?m)^\[remote "origin"\]\n(?:[ \t]+[^\n]*\n)*?[ \t]+url = '
+      {{ '(?m)^\[remote "origin"\]\n(?:[ \t]+[^ \t\[\n][^\n]*\n)*?[ \t]+url = '
          ~ (a8_orch_repo_url | regex_escape) ~ '[ \t]*$' }}
 
 - name: V27i — orchestrator clone belongs to orchestrator and comes from the public repository
@@ -1133,13 +1134,51 @@
   become: true
   become_user: "{{ a8_orch_user }}"
 
-- name: V29g — the door works
+# Читач outbox теж запускається бодай раз (рецензія #357 на bc3fd80, п.3): пробний файл
+# від orchestrator у outbox, читач віддає його байт у байт; шлях з `..` — відмова без
+# повтору аргументу. Пробний файл прибирається одразу.
+- name: V29f2 — as orchestrator — put a probe file in the outbox
+  ansible.builtin.copy:
+    content: '{"v29":"probe"}'
+    dest: "{{ a8_orch_home }}/outbox/v29-probe.json"
+    mode: "0600"
+  changed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29f3 — as orchestrator — the outbox reader from libexec
+  ansible.builtin.command:
+    argv: [/usr/local/libexec/a8-orch/orch-outbox-read.py, "{{ item }}"]
+    chdir: /
+  loop:
+    - v29-probe.json
+    - ../outbox/v29-probe.json
+  register: a8_v_reader
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29f4 — remove the probe file
+  ansible.builtin.file:
+    path: "{{ a8_orch_home }}/outbox/v29-probe.json"
+    state: absent
+  changed_when: false
+
+- name: V29g — the door and the reader work
   ansible.builtin.assert:
     that:
       - a8_v_door.rc == 0
       - "'черга:' in a8_v_door.stdout"
-    fail_msg: "orch-queue.sh status від orchestrator: rc={{ a8_v_door.rc }} {{ a8_v_door.stderr | default('') }}"
-    success_msg: "двері orch-queue.sh status від orchestrator — 0"
+      - a8_v_reader.results[0].rc == 0
+      - a8_v_reader.results[0].stdout == '{"v29":"probe"}'
+      - a8_v_reader.results[1].rc == 1
+      - "'v29' not in a8_v_reader.results[1].stderr"
+    fail_msg: >-
+      orch-queue.sh status від orchestrator: rc={{ a8_v_door.rc }} {{ a8_v_door.stderr | default('') }};
+      читач v29-probe.json rc={{ a8_v_reader.results[0].rc }} {{ a8_v_reader.results[0].stderr | default('') }};
+      читач ../outbox/… rc={{ a8_v_reader.results[1].rc }} (мусить бути 1, без повтору аргументу)
+    success_msg: "двері orch-queue.sh status і читач outbox від orchestrator — працюють"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────

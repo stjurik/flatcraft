@@ -18,7 +18,8 @@
 # без повтору аргументів моделі в повідомленні; інакше — код самого a8-ctl.
 #
 # `bash -p`: BASH_ENV, ENV і функції з середовища не читаються. PATH — свій; ssh і
-# читач стартують з `env -i` (без LD_*, SSH_*, LANG від моделі — рецензія #357, п.7).
+# читач стартують з `env -i` (без LD_*, SSH_*, LANG від моделі — рецензія #357, п.7);
+# HOME — з passwd, а не від викликача; TMPDIR не читається (рецензія bc3fd80, п.5).
 # Шви ORCH_* для тестів діють, лише коли скрипт лежить у /tmp/ (fail closed: копія в
 # libexec, симлінк чи bind-mount шлях — швів немає, рецензія #357, п.8).
 set -euo pipefail
@@ -32,8 +33,10 @@ seam() { # seam <змінна> <типово> — значення шва лиш
 SSH="$(seam ORCH_SSH /usr/bin/ssh)"
 CTL_DIR="$(seam ORCH_CTL_DIR /etc/a8/orchestrator-ctl)"
 READER="$(seam ORCH_OUTBOX_READER /usr/local/libexec/a8-orch/orch-outbox-read.py)"
-CLEAN_ENV=(env -i PATH=/usr/bin:/bin HOME="${HOME:-/nonexistent}" LANG=C.UTF-8)
-((seams)) && CLEAN_ENV+=(SSH_LOG="${SSH_LOG:-}" ORCH_OUTBOX="${ORCH_OUTBOX:-}" ORCH_OWNER_UID="${ORCH_OWNER_UID:-}")
+TMP_DIR="$(seam ORCH_TMP /tmp)"
+HOME_DIR="$(seam ORCH_HOME "$(getent passwd "$EUID" | cut -d: -f6)")"
+CLEAN_ENV=(env -i PATH=/usr/bin:/bin HOME="${HOME_DIR:-/nonexistent}" LANG=C.UTF-8)
+((seams)) && CLEAN_ENV+=(SSH_LOG="${SSH_LOG:-}" ORCH_OUTBOX="${ORCH_OUTBOX:-}" ORCH_OWNER_UID="${ORCH_OWNER_UID:-}" READER_LOG="${READER_LOG:-}")
 
 deny() {
   echo "orch-queue: ВІДХИЛЕНО — $1" >&2
@@ -58,12 +61,17 @@ case "$verb" in
   enqueue)
     (($# == 1)) || deny "enqueue <файл з outbox> — рівно один аргумент"
     # Байт у байт (рецензія #357, п.4): читач пише у тимчасовий файл, ssh бере stdin з
-    # нього. ssh стартує лише після успішного й непорожнього читання.
-    tmp="$(mktemp)"
-    trap 'rm -f "$tmp"' EXIT
-    "${CLEAN_ENV[@]}" "$READER" "$1" >"$tmp" || deny "файл не пройшов перевірки outbox"
-    [[ -s "$tmp" ]] || deny "файл порожній"
-    "${T[@]}" enqueue <"$tmp"
+    # нього. ssh стартує лише після успішного й непорожнього читання. Файл відкрито двома
+    # дескрипторами й одразу видалено (рецензія bc3fd80, пп.4–5): шляху, через який його
+    # можна підмінити між читачем і ssh, немає, і після дверей нічого не лишається.
+    tmp="$(mktemp "$TMP_DIR/orch-queue.XXXXXX")"
+    exec 3>"$tmp" 4<"$tmp"
+    rm -f -- "$tmp"
+    # stderr читача — лише загальні причини, без імені файла (рецензія bc3fd80, п.1).
+    "${CLEAN_ENV[@]}" "$READER" "$1" >&3 || deny "файл не пройшов перевірки outbox"
+    exec 3>&-
+    [[ -s /dev/fd/4 ]] || deny "файл порожній"
+    "${T[@]}" enqueue <&4
     ;;
   requeue)
     (($# >= 1)) || deny "requeue <id>…"

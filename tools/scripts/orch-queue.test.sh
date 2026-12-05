@@ -24,7 +24,7 @@ bad() {
   [[ -z "${ORCH_QUEUE_UNDER_TEST:-}${ORCH_READER_UNDER_TEST:-}" ]] || exit 1
 }
 
-mkdir -p "$W/bin" "$W/outbox" "$W/home" "$W/etc" "$W/evilbin" "$W/evilpy"
+mkdir -p "$W/bin" "$W/outbox" "$W/home" "$W/etc" "$W/evilbin" "$W/evilpy" "$W/tmp"
 Q="$W/orch-queue.sh"
 R="$W/orch-outbox-read.py"
 cp "$SRC_Q" "$Q" && cp "$SRC_R" "$R" && chmod 755 "$Q" "$R"
@@ -36,6 +36,14 @@ cat >"$SSH_LOG.stdin"
 echo "черга: stub"
 EOF
 chmod +x "$W/bin/ssh"
+# Заглушка читача — лише щоб побачити, з яким середовищем двері його запускають.
+cat >"$W/bin/reader" <<'EOF'
+#!/usr/bin/env bash
+env >"$READER_LOG"
+cat -- "$ORCH_OUTBOX/$1"
+EOF
+chmod +x "$W/bin/reader"
+PASSWD_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
 : >"$W/etc/ssh_config"
 OUT="$W/outbox"
 
@@ -46,7 +54,7 @@ run() { # run [ENV=…]… -- аргументи → $rc, $out; лог ssh у $W
   rm -f "$W/ssh.argv" "$W/ssh.stdin" "$W/ssh.env"
   out="$(cd / && env -i PATH=/usr/bin:/bin HOME="$W/home" SSH_LOG="$W/ssh" \
     ORCH_SSH="$W/bin/ssh" ORCH_CTL_DIR="$W/etc" ORCH_OUTBOX="$OUT" \
-    ORCH_OUTBOX_READER="$R" "${envs[@]}" "$Q" "$@" 2>&1 </dev/null)"
+    ORCH_OUTBOX_READER="$R" ORCH_TMP="$W/tmp" "${envs[@]}" "$Q" "$@" 2>&1 </dev/null)"
   rc=$?
 }
 called() { [[ -f "$W/ssh.argv" ]]; }
@@ -84,6 +92,20 @@ run FROM_MODEL=1 LD_PRELOAD=/nonexistent.so -- status
 called && ! grep -qE '^(FROM_MODEL|LD_PRELOAD)=' "$W/ssh.env" && ok "ssh стартує з чистим середовищем (env -i)" ||
   bad "середовище моделі дійшло до ssh: $(grep -E 'FROM_MODEL|LD_PRELOAD' "$W/ssh.env" 2>/dev/null)"
 
+run ORCH_CTL_DIR="$W/none" FROM_MODEL=1 -- status
+called && ! grep -q '^FROM_MODEL=' "$W/ssh.env" && ok "T470: ssh теж з чистим середовищем" || bad "T470: середовище моделі дійшло до ssh"
+run HOME=/from-model -- status
+called && grep -qx "HOME=$PASSWD_HOME" "$W/ssh.env" && ok "HOME для ssh — з passwd, не від викликача" ||
+  bad "HOME для ssh: $(grep '^HOME=' "$W/ssh.env" 2>/dev/null)"
+run ORCH_OUTBOX_READER="$W/bin/reader" READER_LOG="$W/reader.env" FROM_MODEL=1 -- enqueue task.json
+[[ -f "$W/reader.env" ]] && ! grep -q '^FROM_MODEL=' "$W/reader.env" && ok "читач стартує з чистим середовищем (env -i)" ||
+  bad "середовище моделі дійшло до читача"
+run TMPDIR="$OUT" -- enqueue task.json
+run -- enqueue nonexistent.json
+leftover=("$W"/tmp/* "$OUT"/orch-queue.*)
+[[ ! -e "${leftover[0]}" && ! -e "${leftover[1]}" ]] && ok "після enqueue (успіх і відмова) тимчасових файлів не лишається; TMPDIR не діє" ||
+  bad "лишились тимчасові файли: ${leftover[*]}"
+
 # ─── Дієслова й ін'єкції — відмова без ssh ─────────────────────────────────
 expect_deny "без дієслова"
 expect_deny "pause — не дієслово дверей" pause
@@ -99,6 +121,12 @@ expect_deny "enqueue без файла" enqueue
 expect_deny "enqueue з двома аргументами" enqueue task.json x
 run -- "secret-\$(cat key)"
 [[ $rc == 126 && "$out" != *secret* ]] && ok "відмова не повторює аргументи моделі" || bad "відмова луною: $out"
+for a in "enqueue secretA.json" "enqueue ../secretB" "requeue ok secretC;x"; do
+  # shellcheck disable=SC2086 # аргументи навмисно розбиваються на слова
+  run -- $a
+  [[ $rc == 126 && "$out" != *secret* ]] && ok "відмова «${a%% *}» не повторює аргументи моделі (і читач теж)" ||
+    bad "луна в «$a»: $out"
+done
 
 # ─── Файл не з outbox — відмова без ssh ────────────────────────────────────
 echo secret >"$W/home/key.pem"
@@ -191,9 +219,16 @@ if [[ -z "${ORCH_QUEUE_UNDER_TEST:-}${ORCH_READER_UNDER_TEST:-}" && $fail == 0 ]
   mutant Q "id без перевірки" '      [[ "$id" =~ $ID_RE ]] || deny' '      true || deny'
   mutant Q "перевірка лише першого id" '    for id in "$@"; do' '    for id in "$1"; do'
   mutant Q "status з аргументами" '    (($# == 0)) || deny "status без аргументів"' '    :'
-  mutant Q "enqueue без рідера" '    "${CLEAN_ENV[@]}" "$READER" "$1" >"$tmp" || deny' '    cat -- "$1" >"$tmp" || deny'
-  mutant Q "порожній файл іде в чергу" '    [[ -s "$tmp" ]] || deny "файл порожній"' '    :'
-  mutant Q "байти через змінну" '    "${T[@]}" enqueue <"$tmp"' '    c="$(cat "$tmp")"; printf "%s\n" "$c" | "${T[@]}" enqueue'
+  mutant Q "enqueue без рідера" '    "${CLEAN_ENV[@]}" "$READER" "$1" >&3 || deny' '    cat -- "$1" >&3 || deny'
+  mutant Q "порожній файл іде в чергу" '    [[ -s /dev/fd/4 ]] || deny "файл порожній"' '    :'
+  mutant Q "байти через змінну" '    "${T[@]}" enqueue <&4' '    c="$(cat <&4)"; printf "%s\n" "$c" | "${T[@]}" enqueue'
+  mutant Q "читач без env -i" '    "${CLEAN_ENV[@]}" "$READER" "$1" >&3' '    "$READER" "$1" >&3'
+  mutant Q "T470 без env -i" '  T=("${CLEAN_ENV[@]}" "$SSH" a8-ctl)' '  T=("$SSH" a8-ctl)'
+  mutant Q "HOME від викликача" 'HOME="${HOME_DIR:-/nonexistent}"' 'HOME="${HOME:-/nonexistent}"'
+  mutant Q "тимчасовий файл не видаляється" $'    rm -f -- "$tmp"\n' ''
+  mutant Q "відмова requeue луною" 'deny "id поза [A-Za-z0-9._-]"' 'deny "id «$id» поза [A-Za-z0-9._-]"'
+  mutant R "читач повторює аргумент" "refuse(f\"аргумент — не ім'я" "refuse(f\"«{arg}» — не ім'я"
+  mutant R "читач повторює назву файла" 'refuse(f"файл: {e.strerror}' 'refuse(f"{name}: {e.strerror}'
   mutant Q "без конфігу на A8 — шлях T470" '  [[ -f "$CTL_DIR/ssh_config" ]] || deny' '  [[ -f "$CTL_DIR/ssh_config" ]] || true'
   mutant Q "шви діють будь-де" '[[ "$self" == /tmp/* ]] && seams=1' 'seams=1'
   mutant Q "без -p у шебангу" '#!/bin/bash -p' '#!/bin/bash'

@@ -202,7 +202,9 @@ for _v in cat head tail less; do
   for _f in hart-app .claude .gemini orchestrator-ctl /proc/; do REQUIRED_DENY_A8+=("Bash($_v *$_f*)"); done
 done
 # Двері S3b′, яким потрібні секрети: лише вони йдуть поза пісочницею — рівно цей набір.
-A8_DOORS=(/usr/local/libexec/a8-orch/orch-gh.sh /usr/local/libexec/a8-orch/orch-queue.sh /usr/local/libexec/a8-orch/agy-call.sh)
+# Лише ті, що вже лежать у libexec (рецензія #357 на bc3fd80, п.2): orch-gh.sh додасть
+# S3b′-2, agy-call.sh — свій крок; кожен разом із копією в ролі.
+A8_DOORS=(/usr/local/libexec/a8-orch/orch-queue.sh)
 
 # Правила з `*` — лише ПЕРЕВІРЕНІ форми. Шаблон ловить відомі небезпечні форми,
 # але перелік обходів нескінченний: після DANGER_RE рецензія #141 знайшла ще
@@ -562,7 +564,8 @@ else
   printf '%s\n' "$merged" >"$LOCAL.tmp" && mv "$LOCAL.tmp" "$LOCAL"
   added_a=$(($(jq '.permissions.allow | length' <<<"$merged") - $(jq '.permissions.allow // [] | length' <<<"$current")))
   added_d=$(($(jq '.permissions.deny | length' <<<"$merged") - $(jq '.permissions.deny // [] | length' <<<"$current")))
-  if [[ "$MODE" == --replace ]]; then
+  # На A8 локальний файл — рівно профіль: «додано -N» там не має сенсу (рецензія #357, п.6).
+  if [[ "$MODE" == --replace || "$HOST" == a8 ]]; then
     echo "Замінено: дозволи — рівно профіль ($(jq '.permissions.allow | length' <<<"$merged") allow, $(jq '.permissions.deny | length' <<<"$merged") deny) → $LOCAL"
   else
     echo "Додано: дозволів $added_a, заборон $added_d → $LOCAL"
