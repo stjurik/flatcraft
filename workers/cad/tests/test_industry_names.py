@@ -21,8 +21,6 @@ _EXPECTED: list[tuple[str, str, str]] = [
     ("stainless_430", "AISI 430", "ДСТУ EN 10088-2"),
     ("aluminum_amg3", "АМг3", "ДСТУ 4400-86"),
     ("aluminum_5754", "5754-H22", "EN 573-3"),
-    ("copper", "М1", "ДСТУ ГОСТ 859"),
-    ("brass", "Л63", "ДСТУ ГОСТ 15527"),
 ]
 
 
@@ -40,6 +38,11 @@ class TestIndustryName:
 
     def test_невідомий_код_дає_none(self) -> None:
         assert industry_name("unobtanium") is None
+
+    @pytest.mark.parametrize("code", ["copper", "brass"])
+    def test_мідь_і_латунь_не_в_mvp(self, code: str) -> None:
+        # Рішення yurii 2026-12-04 (flatcraft #344 «б»): у MVP їх немає.
+        assert industry_name(code) is None
 
     def test_dataclass_незмінний(self) -> None:
         info = industry_name("cold_rolled_steel")

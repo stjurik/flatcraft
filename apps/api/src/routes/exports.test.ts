@@ -1137,6 +1137,36 @@ describe("POST /exports — async flow", () => {
       await app3.close();
     });
 
+    // flatcraft #344 («б», рішення yurii 2026-12-04): мідь і латунь поза MVP — гиб їх не пускає
+    // (немає в групах матриці), до density-гейта і воркера запит не доходить.
+    it.each(["copper", "brass"])(
+      "%s → 422 MATERIAL_NOT_ALLOWED, fetch не викликано",
+      async (code) => {
+        const app3 = await createServer({
+          logger: false,
+          dbUrl: DUMMY_DB_URL,
+          jobStore: new JobStore({ retentionMs: 60_000 }),
+          telemetry: NOOP_TELEMETRY,
+          materialDensity: async () => 8900,
+        });
+        const res = await app3.inject({
+          method: "POST",
+          url: "/exports",
+          payload: { ...VALID_REQUEST, material_code: code },
+        });
+        expect(res.statusCode).toBe(422);
+        const problem = res.json<{ errors: { field: string; code: string }[] }>();
+        expect(
+          problem.errors.some(
+            (e) => e.code === "MATERIAL_NOT_ALLOWED" && e.field === "material_code",
+          ),
+        ).toBe(true);
+        expect(fetchSpy).not.toHaveBeenCalled();
+
+        await app3.close();
+      },
+    );
+
     it("невідомий матеріал → 422 MATERIAL_NOT_FOUND на material_code, fetch не викликано", async () => {
       const app3 = await createServer({
         logger: false,
