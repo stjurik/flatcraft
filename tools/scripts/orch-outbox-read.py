@@ -17,8 +17,8 @@
      st_nlink == 1 (жорстке посилання на секрет мало б «чистий» шлях — урок #351),
      читання — з того самого дескриптора, не більше 64 КіБ (більше — відмова).
 
-Шви для тесту (ORCH_OUTBOX, ORCH_OWNER_UID) діють, лише коли скрипт лежить НЕ в
-/usr/local/libexec/a8-orch: копію в libexec змінні середовища не перенаправляють.
+Шви для тесту (ORCH_OUTBOX, ORCH_OWNER_UID) діють, лише коли скрипт лежить у /tmp/
+(fail closed: копія в libexec, симлінк чи bind-mount шлях — швів немає, рецензія #357).
 `-I` у shebang: python не бере PYTHON* змінних і не додає теку скрипта й cwd у sys.path.
 """
 
@@ -27,7 +27,6 @@ import re
 import stat
 import sys
 
-LIBEXEC = "/usr/local/libexec/a8-orch/"
 OUTBOX = "/home/orchestrator/outbox"
 MAX = 64 * 1024
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
@@ -39,9 +38,9 @@ def refuse(why: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    seams = not os.path.realpath(__file__).startswith(LIBEXEC)
-    outbox = os.environ.get("ORCH_OUTBOX", OUTBOX) if seams else OUTBOX
-    owner = int(os.environ.get("ORCH_OWNER_UID", os.geteuid())) if seams else os.geteuid()
+    seams = os.path.realpath(__file__).startswith("/tmp/")
+    outbox = (os.environ.get("ORCH_OUTBOX") or OUTBOX) if seams else OUTBOX
+    owner = int(os.environ.get("ORCH_OWNER_UID") or os.geteuid()) if seams else os.geteuid()
     if len(argv) != 2:
         return refuse("потрібен рівно один аргумент — файл з outbox")
     arg = argv[1]
@@ -65,7 +64,13 @@ def main(argv: list[str]) -> int:
                 return refuse(f"{name}: власник uid {st.st_uid}, а не {owner}")
             if st.st_nlink != 1:
                 return refuse(f"{name}: жорстких посилань {st.st_nlink} — файл може бути чужим")
-            data = os.read(fd, MAX + 1)
+            # Читання до кінця файла (короткий read не обрізає), не більше MAX + 1.
+            data = b""
+            while len(data) <= MAX:
+                chunk = os.read(fd, MAX + 1 - len(data))
+                if not chunk:
+                    break
+                data += chunk
             if len(data) > MAX:
                 return refuse(f"{name}: більше {MAX} байт")
         finally:

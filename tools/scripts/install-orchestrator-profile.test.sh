@@ -732,10 +732,9 @@ setup
 run --host a8 >/dev/null
 A8_ALLOW="$(jq -r '.permissions.allow[]' "$LOCAL")"
 if ! grep -qE 'tools/scripts/|^Bash\(ssh |^Bash\(agy -p|^Bash\(ansible-playbook|^Bash\(git (add|commit|push|switch|worktree add) |^Bash\(gh pr create ' <<<"$A8_ALLOW" &&
-  [[ "$(grep -c '^Bash(/usr/local/libexec/a8-orch/' <<<"$A8_ALLOW")" == 4 ]] &&
-  grep -qxF 'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)' <<<"$A8_ALLOW" &&
-  grep -qxF 'Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)' <<<"$A8_ALLOW"; then
-  ok "47: allow A8 — без tools/scripts, ssh a8-ctl, agy -p і ansible; libexec — три двері й check-agy-scope"
+  [[ "$(grep -c '^Bash(/usr/local/libexec/a8-orch/' <<<"$A8_ALLOW")" == 1 ]] &&
+  grep -qxF 'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)' <<<"$A8_ALLOW"; then
+  ok "47: allow A8 — без tools/scripts, ssh a8-ctl, agy -p, ansible і запису git; з libexec — лише check-agy-scope (двері — після S3b′-3)"
 else
   bad "47: allow A8 не такий: $(grep -E 'tools/|ssh|agy|ansible|libexec' <<<"$A8_ALLOW" | paste -sd' ')"
 fi
@@ -745,6 +744,7 @@ run >/dev/null
 jq -e '.permissions.allow | index("Bash(ssh a8-ctl status)") and index("Bash(bash tools/scripts/check-agy-scope.sh *)")' "$LOCAL" >/dev/null &&
   ok "47: профіль T470 без --host — як був (ssh a8-ctl, tools/scripts)" || bad "47: --host a8 зачепив профіль T470"
 teardown
+a8_refuses "48: allow дверей з * до правила «цілим рядком» (S3b′-3) — відмова" '.permissions.allow += ["Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)"]' "небезпечні дозволи"
 a8_refuses "48: allow «sh tools/scripts/…» не переписується — відмова" '.permissions.allow += ["Bash(sh tools/scripts/x.sh)"]' "поза libexec"
 p="$(mktemp)"
 jq '.permissions.allow += ["Bash(tools/scripts/review-class.sh)"]' "$REAL_PROFILE" >"$p"

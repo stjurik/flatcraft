@@ -238,10 +238,9 @@ WILDCARD_OK=(
   'Bash(tools/scripts/check-agy-scope.sh *)'
   'Bash(bash ~/.flatcraft/hooks/log-permission-request.sh --count *)'
   'Edit(//home/orchestrator/outbox/**)' # A8: єдина тека, куди пише модель кроку (S3b)
-  # A8, S3b′: двері (поза пісочницею) і інструменти — лише копії root у libexec.
-  'Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)'
-  'Bash(/usr/local/libexec/a8-orch/orch-gh.sh *)'
-  'Bash(/usr/local/libexec/a8-orch/agy-call.sh *)'
+  # A8, S3b′: інструменти — лише копії root у libexec. Двері (поза пісочницею) з `*`
+  # сюди не входять, доки хук не тримає їх «цілим рядком» (S3b′-3, рецензія #357, п.2):
+  # allow з `*` бачить лише початок рядка.
   'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)'
 )
 

@@ -2,18 +2,21 @@
 # orch-queue.test.sh — двері оркестратора до черги (orch-queue.sh) і читання файла з
 # outbox (orch-outbox-read.py), S3b′, ADR-044 п.3.
 #
-# СПРАВЖНЄ: обидва скрипти з репозиторію. ПІДМІНЕНО: ssh — заглушка, що пише argv і
-# stdin у файл (чи ssh взагалі викликали — головне питання кожної відмови); outbox —
-# тимчасова тека. Порожній HOME і cwd поза клоном: скрипти libexec не читають файлів
-# клону. Наприкінці — мутанти: кожна перевірка тримається хоч одним сценарієм.
+# СПРАВЖНЄ: обидва скрипти з репозиторію, запущені НАПРЯМУ (за шебангом — так їх кличе
+# Claude Code, і так діють `bash -p` і `python3 -I`). Копії лежать у /tmp: лише там
+# скрипти беруть шви ORCH_*. ПІДМІНЕНО: ssh — заглушка, що пише argv, stdin і своє
+# середовище у файли (чи ssh взагалі викликали — головне питання кожної відмови);
+# outbox — тимчасова тека. Порожній HOME, cwd поза клоном: скрипти libexec не читають
+# файлів клону. Наприкінці — мутанти: кожна перевірка тримається хоч одним сценарієм.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-Q="${ORCH_QUEUE_UNDER_TEST:-$HERE/orch-queue.sh}"
-R="${ORCH_READER_UNDER_TEST:-$HERE/orch-outbox-read.py}"
+SRC_Q="${ORCH_QUEUE_UNDER_TEST:-$HERE/orch-queue.sh}"
+SRC_R="${ORCH_READER_UNDER_TEST:-$HERE/orch-outbox-read.py}"
 fail=0
-W="$(mktemp -d)"
-trap 'rm -rf "$W"' EXIT
+W="$(mktemp -d /tmp/orch-queue-test.XXXXXX)"
+NT=""
+trap 'rm -rf "$W" ${NT:+"$NT"}' EXIT
 ok() { echo "✓ $1"; }
 bad() {
   echo "✗ $1"
@@ -21,10 +24,14 @@ bad() {
   [[ -z "${ORCH_QUEUE_UNDER_TEST:-}${ORCH_READER_UNDER_TEST:-}" ]] || exit 1
 }
 
-mkdir -p "$W/bin" "$W/outbox" "$W/home" "$W/etc"
+mkdir -p "$W/bin" "$W/outbox" "$W/home" "$W/etc" "$W/evilbin" "$W/evilpy"
+Q="$W/orch-queue.sh"
+R="$W/orch-outbox-read.py"
+cp "$SRC_Q" "$Q" && cp "$SRC_R" "$R" && chmod 755 "$Q" "$R"
 cat >"$W/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$SSH_LOG.argv"
+env >"$SSH_LOG.env"
 cat >"$SSH_LOG.stdin"
 echo "черга: stub"
 EOF
@@ -36,10 +43,10 @@ run() { # run [ENV=…]… -- аргументи → $rc, $out; лог ssh у $W
   local envs=()
   while [[ "$1" != -- ]]; do envs+=("$1"); shift; done
   shift
-  rm -f "$W/ssh.argv" "$W/ssh.stdin"
+  rm -f "$W/ssh.argv" "$W/ssh.stdin" "$W/ssh.env"
   out="$(cd / && env -i PATH=/usr/bin:/bin HOME="$W/home" SSH_LOG="$W/ssh" \
-    ORCH_SSH="$W/bin/ssh" ORCH_CTL_CONFIG="$W/etc/ssh_config" ORCH_OUTBOX="$OUT" \
-    ORCH_OUTBOX_READER="$R" "${envs[@]}" bash "$Q" "$@" 2>&1 </dev/null)"
+    ORCH_SSH="$W/bin/ssh" ORCH_CTL_DIR="$W/etc" ORCH_OUTBOX="$OUT" \
+    ORCH_OUTBOX_READER="$R" "${envs[@]}" "$Q" "$@" 2>&1 </dev/null)"
   rc=$?
 }
 called() { [[ -f "$W/ssh.argv" ]]; }
@@ -54,18 +61,28 @@ expect_deny() { # expect_deny <назва> <аргументи…>
 # ─── Дозволене ─────────────────────────────────────────────────────────────
 run -- status
 [[ $rc == 0 && "$(argv)" == "-F $W/etc/ssh_config a8-local status" ]] &&
-  ok "status на A8 — ssh -F <конфіг дверей> a8-local status" || bad "status: rc=$rc argv=$(called && argv)"
-run ORCH_CTL_CONFIG="$W/etc/none" -- status
-[[ $rc == 0 && "$(argv)" == "a8-ctl status" ]] && ok "status на T470 (конфігу дверей немає) — ssh a8-ctl status" ||
+  ok "status на A8 — ssh -F <конфіг дверей> a8-local status" || bad "status: rc=$rc argv=$(called && argv) $out"
+run ORCH_CTL_DIR="$W/none" -- status
+[[ $rc == 0 && "$(argv)" == "a8-ctl status" ]] && ok "status на T470 (теки дверей немає) — ssh a8-ctl status" ||
   bad "T470: argv=$(called && argv)"
+mkdir -p "$W/etc-empty"
+run ORCH_CTL_DIR="$W/etc-empty" -- status
+[[ $rc == 126 ]] && ! called && ok "A8 без конфігу дверей — відмова, а не тихий шлях T470" || bad "без конфігу: rc=$rc $(called && argv)"
 printf '{"id":"t-1"}' >"$OUT/task.json"
 run -- enqueue task.json
-[[ $rc == 0 && "$(argv)" == "-F $W/etc/ssh_config a8-local enqueue" && "$(cat "$W/ssh.stdin")" == '{"id":"t-1"}' ]] &&
-  ok "enqueue <ім'я> — вміст файла з outbox у stdin ssh" || bad "enqueue: rc=$rc argv=$(called && argv) stdin=$(cat "$W/ssh.stdin" 2>/dev/null)"
+[[ $rc == 0 && "$(argv)" == "-F $W/etc/ssh_config a8-local enqueue" ]] && cmp -s "$OUT/task.json" "$W/ssh.stdin" &&
+  ok "enqueue <ім'я> — вміст файла з outbox у stdin ssh байт у байт" || bad "enqueue: rc=$rc argv=$(called && argv)"
+printf 'a\0b\n\n\n' >"$OUT/bytes.json"
+run -- enqueue bytes.json
+called && cmp -s "$OUT/bytes.json" "$W/ssh.stdin" && ok "enqueue — NUL і кінцеві переноси не губляться" ||
+  bad "enqueue змінив байти: $(od -c "$W/ssh.stdin" 2>/dev/null | head -2)"
 run -- enqueue "$OUT/task.json"
 [[ $rc == 0 ]] && called && ok "enqueue <outbox>/<ім'я> — теж" || bad "enqueue повним шляхом: $out"
 run -- requeue a1 b-2.x
 [[ $rc == 0 && "$(argv)" == "-F $W/etc/ssh_config a8-local requeue a1 b-2.x" ]] && ok "requeue кількох id" || bad "requeue: $(called && argv)"
+run FROM_MODEL=1 LD_PRELOAD=/nonexistent.so -- status
+called && ! grep -qE '^(FROM_MODEL|LD_PRELOAD)=' "$W/ssh.env" && ok "ssh стартує з чистим середовищем (env -i)" ||
+  bad "середовище моделі дійшло до ssh: $(grep -E 'FROM_MODEL|LD_PRELOAD' "$W/ssh.env" 2>/dev/null)"
 
 # ─── Дієслова й ін'єкції — відмова без ssh ─────────────────────────────────
 expect_deny "без дієслова"
@@ -77,8 +94,11 @@ expect_deny "requeue «a;b»" requeue "a;b"
 expect_deny "requeue «\$(id)»" requeue '$(id)'
 expect_deny "requeue --reset-pause" requeue --reset-pause x
 expect_deny "requeue шлях замість id" requeue ../x
+expect_deny "requeue: перевіряється кожен id, не лише перший" requeue ok "a;b"
 expect_deny "enqueue без файла" enqueue
 expect_deny "enqueue з двома аргументами" enqueue task.json x
+run -- "secret-\$(cat key)"
+[[ $rc == 126 && "$out" != *secret* ]] && ok "відмова не повторює аргументи моделі" || bad "відмова луною: $out"
 
 # ─── Файл не з outbox — відмова без ssh ────────────────────────────────────
 echo secret >"$W/home/key.pem"
@@ -100,28 +120,56 @@ head -c 65537 /dev/zero | tr '\0' a >"$OUT/big.json"
 expect_deny "enqueue > 64 КіБ" enqueue big.json
 head -c 65536 /dev/zero | tr '\0' a >"$OUT/max.json"
 run -- enqueue max.json
-[[ $rc == 0 ]] && called && ok "enqueue рівно 64 КіБ — проходить" || bad "64 КіБ відхилено: $out"
+[[ $rc == 0 ]] && called && cmp -s "$OUT/max.json" "$W/ssh.stdin" && ok "enqueue рівно 64 КіБ — проходить цілим" || bad "64 КіБ: $out"
+: >"$OUT/empty.json"
+expect_deny "enqueue порожнього файла" enqueue empty.json
 echo '{}' >"$OUT/.hidden.json"
 expect_deny "enqueue прихованого файла" enqueue .hidden.json
+printf '{}' >"$OUT/nl.json"$'\n'
+expect_deny "enqueue імені з переносом рядка в кінці" enqueue "nl.json"$'\n'
 mkfifo "$OUT/fifo.json"
-expect_deny "enqueue FIFO — не звичайний файл, без зависання" enqueue fifo.json
+expect_deny "enqueue FIFO без письменника — не звичайний файл, без зависання" enqueue fifo.json
+# FIFO з даними: тримаємо його відкритим на запис, щоб у ньому були байти — тоді
+# відмову дає саме перевірка «звичайний файл», а не «порожній».
+# Дані в каналі, письменника вже немає (fd 8 — лише читання — тримає канал живим), тож
+# читач дочитає до кінця без EAGAIN, і відмову дасть саме перевірка «звичайний файл».
+exec 9<>"$OUT/fifo.json"
+exec 8<"$OUT/fifo.json"
+printf '{"fifo":1}' >&9
+exec 9>&-
+expect_deny "enqueue FIFO з даними — не звичайний файл" enqueue fifo.json
+exec 8<&-
 run ORCH_OWNER_UID=65533 -- enqueue task.json
 [[ $rc == 126 ]] && ! called && ok "enqueue чужого файла (власник не той, хто запускає)" || bad "чужий власник: rc=$rc"
 mv "$OUT" "$W/outbox.real" && ln -s "$W/outbox.real" "$OUT"
 expect_deny "enqueue, коли сама outbox — симлінк" enqueue task.json
 rm "$OUT" && mv "$W/outbox.real" "$OUT"
 
-# ─── Шви не діють у копії з libexec ─────────────────────────────────────────
-# Справжній /usr/local/libexec тут недоступний; тримаємо форму перевірки статично.
-grep -qxF '[[ "$self" == "$LIBEXEC/"* ]] && seams=0' "$Q" &&
-  grep -qF 'seams = not os.path.realpath(__file__).startswith(LIBEXEC)' "$R" &&
-  ok "шви ORCH_* вимикаються для копії в /usr/local/libexec/a8-orch" || bad "шви не прив'язані до шляху поза libexec"
-head -1 "$Q" | grep -qxF '#!/bin/bash -p' && ok "двері під bash -p (BASH_ENV не читається)" || bad "shebang без -p"
+# ─── Самозахист: bash -p, PATH, python -I, шви лише в /tmp ──────────────────
+printf 'touch %q\n' "$W/bash_env.ran" >"$W/benv"
+run BASH_ENV="$W/benv" -- status
+[[ ! -e "$W/bash_env.ran" ]] && ok "bash -p: BASH_ENV не виконується" || bad "BASH_ENV виконано"
+printf '#!/bin/sh\ntouch %q\nexec /usr/bin/realpath "$@"\n' "$W/path.ran" >"$W/evilbin/realpath"
+chmod +x "$W/evilbin/realpath"
+run PATH="$W/evilbin:/usr/bin:/bin" -- status
+[[ ! -e "$W/path.ran" ]] && ok "PATH моделі не діє — свій PATH до першої команди" || bad "realpath з PATH моделі виконано"
+printf 'open("%s", "w").close()\nraise ImportError("evil")\n' "$W/python.ran" >"$W/evilpy/re.py"
+(cd / && PYTHONPATH="$W/evilpy" ORCH_OUTBOX="$OUT" "$R" task.json >/dev/null 2>&1)
+[[ ! -e "$W/python.ran" ]] && ok "python -I: PYTHONPATH моделі не діє" || bad "re.py з PYTHONPATH виконано"
+NT="$(mktemp -d "${HOME:-/root}/.orch-queue-nontmp.XXXXXX")"
+cp "$SRC_Q" "$NT/orch-queue.sh" && chmod 755 "$NT/orch-queue.sh"
+rm -f "$W/ssh.argv"
+(cd / && env -i PATH=/usr/bin:/bin HOME="$W/home" SSH_LOG="$W/ssh" ORCH_SSH="$W/bin/ssh" ORCH_CTL_DIR="$W/etc" \
+  timeout 30 "$NT/orch-queue.sh" status >/dev/null 2>&1 </dev/null)
+! called && ok "поза /tmp шви ORCH_* вимкнено — заглушку ssh не викликано (fail closed)" || bad "шви діють поза /tmp"
+cp "$SRC_R" "$NT/orch-outbox-read.py" && chmod 755 "$NT/orch-outbox-read.py"
+(cd / && ORCH_OUTBOX="$OUT" "$NT/orch-outbox-read.py" task.json >/dev/null 2>&1)
+[[ $? != 0 ]] && ok "читач поза /tmp ігнорує ORCH_OUTBOX (fail closed)" || bad "читач узяв файл з ORCH_OUTBOX поза /tmp"
 
 # ─── Мутанти ───────────────────────────────────────────────────────────────
 mutant() { # mutant <файл: Q|R> <назва> <було> <стало>
   local which="$1" name="$2" from="$3" to="$4" src m
-  [[ $which == Q ]] && src="$Q" || src="$R"
+  [[ $which == Q ]] && src="$SRC_Q" || src="$SRC_R"
   m="$W/mut.$RANDOM"
   python3 - "$src" "$m" "$from" "$to" <<'PY' || { bad "мутант «$name»: текст не знайдено рівно раз"; return; }
 import sys
@@ -130,7 +178,6 @@ t = open(s).read()
 assert t.count(a) == 1
 open(d, "w").write(t.replace(a, b))
 PY
-  chmod +x "$m"
   local var=ORCH_QUEUE_UNDER_TEST
   [[ $which == R ]] && var=ORCH_READER_UNDER_TEST
   if env "$var=$m" bash "$HERE/orch-queue.test.sh" >/dev/null 2>&1; then
@@ -142,9 +189,17 @@ PY
 if [[ -z "${ORCH_QUEUE_UNDER_TEST:-}${ORCH_READER_UNDER_TEST:-}" && $fail == 0 ]]; then
   mutant Q "дієслово pause пропускається" '  *) deny "дієслово' '  pause) exec "${T[@]}" pause ;; *) deny "дієслово'
   mutant Q "id без перевірки" '      [[ "$id" =~ $ID_RE ]] || deny' '      true || deny'
+  mutant Q "перевірка лише першого id" '    for id in "$@"; do' '    for id in "$1"; do'
   mutant Q "status з аргументами" '    (($# == 0)) || deny "status без аргументів"' '    :'
-  mutant Q "enqueue без рідера" '    content="$("$READER" "$1")" || deny' '    content="$(cat -- "$1")" || deny'
-  mutant Q "шви діють і в libexec" '[[ "$self" == "$LIBEXEC/"* ]] && seams=0' ':'
+  mutant Q "enqueue без рідера" '    "${CLEAN_ENV[@]}" "$READER" "$1" >"$tmp" || deny' '    cat -- "$1" >"$tmp" || deny'
+  mutant Q "порожній файл іде в чергу" '    [[ -s "$tmp" ]] || deny "файл порожній"' '    :'
+  mutant Q "байти через змінну" '    "${T[@]}" enqueue <"$tmp"' '    c="$(cat "$tmp")"; printf "%s\n" "$c" | "${T[@]}" enqueue'
+  mutant Q "без конфігу на A8 — шлях T470" '  [[ -f "$CTL_DIR/ssh_config" ]] || deny' '  [[ -f "$CTL_DIR/ssh_config" ]] || true'
+  mutant Q "шви діють будь-де" '[[ "$self" == /tmp/* ]] && seams=1' 'seams=1'
+  mutant Q "без -p у шебангу" '#!/bin/bash -p' '#!/bin/bash'
+  mutant Q "без свого PATH" 'export PATH=/usr/local/bin:/usr/bin:/bin' ':'
+  mutant Q "ssh без env -i" '  T=("${CLEAN_ENV[@]}" "$SSH" -F' '  T=(env "$SSH" -F'
+  mutant Q "відмова луною" '  *) deny "дієслово — лише status, enqueue, requeue" ;;' '  *) deny "дієслово «$verb»" ;;'
   mutant R "підтеки дозволені" 'if parent not in ("", outbox) or not NAME.match(name):' 'if not NAME.match(name):'
   mutant R "симлінк теки дозволено" 'os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)' 'os.O_RDONLY | os.O_DIRECTORY)'
   mutant R "симлінк файла дозволено" 'os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK' 'os.O_RDONLY | os.O_NONBLOCK'
@@ -154,6 +209,9 @@ if [[ -z "${ORCH_QUEUE_UNDER_TEST:-}${ORCH_READER_UNDER_TEST:-}" && $fail == 0 ]
   mutant R "межа читання на 1 байт менша" 'MAX = 64 * 1024' 'MAX = 64 * 1024 - 1'
   mutant R "не лише звичайний файл" 'if not stat.S_ISREG(st.st_mode):' 'if False:'
   mutant R "приховані файли дозволено" 'NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")' 'NAME = re.compile(r"[A-Za-z0-9.][A-Za-z0-9._-]*\Z")'
+  mutant R "\$ замість \\Z (перенос рядка в імені)" 'NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")' 'NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")'
+  mutant R "без -I у шебангу" '#!/usr/bin/python3 -I' '#!/usr/bin/python3'
+  mutant R "шви діють будь-де" 'seams = os.path.realpath(__file__).startswith("/tmp/")' 'seams = True'
 fi
 
 [[ $fail == 0 ]] && echo "orch-queue: усі сценарії пройдено" || { echo "orch-queue: є падіння"; exit 1; }

@@ -488,15 +488,17 @@ restrict,command="/usr/local/bin/a8-ctl" ssh-ed25519 AAAA… a8-ctl@t470
 
 ## 7-quater. Двері оркестратора в libexec (етап S3b′, частина 1)
 
-Модель кроку не має ні ключа a8-ctl, ні ключа App (S3b). Записує вона лише через **двері** — скрипти з фіксованими дієсловами, які роль копіює з репозиторію в `/usr/local/libexec/a8-orch/` (root, 0755). allow профілю A8 називає їх абсолютним шляхом: `install-orchestrator-profile.sh --host a8` переписує `tools/scripts/X` на libexec, прибирає правила лише для T470 (`ssh a8-ctl`, `a8-report.sh`, `ansible-playbook`, `agy -p`) і відмовляє, якщо в allow лишився хоч один `tools/scripts/`.
+Модель кроку не має ні ключа a8-ctl, ні ключа App (S3b). Записує вона лише через **двері** — скрипти з фіксованими дієсловами, які роль копіює з репозиторію в `/usr/local/libexec/a8-orch/` (root, 0755). `install-orchestrator-profile.sh --host a8` переписує `tools/scripts/X` на libexec, прибирає правила лише для T470 (`ssh a8-ctl`, `a8-report.sh`, `ansible-playbook`, `agy -p`, запис git і `gh pr create`) і відмовляє, якщо в allow лишився хоч один `tools/scripts/`.
 
-- **`orch-queue.sh status | enqueue <файл> | requeue <id>…`** — на A8 через `ssh -F /etc/a8/orchestrator-ctl/ssh_config a8-local` (ключ S3a), на T470 через `ssh a8-ctl`. Інших дієслів немає; відмова — код 126 до будь-якого запиту.
-- **`orch-outbox-read.py`** — єдиний спосіб, яким двері беруть файл: ім'я прямо в `~orchestrator/outbox`, тека й файл відкриваються з `O_NOFOLLOW`, на дескрипторі — звичайний файл, власник — той, хто запускає, `st_nlink == 1`, ≤ 64 КіБ.
-- Двері — під `bash -p`, з власним `PATH`; шви `ORCH_*` для тестів діють лише поза libexec.
+**allow на двері — ще ні.** `excludedCommands` уже називає три двері, але allow `Bash(<двері> *)` з'явиться лише разом із правилом «цілим рядком» у хуку (S3b′-3, після #351): allow з `*` бачить лише початок рядка (рецензія #357). До того інсталятор відмовляє на такий allow.
+
+- **`orch-queue.sh status | enqueue <файл> | requeue <id>…`** — на A8 через `ssh -F /etc/a8/orchestrator-ctl/ssh_config a8-local` (ключ S3a); тека є, а конфігу немає — відмова; на T470 (теки немає) — `ssh a8-ctl`. Інших дієслів немає; відмова — код 126 до будь-якого запиту, без повтору аргументів моделі.
+- **`orch-outbox-read.py`** — єдиний спосіб, яким двері беруть файл: ім'я прямо в `~orchestrator/outbox`, тека й файл з `O_NOFOLLOW`, на дескрипторі — звичайний файл, власник — той, хто запускає, `st_nlink == 1`, ≤ 64 КіБ; двері передають його в ssh байт у байт (через тимчасовий файл), порожній — відмова.
+- Двері — `bash -p`, свій `PATH`, ssh і читач — з `env -i`; читач — `python3 -I`. Шви `ORCH_*` для тестів діють лише в копії з `/tmp/` (fail closed). Кожне з цього тримає динамічний сценарій і мутант у `orch-queue.test.sh`.
 - `orch-*` і `check-agy-scope.sh` — у backstop заборонених шляхів агента (інваріант 18).
-- **V29**: копії = репозиторію, власник root, `test -w` від `orchestrator` на теку й кожен файл — відмова.
+- **V29**: `/usr/local`, `/usr/local/libexec`, `/usr/local/libexec/a8-orch` — справжні теки root 0755; копії = репозиторію, звичайні файли 0755 root; `test -w` від `orchestrator` — рівно 1 на теку й кожен файл; `orch-queue.sh status` від `orchestrator` — 0.
 
-Далі: `orch-gh.sh` (S3b′-2) і правило «цілим рядком» у хуку для дверей (S3b′-3, після #351). `agy-call.sh` у libexec ще не встановлено.
+Далі: `orch-gh.sh` (S3b′-2) і правило «цілим рядком» у хуку разом з allow дверей (S3b′-3). `agy-call.sh` у libexec ще не встановлено.
 
 ## 8. Змінні
 

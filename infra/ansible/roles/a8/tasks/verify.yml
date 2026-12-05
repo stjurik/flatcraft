@@ -1024,6 +1024,7 @@
   ansible.builtin.stat:
     path: "/usr/local/libexec/a8-orch/{{ item }}"
     checksum_algorithm: sha256
+    follow: false
   loop: &a8_orch_libexec
     - orch-queue.sh
     - orch-outbox-read.py
@@ -1049,10 +1050,32 @@
   become: true
   become_user: "{{ a8_orch_user }}"
 
+- name: V29a2 — stat the libexec directory and its parents
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: [/usr/local/libexec/a8-orch, /usr/local/libexec, /usr/local]
+  register: a8_v_lx_dirs
+
+- name: V29a3 — the libexec chain is real root directories, 0755
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists and item.stat.isdir and not item.stat.islnk
+      - item.stat.pw_name == 'root' and item.stat.mode == '0755'
+    fail_msg: >-
+      {{ item.item }}: isdir={{ item.stat.isdir | default('—') }} islnk={{ item.stat.islnk | default('—') }}
+      {{ item.stat.pw_name | default('—') }} {{ item.stat.mode | default('—') }}
+    quiet: true
+  loop: "{{ a8_v_lx_dirs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
 - name: V29d — libexec copies equal the repository, owned by root, not writable by orchestrator
   ansible.builtin.assert:
     that:
       - item.0.stat.exists
+      - item.0.stat.isreg and not item.0.stat.islnk
+      - item.0.stat.mode == '0755'
       - item.0.stat.checksum == item.1.stat.checksum
       - item.0.stat.pw_name == 'root'
       - not item.0.stat.wgrp and not item.0.stat.woth
@@ -1068,10 +1091,31 @@
 - name: V29e — orchestrator writes nothing in libexec
   ansible.builtin.assert:
     that:
-      - a8_v_lx_w.results | map(attribute='rc') | select('equalto', 0) | list | length == 0
+      # Рівно 1 — «не пише»; 2 (помилка test) чи збій become доказом не є (рецензія #357, п.3).
+      - a8_v_lx_w.results | map(attribute='rc') | reject('equalto', 1) | list | length == 0
     fail_msg: >-
-      orchestrator пише в: {{ a8_v_lx_w.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}
+      не «не пише» (rc ≠ 1): {{ a8_v_lx_w.results | rejectattr('rc', 'equalto', 1) | map(attribute='item') | list }}
     success_msg: "libexec: копії = репозиторію, root, orchestrator не пише ні в теку, ні в файли"
+    quiet: true
+
+- name: V29f — as orchestrator — the queue door from libexec answers status
+  # Двері запускаються бодай раз — тим шляхом, яким їх кличе крок (напряму, за шебангом).
+  ansible.builtin.command:
+    argv: [/usr/local/libexec/a8-orch/orch-queue.sh, status]
+    chdir: /
+  register: a8_v_door
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29g — the door works
+  ansible.builtin.assert:
+    that:
+      - a8_v_door.rc == 0
+      - "'черга:' in a8_v_door.stdout"
+    fail_msg: "orch-queue.sh status від orchestrator: rc={{ a8_v_door.rc }} {{ a8_v_door.stderr | default('') }}"
+    success_msg: "двері orch-queue.sh status від orchestrator — 0"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────
