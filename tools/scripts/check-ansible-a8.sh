@@ -1422,6 +1422,13 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
   if [[ -z "$gen" || -z "$imp" || -z "$fmt" || -z "$rev" ]] || ((gen > imp || imp > fmt || imp > rev)); then
     violations+=("tasks/main.yml: порядок «генерація ключа (${gen:-—}) → import orchestrator-key.yml (${imp:-—}) → формат (${fmt:-—}) і відкликання (${rev:-—})» порушено — роль не поставить або сама відкличе ключ оркестратора (S3a)")
   fi
+  # Група orchestrator — окремою задачею ПЕРЕД користувачем з `group:` (рецензія дельти
+  # #354, п.1): `user` групи не створює й на чистій машині падає.
+  grp="$(first_line '^[[:space:]]+(ansible\.builtin\.)?group:[[:space:]]*$' "$TASKS/main.yml")"
+  usr="$(first_line '^[[:space:]]+group:[[:space:]]*"\{\{ a8_orch_user \}\}"' "$TASKS/main.yml")"
+  if [[ -n "$usr" ]] && { [[ -z "$grp" ]] || ((grp > usr)); }; then
+    violations+=("tasks/main.yml: користувач orchestrator з group: (${usr}) без задачі ansible.builtin.group перед ним (${grp:-—}) — на чистій машині роль упаде (S3a)")
+  fi
   vimp="$(first_line "$imp_re" "$VERIFY_Y")"
   vj="$(first_line '^- name: V22j' "$VERIFY_Y")"
   if [[ -z "$vimp" || -z "$vj" ]] || ((vimp > vj)); then
