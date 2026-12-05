@@ -28,11 +28,11 @@ class TestComputeKFactorRanges:
             # [1, 3) → multiplier 1.00
             ("galvanized_steel", 2.0, 2.0, 0.40 * 1.00),
             ("aluminum_5754", 2.0, 2.5, 0.33 * 1.00),
-            ("brass", 2.0, 4.0, 0.38 * 1.00),
+            ("stainless_304", 1.0, 2.0, 0.45 * 1.00),
             # [3, 999) → multiplier 1.10
             ("stainless_430", 1.0, 4.0, 0.44 * 1.10),
             ("aluminum_amg3", 2.0, 10.0, 0.33 * 1.10),
-            ("copper", 1.0, 3.0, 0.38 * 1.10),
+            ("cold_rolled_steel", 1.0, 3.0, 0.40 * 1.10),
         ],
     )
     def test_base_times_multiplier(
@@ -76,8 +76,8 @@ PARITY_TABLE = [
     ("stainless_430", 2.5, 1.0, 0.374),
     ("aluminum_5754", 2.0, 10.0, 0.363),
     ("aluminum_amg3", 4.0, 4.0, 0.33),
-    ("copper", 1.0, 0.5, 0.323),
-    ("brass", 2.0, 6.0, 0.418),
+    ("galvanized_steel", 2.0, 1.0, 0.34),
+    ("hot_rolled_steel", 1.0, 4.0, 0.462),
 ]
 
 
