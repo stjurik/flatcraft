@@ -129,7 +129,7 @@ row "PR #400 — рецензія основна" "Gemini 3.8 Flash (High)" >"$T
   row "PR #4000 — інший PR" "Чужа модель C"
 } >"$T/archive.md"
 printf 'no-caller\tкод є, запускає його ніщо\t-\ncmd-from-text\tкоманда з тексту\t285\ntwo-class\tдва випадки\t-\npair-class\tпара\t-\n' >"$T/fc/classes.tsv"
-printf '2026-11-01\tno-caller\tстарий випадок\thttps://e.org/1\n2026-12-06\tno-caller\tта сама вада\thttps://github.com/x/y/issues/10\n2026-11-02\tpair-class\tперший\thttps://e.org/p1\n2026-11-03\tpair-class\tдругий\thttps://e.org/p2\n' >"$T/fc/cases.tsv"
+printf '2026-11-01\tno-caller\tстарий випадок\thttps://e.org/1\n2026-12-06\tno-caller\tта сама вада\thttps://github.com/x/y/issues/10\n2026-11-02\tpair-class\tперший\thttps://e.org/p\n2026-11-03\tpair-class\tдругий\thttps://e.org/p\n' >"$T/fc/cases.tsv"
 
 # ── report ─────────────────────────────────────────────────────────────────
 out="$(bash "$SCRIPT" report 2>"$T/err")"
@@ -173,7 +173,7 @@ has $'разом\t10 вад / 5 PR\t20.0 на 10 PR' && ok "разом у вік
 has $'клас no-caller\t6\tПОРІГ: задачі «Змінити процес» немає' &&
   ok "одна лічба: 5 вад + 1 випадок cases.tsv (дубль за посиланням не рахується) → ПОРІГ" || bad "no-caller: $(grep '^клас no' <<<"$out")"
 has $'клас cmd-from-text\t2\t#285' && ok "клас із задачею → її номер" || bad "cmd-from-text: $(grep '^клас cmd' <<<"$out")"
-has $'клас pair-class\t2\t-' && ok "два випадки (лише з cases.tsv) — ще не поріг" || bad "pair-class: $(grep '^клас pair' <<<"$out")"
+has $'клас pair-class\t2\t-' && ok "два випадки cases.tsv з тим самим посиланням — два, ще не поріг" || bad "pair-class: $(grep '^клас pair' <<<"$out")"
 has $'клас two-class\t4\tПОРІГ: задачі «Змінити процес» немає' && ok "чотири вади без задачі → ПОРІГ" || bad "two-class: $(grep '^клас two' <<<"$out")"
 grep -q -- '--paginate' "$STUB/calls" && ok "списки — з --paginate" || bad "без --paginate"
 [[ ! -e "$STUB/published" ]] && ok "report нічого не публікує" || bad "report публікував"
@@ -252,8 +252,9 @@ if [[ -z "${DEFECT_STATS_SH:-}" ]]; then
   mutate "знаменник — і не main" 's/ and \.base\.ref == "main"//'
   mutate "автори A8:* не зведено" 's/who = \$3; if \(who ~ \/\^A8:\/\) who = "A8"/who = \$3/'
   mutate "на 10 PR без множника" 's/n\[k\] \* 10 \/ den/n[k] \/ den/'
-  mutate "лічба без cases.tsv" 's/  \[\[ -f "\$CASES" \]\] && awk -F\x27\\t\x27 \x27NF >= 4 \{ print \$2 "\\t" \$4 \}\x27 "\$CASES"\n//'
-  mutate "лічба без дедуплікації" 's/\} \| sort -u \| cut -f1/} | sort | cut -f1/'
+  mutate "лічба без cases.tsv" 's/  awk -F\x27\\t\x27 \x27NF >= 4 \{ print \$2 \}\x27 "\$cases"\n//'
+  mutate "вада, вже внесена в cases.tsv, рахується вдруге" 's/ && !\(\$8 in seen\)//'
+  mutate "випадки cases.tsv — без повторів за посиланням" 's/NF >= 4 \{ print \$2 \}/NF >= 4 { print \$2 "\\t" \$4 }/'
   mutate "поріг з 2" 's/\(\(n >= 3\)\)/((n >= 2))/'
   mutate "поріг рівно 3" 's/\(\(n >= 3\)\)/((n == 3))/'
   mutate "задача з classes.tsv не враховується" 's/  if \[\[ "\$issue" =~ \^\[0-9\]\+\$ \]\]; then\n    echo "\$issue"\n    return\n  fi\n//'

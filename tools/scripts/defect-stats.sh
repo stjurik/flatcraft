@@ -204,11 +204,16 @@ else
 fi
 echo
 
-# ── Правило трьох: одна лічба — cases.tsv ∪ валідні вади, без повторів за посиланням ──
+# ── Правило трьох: одна лічба — кожен рядок cases.tsv + валідні вади, яких там ще немає ──
+# Посилання в cases.tsv не унікальне (кілька випадків посилаються на те саме issue, #285),
+# тож випадки рахуються рядками; вада додається, лише якщо її посилання в cases.tsv немає
+# (вже внесену туди ваду вдруге не рахуємо).
+cases="$CASES"
+[[ -f "$cases" ]] || cases=/dev/null
 {
-  [[ -f "$CASES" ]] && awk -F'\t' 'NF >= 4 { print $2 "\t" $4 }' "$CASES"
-  awk -F'\t' '$7 == "ok" { print $5 "\t" $8 }' "$T/rows.tsv"
-} | sort -u | cut -f1 | sort | uniq -c | awk '{ print $2 "\t" $1 }' >"$T/classes.tsv"
+  awk -F'\t' 'NF >= 4 { print $2 }' "$cases"
+  awk -F'\t' 'FNR == NR { if (NF >= 4) seen[$4] = 1; next } $7 == "ok" && !($8 in seen) { print $5 }' "$cases" "$T/rows.tsv"
+} | sort | uniq -c | awk '{ print $2 "\t" $1 }' >"$T/classes.tsv"
 
 find_task() { # find_task <клас> <назва> → номер задачі або порожньо
   local issue
@@ -232,7 +237,7 @@ while IFS=$'\t' read -r class n; do
       {
         printf 'Правило трьох (CLAUDE.md §0 п.6, ADR-039 §8): клас «%s» (`%s`) повторився %d раз(и).\n\n' "$name" "$class" "$n"
         printf '| Випадок |\n|---|\n'
-        [[ -f "$CASES" ]] && awk -F'\t' -v c="$class" '$2 == c { print "| " $4 " |" }' "$CASES"
+        awk -F'\t' -v c="$class" '$2 == c { print "| " $3 " — " $4 " |" }' "$cases"
         awk -F'\t' -v c="$class" '$7 == "ok" && $5 == c { print "| " $8 " |" }' "$T/rows.tsv"
         printf '\n## Оракул\n\nЗАПОВНИТИ (CLAUDE.md §2 п.2: задача без оракула не береться в роботу).\n'
       } | awk '!seen[$0]++' >"$T/body-$class.md"
