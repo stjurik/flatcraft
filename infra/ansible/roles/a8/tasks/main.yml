@@ -293,6 +293,9 @@
     chdir: "{{ a8_orch_home }}"
   become: true
   become_user: "{{ a8_orch_user }}"
+  # У check mode command усе одно стартує (перевіряє creates) — від користувача, якого
+  # на чистій машині ще немає (рецензія дельти #354, п.1).
+  when: not ansible_check_mode
 
 # ─── 3b. Профіль, пісочниця, довіра оркестратора (ADR-044 п.4–5, S3b) ──────
 # Межа для моделі кроку — пісочниця Claude Code (рішення yurii hart-inbox #34 «1»):

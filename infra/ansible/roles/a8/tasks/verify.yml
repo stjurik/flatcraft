@@ -796,7 +796,7 @@
   loop: &a8_v_orch_files
     # Батьківська тека теж (рецензії #354/#355): file state=directory створює відсутніх
     # батьків з власником і режимом дитини — виміряно в лабораторії 05.12.
-    - path: "{{ a8_config_dir }}"
+    - path: "{{ a8_orch_ctl_dir | dirname }}"
       owner: root
       group: root
       mode: "0755"
@@ -835,6 +835,7 @@
     that:
       - item.stat.exists
       - not item.stat.islnk
+      - item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg
       - item.stat.pw_name == item.item.owner
       - item.stat.gr_name == item.item.group
       - item.stat.mode == item.item.mode
@@ -899,6 +900,12 @@
     src: "{{ a8_orch_repo_dir }}/.git/config"
   register: a8_v_orch_gitcfg
 
+- name: V27h3 — the origin section pattern
+  ansible.builtin.set_fact:
+    a8_v_origin_re: >-
+      {{ '(?m)^\[remote "origin"\]\n(?:[ \t]+[^\n]*\n)*?[ \t]+url = '
+         ~ (a8_orch_repo_url | regex_escape) ~ '[ \t]*$' }}
+
 - name: V27i — orchestrator clone belongs to orchestrator and comes from the public repository
   # Не симлінк ні тека, ні .git; origin — a8_orch_repo_url, а не, скажімо, клон агента
   # (рецензія #354, п.5).
@@ -908,7 +915,8 @@
       - a8_v_orch_clone.results | map(attribute='stat.isdir') | min
       - not (a8_v_orch_clone.results | map(attribute='stat.islnk') | max)
       - a8_v_orch_clone.results | map(attribute='stat.pw_name') | unique == [a8_orch_user]
-      - a8_v_orch_gitcfg.content | b64decode is search('(?m)^\\s*url = ' ~ (a8_orch_repo_url | regex_escape) ~ '\\s*$')
+      # url — саме в секції [remote "origin"] (рецензія дельти #354, п.5).
+      - a8_v_orch_gitcfg.content | b64decode is search(a8_v_origin_re)
     fail_msg: >-
       {{ a8_v_orch_clone.results | map(attribute='item') | zip(a8_v_orch_clone.results | map(attribute='stat')) | list }};
       origin з a8_orch_repo_url={{ a8_v_orch_gitcfg.content | b64decode is search(a8_orch_repo_url | regex_escape) }}

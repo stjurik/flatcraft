@@ -2060,7 +2060,7 @@ mut16 "V23a пише в config як у теку" "$VERIFY_Y" 'if : >> "{{ a8_rep
 
 # Мутації S3a — власний клон і ключ a8-ctl оркестратора на A8 (ADR-044 п.2–3).
 # Виняток 16b рівно такий вузький, як описано: без become_user orchestrator, з
-# текою агента чи модулем git — знову порушення; інваріант 19 — порядок і джерело
+# текою агента чи модулем git — знову порушення; інваріант 20 — порядок і джерело
 # ключа. mut16 вимагає рівно одне порушення з потрібним текстом.
 DEF_T="infra/ansible/roles/a8/defaults/main.yml"
 OKEY_T="infra/ansible/roles/a8/tasks/orchestrator-key.yml"
@@ -2132,6 +2132,11 @@ mut16 "S3a: група orchestrator не створюється перед ко�
     state: present
 
 ' '' "без задачі ansible.builtin.group перед ним"
+mut16 "S3a: задача групи — для іншої групи" "$TASKS_M" '  ansible.builtin.group:
+    name: "{{ a8_orch_user }}"
+    state: present' '  ansible.builtin.group:
+    name: other
+    state: present' "без задачі ansible.builtin.group перед ним"
 mut16 "S3a: a8_ctl_pubkeys без локального ключа" "$DEF_T" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey, a8_ctl_local_pubkey] | map('trim') | select | list }}\"" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey] | map('trim') | select | list }}\"" "a8_ctl_pubkeys не з [a8_ctl_pubkey, a8_ctl_local_pubkey]"
