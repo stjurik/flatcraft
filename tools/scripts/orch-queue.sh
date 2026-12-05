@@ -24,6 +24,9 @@
 # libexec, симлінк чи bind-mount шлях — швів немає, рецензія #357, п.8).
 set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin:/bin
+# Діапазони [A-Za-z0-9] в ID_RE — байтові, незалежно від локалі викликача (рецензія #357
+# на 5f9ea6e, п.2).
+export LC_ALL=C
 self="$(realpath -- "$0")"
 seams=0
 [[ "$self" == /tmp/* ]] && seams=1

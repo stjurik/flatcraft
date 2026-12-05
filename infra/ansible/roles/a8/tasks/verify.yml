@@ -904,7 +904,7 @@
 - name: V27h3 — the origin section pattern
   ansible.builtin.set_fact:
     a8_v_origin_re: >-
-      {{ '(?m)^\[remote "origin"\]\n(?:[ \t]+[^ \t\[\n][^\n]*\n)*?[ \t]+url = '
+      {{ '(?m)^\[remote "origin"\]\n(?:[ \t]+(?!url[ \t]*=)[^ \t\[\n][^\n]*\n)*?[ \t]+url = '
          ~ (a8_orch_repo_url | regex_escape) ~ '[ \t]*$' }}
 
 - name: V27i — orchestrator clone belongs to orchestrator and comes from the public repository
