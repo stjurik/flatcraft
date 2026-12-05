@@ -98,6 +98,10 @@ assert_exit "tools/agy/executor-permissions.json (шаблон профілю в
 assert_exit "tools/agy/permissions.json (профіль рецензента) → 1" 1 "tools/agy/permissions.json"
 assert_exit "новий файл у tools/agy/ → 1" 1 "tools/agy/new-profile.json"
 assert_exit "tools/agy лише як префікс назви (tools/agyx.md) → 0" 0 "tools/agyx.md"
+assert_exit "orch-queue.sh (двері оркестратора, libexec) → 1" 1 "tools/scripts/orch-queue.sh"
+assert_exit "orch-outbox-read.py (читання outbox для дверей) → 1" 1 "tools/scripts/orch-outbox-read.py"
+assert_exit "check-agy-scope.sh (інструмент з allow A8) → 1" 1 "tools/scripts/check-agy-scope.sh"
+assert_exit "orch- не на початку назви (tools/scripts/x-orch-y.sh) → 0" 0 "tools/scripts/x-orch-y.sh"
 
 if [[ "$fail" -eq 1 ]]; then
   echo "FAIL"
