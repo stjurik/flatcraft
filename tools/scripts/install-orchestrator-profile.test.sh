@@ -121,7 +121,8 @@ for danger in 'Bash(ssh a8-ts *)' 'Bash(*)' 'Bash(gh api *)' 'Bash(git push --fo
   'Bash(npx prettier *)' 'Bash(sort *)' 'Bash(jq *)' 'Bash(python3 -c *)' 'Bash(bash -c *)' \
   'Bash(pnpx x *)' 'Bash(uvx *)' 'Bash(npm exec *)' 'Bash(npm run *)' 'Bash(bash tools/scripts/*.sh)' \
   'Bash(pnpm -F * exec *)' 'Bash(pnpm -r exec *)' 'Bash(pnpm *)' 'Bash(pnpx evil)' 'Bash(make *)' \
-  'Bash(ssh a8-ctl *)' 'Bash(ssh a8-ctl -v status)' 'Bash(ssh a8-ctl enqueue *)' 'Bash(ssh a8-ctl status x)'; do
+  'Bash(ssh a8-ctl *)' 'Bash(ssh a8-ctl -v status)' 'Bash(ssh a8-ctl enqueue *)' 'Bash(ssh a8-ctl status x)' \
+  'Bash(ssh a8-ctl requeue)' 'Bash(ssh a8-ctl enqueue x)' $'Bash(ssh\ta8-ts uptime)'; do
   p="$(with_allow "$danger")"
   setup "$p"
   echo '{"permissions":{"allow":["Bash(make foo)"]}}' >"$LOCAL"
@@ -866,8 +867,10 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'з переліку випала перевірена форма' "  'Bash(git status *)'" ''
   mutant 'git -c не небезпечний' '^Bash\(git (\*|-c|-C)' '^Bash\(git (\*|-C)'
   mutant 'pnpx не небезпечний' '^Bash\((pnpx|uvx' '^Bash\((uvx'
-  mutant 'ssh a8-ro — виняток' '^Bash\(ssh (?!a8-ctl' '^Bash\(ssh (?!a8-ro |a8-ctl'
-  mutant 'ssh a8-ctl — будь-що після хоста' '^Bash\(ssh (?!a8-ctl (status|enqueue)\)$|a8-ctl requeue \*\)$)|' '^Bash\(ssh (?!a8-ctl )|'
+  mutant 'ssh a8-ro — виняток' '^Bash\(ssh\s(?!a8-ctl' '^Bash\(ssh\s(?!a8-ro |a8-ctl'
+  mutant 'ssh з табуляцією — не ssh' '^Bash\(ssh\s(?!a8-ctl' '^Bash\(ssh (?!a8-ctl'
+  mutant 'ssh a8-ctl — будь-що після хоста' '^Bash\(ssh\s(?!a8-ctl (status|enqueue)\)$|a8-ctl requeue \*\)$)|' '^Bash\(ssh\s(?!a8-ctl )|'
+  mutant 'requeue без * — теж виняток' 'a8-ctl requeue \*\)$)|' 'a8-ctl requeue( \*)?\)$)|'
   mutant 'requeue — поза переліком форм із *' "  'Bash(ssh a8-ctl requeue *)'" ''
   mutant "обов'язкова заборона gh pr merge випала" "  'Bash(gh pr merge:*)'" ''
   mutant 'чужий хук проходить' 'select(.type != "command" or .command != $ok[$e] or has("args"))' 'select(false)'

@@ -130,11 +130,17 @@ hook_cmd() { # hook_cmd <файл> — єдина дозволена коман�
 #
 # Виняток — рівно три правила черги A8: `ssh a8-ctl status`, `ssh a8-ctl enqueue`
 # і `ssh a8-ctl requeue *` (рішення yurii #231 і hart-inbox #32). Ключ a8-ctl на A8
-# має forced-command з трьома дієсловами, тож межу на боці A8 тримає сам A8. А на
+# має forced-command з п'ятьма дієсловами (`a8-ctl.sh`: ще `pause` і `resume` — їх у
+# профілі немає, вони йдуть з кліком yurii), тож межу на боці A8 тримає сам A8. А на
 # боці T470 параметри ssh читає лише ОДРАЗУ після хоста: коли там стоїть дієслово,
 # решта рядка — вже віддалена команда, а не параметри ssh. Тому дієслово в правилі
 # дослівне, а `*` — лише після `requeue`; `ssh a8-ctl *` і будь-що з параметром
-# перед дієсловом лишаються відмовою.
+# перед дієсловом лишаються відмовою. Пробіл після `ssh` — будь-який (`\s`): правило з
+# табуляцією теж іде на перевірку (рецензія #343, Hydrogen).
+#
+# Чого allow-правило НЕ тримає: що дописано ПІСЛЯ `requeue` (`> файл`, `$(…)`, `;`).
+# Це тримає хук guard-destructive.sh: команда з `ssh … a8-ctl` проходить, лише якщо весь
+# рядок — дозволена форма (рецензії #343).
 #
 # Шаблон із `*` одразу по імені програми, що сама виконує чи пише довільне:
 #   git *            — `git -c alias.x='!…' x`, `-c core.pager=…` (документація
@@ -147,7 +153,7 @@ hook_cmd() { # hook_cmd <файл> — єдина дозволена коман�
 #   інтерпретатори   — python, node, perl, bash -c тощо.
 # У режимі Auto allow-правило ще й ВИМИКАЄ перевірку класифікатором для
 # збіжних команд, тож широкий allow знімає захист, а не кліки.
-DANGER_RE='^Bash\(\*|^Bash\(\)|^Bash\(ssh (?!a8-ctl (status|enqueue)\)$|a8-ctl requeue \*\)$)|^Bash\(git (\*|-c|-C)|^Bash\((bash |sh )?(\./)?tools/scripts/\*\)|^Bash\((bash|sh) (-c|\*)|^Bash\(uv (run|sync)|^Bash\(pnpm( |\))|\.test\.sh|^Bash\(pnpm (--filter \S+ )?(run|exec|dlx) |^Bash\(pnpm --filter \*|^Bash\(npx |^Bash\(npm |^Bash\((pnpx|uvx|bunx|deno|bun) |^Bash\((npm|yarn) (exec|run|x|dlx) |^Bash\(pnpm (\S+ )*(run|exec|dlx|x) |^Bash\((sort|jq|cut|uniq|tr|date|printf|comm|column|awk|sed|tee|xargs|find|env|python3?|node|perl|ruby) |^Bash\(gh api|--force|^Bash\(git push -f|gh pr merge|^Bash\(gh auth|^Bash\(gh secret|^Bash\(gh repo (edit|delete)|^Bash\(sudo|^Bash\(docker|discord|^Bash\(rm |^Bash\(ansible-playbook (?!a8\.yml -i inventory\.a8\.ini --tags verify\)$)|^Read\(//|^Read\(~'
+DANGER_RE='^Bash\(\*|^Bash\(\)|^Bash\(ssh\s(?!a8-ctl (status|enqueue)\)$|a8-ctl requeue \*\)$)|^Bash\(git (\*|-c|-C)|^Bash\((bash |sh )?(\./)?tools/scripts/\*\)|^Bash\((bash|sh) (-c|\*)|^Bash\(uv (run|sync)|^Bash\(pnpm( |\))|\.test\.sh|^Bash\(pnpm (--filter \S+ )?(run|exec|dlx) |^Bash\(pnpm --filter \*|^Bash\(npx |^Bash\(npm |^Bash\((pnpx|uvx|bunx|deno|bun) |^Bash\((npm|yarn) (exec|run|x|dlx) |^Bash\(pnpm (\S+ )*(run|exec|dlx|x) |^Bash\((sort|jq|cut|uniq|tr|date|printf|comm|column|awk|sed|tee|xargs|find|env|python3?|node|perl|ruby) |^Bash\(gh api|--force|^Bash\(git push -f|gh pr merge|^Bash\(gh auth|^Bash\(gh secret|^Bash\(gh repo (edit|delete)|^Bash\(sudo|^Bash\(docker|discord|^Bash\(rm |^Bash\(ansible-playbook (?!a8\.yml -i inventory\.a8\.ini --tags verify\)$)|^Read\(//|^Read\(~'
 
 REQUIRED_DENY=(
   'Bash(git push --force:*)'
