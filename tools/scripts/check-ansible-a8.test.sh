@@ -1170,7 +1170,14 @@ assert_exit "інв.14: hart.keep=truer — не та мітка → 1" 1 "$tmpr
 # ─── Інваріант 15: ключ у authorized_keys — лише з restrict і command= ───────
 akey_tree() { # akey_tree <тека> <вміст tasks/akey.yml>
   make_tree "$1" "$PLAY_OK" "$TASKS_OK"
-  printf '%s\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
+  # lineinfile — від agent, copy — від root (інакше фікстуру ловить ще й інваріант 22:
+  # запис у теку agent від root, а copy від непривілейованого користувача на A8 падає);
+  # тут перевіряється лише інваріант 15.
+  if [[ "$2" == *lineinfile* ]]; then
+    printf '%s\n  become: true\n  become_user: "{{ a8_agent_user }}"\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
+  else
+    printf '%s\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
+  fi
 }
 akey_tree "$tmproot/k1" '---
 - name: Authorize key
@@ -2057,6 +2064,50 @@ mut16 "V23b без звірки .git/hooks" "$VERIFY_Y" ' && echo HOOKS_UNCHANGE
 # 16e — зонд V23a знову через `touch <файл>/…` (хибне «RO»).
 mut16 "V23a пише в config як у теку" "$VERIFY_Y" 'if : >> "{{ a8_repo_dir }}/.git/config" 2>/dev/null; then' \
   'if touch "{{ a8_repo_dir }}/.git/config/.a8probe" 2>/dev/null; then' "дає ENOTDIR при будь-яких правах"
+
+# Інваріант 22 — запис у теки agent іде від agent (root-задача йшла за симлінком).
+I22="інваріант 22"
+mut16 "22: помічник довіри agent від root" "$TASKS_M" '  failed_when: a8_trust.rc not in [0, 3]
+  become: true
+  become_user: "{{ a8_agent_user }}"' '  failed_when: a8_trust.rc not in [0, 3]' "$I22"
+mut16 "22: помічник довіри з become: false" "$TASKS_M" '  failed_when: a8_trust.rc not in [0, 3]
+  become: true' '  failed_when: a8_trust.rc not in [0, 3]
+  become: false' "$I22"
+mut16 "22: робочі теки agent від root" "$TASKS_M" '  become_user: "{{ a8_agent_user }}"
+  when: a8_as_agent | bool
+  loop:
+    - "{{ a8_worktrees_dir }}"' '  when: a8_as_agent | bool
+  loop:
+    - "{{ a8_worktrees_dir }}"' "$I22"
+mut16 "22: відкликання рядків authorized_keys від root" "$TASKS_M" '    state: absent
+  become: true
+  become_user: "{{ a8_agent_user }}"' '    state: absent' "$I22"
+mut16 "22: copy у .ssh з follow: true" "$TASKS_M" '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"' '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"
+    follow: true' "copy у теку agent з follow: true"
+mut16 "22: блок V26 без become_user — підзадачі від root" "$VERIFY_Y" '- name: V26 — agy container through the wrapper, with a throwaway settings copy
+  become: true
+  become_user: "{{ a8_agent_user }}"' '- name: V26 — agy container through the wrapper, with a throwaway settings copy
+  become: true' "$I22"
+mut16 "22: нова root-задача з буквальним /home/agent/" "$TASKS_M" '- name: Look up the agent user' '- name: Lab probe
+  ansible.builtin.file:
+    path: /home/agent/x
+    state: directory
+
+- name: Look up the agent user' "$I22"
+mut16 "22: copy у .ssh від agent — на A8 без ACL падає" "$TASKS_M" '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"' '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"
+  become: true
+  become_user: "{{ a8_agent_user }}"' "з непривілейованим become_user"
+# Коментар із a8-trust у root-задачі — не запуск помічника (strip_comments).
+python3 - "$mut/$TASKS_M" <<'PY2'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+a = "- name: Look up the agent user\n"
+assert s.count(a) == 1
+open(p, "w").write(s.replace(a, "- name: Lab note\n  # a8-trust command {{ a8_repo_dir }} — лише коментар\n  ansible.builtin.debug:\n    msg: x\n\n" + a, 1))
+PY2
+assert_exit "22: коментар із a8-trust у root-задачі — не порушення → 0" 0 "$mut"
+cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
 
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"

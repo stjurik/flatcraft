@@ -1380,6 +1380,55 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_ctl_pubkey:' "$DEFAULTS_Y"; then
   fi
 fi
 
+# Інваріант 22 — запис у теки agent іде від agent, а не від root.
+#
+# ЧОМУ. Root-задача в теці користувача йшла за симлінком; від власника ОС не пустить
+# далі його власних прав (hart-inbox #35, 05.12). `copy`/`template` від
+# непривілейованого користувача без ACL не працюють (виміряно), тому вони лишаються
+# від root — але без `follow: true`: тоді `copy` замінює симлінк, а не пише в ціль.
+# Дивимося всі файли задач ролі; задача — від `- name:` до наступного `- name:` на
+# будь-якому відступі. Підзадачі `block:` успадковують become_user задачі верхнього
+# рівня, лише якщо він стоїть ПЕРЕД підзадачами (так у verify.yml); стоїть після —
+# порушення (безпечний бік: перевірка не пропустить, а попросить переставити).
+AGENT_PATH_RE='\{\{ (a8_agent_home \}\}/|(a8_repo_dir|a8_worktrees_dir|a8_logs_dir|a8_queue_dir|a8_container_home|a8_agy_config_dir|a8_claude_token_file|a8_kill_switch_path) \}\})|/home/agent/'
+for tf in "$TASKS"/*.yml; do
+  [[ -f "$tf" ]] || continue
+  while IFS= read -r v; do
+    [[ -n "$v" ]] && violations+=("tasks/$(basename "$tf"):$v")
+  done < <(strip_comments "$tf" | awk -F'\t' -v re="$AGENT_PATH_RE" '
+    function flush() {
+      # Передача файла (copy/template/unarchive/script) до непривілейованого become_user
+      # на A8 (ssh від sudo-користувача, без ACL) падає — виміряно 06.12; незалежно від тек.
+      if (start && (mod == "copy" || mod == "template" || mod == "unarchive" || mod == "script") && (buo || pbuo))
+        print start ": " mod " з непривілейованим become_user — на A8 без ACL Ansible файл не передасть (інваріант 22)"
+      if (start && refs) {
+        if ((mod == "file" || mod == "lineinfile" || mod == "blockinfile" || mod == "replace" || trust) && (!(bu || pbu) || bfalse || pbfalse))
+          print start ": " mod (trust ? " (помічник довіри)" : "") " пише в теку agent не від agent (become_user a8_agent_user) — інваріант 22"
+        else if ((mod == "copy" || mod == "template") && followtrue)
+          print start ": " mod " у теку agent з follow: true — інваріант 22"
+      }
+      start = 0; refs = 0; mod = ""; trust = 0; bu = 0; buo = 0; bfalse = 0; followtrue = 0
+    }
+    { l = $2 }
+    l ~ /^- name:/ { flush(); pbu = 0; pbuo = 0; pbfalse = 0; top = 1; start = $1; next }
+    l ~ /^[ \t]+- name:/ { flush(); top = 0; start = $1; next }
+    top && l ~ /^  become_user:[ \t]*"\{\{ a8_agent_user \}\}"[ \t]*$/ { pbu = 1 }
+    top && l ~ /^  become:[ \t]*(false|no|False)[ \t]*$/ { pbfalse = 1 }
+    top && l ~ /^  become_user:/ && l !~ /^  become_user:[ \t]*"?root"?[ \t]*$/ { pbuo = 1 }
+    l ~ /^[ \t]+become_user:/ && l !~ /^[ \t]+become_user:[ \t]*"?root"?[ \t]*$/ { buo = 1 }
+    !start { next }
+    l ~ /^[ \t]+(ansible\.builtin\.)?(file|copy|template|lineinfile|blockinfile|replace|unarchive|script):[ \t]*$/ {
+      m = l; sub(/^[ \t]+(ansible\.builtin\.)?/, "", m); sub(/:.*/, "", m); mod = m }
+    l ~ /a8-(orch-)?trust/ && l !~ /^[ \t]+dest:/ && l ~ /(command|shell|argv|cmd)/ { trust = 1 }
+    l ~ /^[ \t]+(path|dest|src|name):/ && l ~ re { refs = 1 }
+    l ~ /^[ \t]+- / && l ~ re { refs = 1 }
+    trust && l ~ re { refs = 1 }
+    l ~ /^[ \t]+become_user:[ \t]*"\{\{ a8_agent_user \}\}"[ \t]*$/ { bu = 1 }
+    l ~ /^[ \t]+become:[ \t]*(false|no|False)[ \t]*$/ { bfalse = 1 }
+    l ~ /^[ \t]+follow:[ \t]*(true|yes|True)[ \t]*$/ { followtrue = 1 }
+    END { flush() }')
+done
+
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "::error::Інваріанти ролі A8 порушено (${#violations[@]}):" >&2
   for v in "${violations[@]}"; do
@@ -1390,4 +1439,4 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home)"
+echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent"

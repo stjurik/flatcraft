@@ -113,6 +113,23 @@
     path: "/etc/sudoers.d/{{ a8_agent_user }}"
     state: absent
 
+# Задачі, що пишуть у теки agent, виконуються ВІД agent (інваріант 22): root-задача в теці
+# користувача йшла за симлінком; від власника ОС не пустить далі його власних прав.
+# `copy`/`template` від agent не працюють (передача тимчасового файла між двома
+# непривілейованими користувачами без ACL — виміряно), тому вони лишаються від root:
+# `copy` за симлінком замінює посилання, а не пише в ціль (виміряно).
+# У --check на чистій машині agent ще немає, а become до неіснуючого користувача падає:
+# такі задачі тоді пропускаються (a8_as_agent), на живій A8 — виконуються й у --check.
+- name: Look up the agent user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ a8_agent_user }}"
+    fail_key: false
+
+- name: Decide whether tasks may run as agent
+  ansible.builtin.set_fact:
+    a8_as_agent: "{{ not ansible_check_mode or (ansible_facts.getent_passwd[a8_agent_user] is not none) }}"
+
 # ─── 3. Розкладка тек ──────────────────────────────────────────────────────
 - name: Create agent working directories
   ansible.builtin.file:
@@ -121,6 +138,10 @@
     owner: "{{ a8_agent_user }}"
     group: "{{ a8_agent_user }}"
     mode: "0755"
+    follow: false
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when: a8_as_agent | bool
   loop:
     - "{{ a8_worktrees_dir }}"
     - "{{ a8_logs_dir }}"
@@ -138,6 +159,10 @@
     owner: "{{ a8_agent_user }}"
     group: "{{ a8_agent_user }}"
     mode: "0700"
+    follow: false
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when: a8_as_agent | bool
 
 - name: Create role config directory
   ansible.builtin.file:
@@ -239,10 +264,13 @@
   # rc=3 (MISSING) не валить прогін: відсутність ~/.claude.json означає, що
   # Claude Code на A8 ще не запускався. Це стан, який називає verify (V3), а не
   # привід зупинити налаштування решти середовища.
+  # Від agent (інваріант 22): root-задача в теці користувача йшла за симлінком.
   ansible.builtin.command: "/usr/local/bin/a8-trust {{ a8_repo_dir }}"
   register: a8_trust
   changed_when: "'CHANGED' in a8_trust.stdout"
   failed_when: a8_trust.rc not in [0, 3]
+  become: true
+  become_user: "{{ a8_agent_user }}"
   when: not ansible_check_mode
 
 # ─── 7. Запобіжники: kill switch, денний ліміт, пауза після падінь ─────────
@@ -394,7 +422,12 @@
     owner: "{{ a8_agent_user }}"
     group: "{{ a8_agent_user }}"
     mode: "0700"
-  when: a8_push_kind == 'deploy_key'
+    follow: false
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when:
+    - a8_push_kind == 'deploy_key'
+    - a8_as_agent | bool
 
 - name: Fetch GitHub SSH host keys over HTTPS
   # ЧОМУ НЕ `ssh-keyscan`. Keyscan бере той ключ, який йому віддасть той, хто
@@ -668,7 +701,12 @@
     owner: "{{ a8_agent_user }}"
     group: "{{ a8_agent_user }}"
     mode: "0700"
-  when: a8_ctl_pubkeys | length > 0
+    follow: false
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when:
+    - a8_ctl_pubkeys | length > 0
+    - a8_as_agent | bool
 
 - name: Revoke a8-ctl key lines that are not current
   # Відкликання (#301 п.1). Без цієї задачі очищений чи змінений a8_ctl_pubkey
@@ -690,6 +728,9 @@
       {{ ('^(?!(?:' ~ a8_ctl_keep_re ~ ')$)' if a8_ctl_pubkeys | length > 0 else '')
          ~ '.*(?:/usr/local/bin/a8-ctl' ~ (('|' ~ a8_ctl_b64_re) if a8_ctl_pubkeys | length > 0 else '') ~ ')' }}
     state: absent
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when: a8_as_agent | bool
 
 - name: Authorize the orchestrator key for a8-ctl only
   # Рядок — точно такий, і жодного іншого з цим ключем (задача вище прибрала).
@@ -700,6 +741,9 @@
     owner: "{{ a8_agent_user }}"
     group: "{{ a8_agent_user }}"
     mode: "0600"
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when: a8_as_agent | bool
   loop: "{{ a8_ctl_pubkeys }}"
 
 - name: Install ssh doors check for verify
