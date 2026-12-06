@@ -264,7 +264,7 @@
   # rc=3 (MISSING) не валить прогін: відсутність ~/.claude.json означає, що
   # Claude Code на A8 ще не запускався. Це стан, який називає verify (V3), а не
   # привід зупинити налаштування решти середовища.
-  # Від agent (інваріант 22): від root помічник читав би те, на що вказує ~/.claude.json.
+  # Від agent (інваріант 22): root-задача в теці користувача йшла за симлінком.
   ansible.builtin.command: "/usr/local/bin/a8-trust {{ a8_repo_dir }}"
   register: a8_trust
   changed_when: "'CHANGED' in a8_trust.stdout"
