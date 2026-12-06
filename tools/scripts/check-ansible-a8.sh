@@ -1440,19 +1440,19 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
   # Інваріант 21 — помічник довіри оркестратора виконується від orchestrator, не від
   # root (hart-inbox #35, 05.12): від root він іде за симлінком ~/.claude.json і копіює
   # чужий JSON у теку orchestrator (доведено в лабораторії). Кожна задача, що ЗАПУСКАЄ
-  # a8-orch-trust (не встановлює — без dest:), мусить мати become_user a8_orch_user.
+  # a8-orch-trust (не встановлює — з dest:), мусить мати become_user a8_orch_user і не
+  # мати `become: false` (рецензія дельти #355 44f200e..b11560e, п.1). Коментарі —
+  # без впливу (strip_comments).
   while IFS= read -r bad_trust; do
     [[ -n "$bad_trust" ]] && violations+=("tasks/main.yml:$bad_trust: a8-orch-trust запускається не від orchestrator — root піде за симлінком ~/.claude.json (інваріант 21)")
-  done < <(awk '
-    function flush() { if (run && !bu) print start; run = 0; bu = 0 }
-    /^- / { flush(); start = NR; dest = 0 }
-    /^[[:space:]]+dest:/ { dest = 1 }
-    /a8-orch-trust/ && !/^[[:space:]]*#/ && !/^[[:space:]]+dest:/ { run = 1 }
-    /^[[:space:]]+become_user:[[:space:]]*"\{\{ a8_orch_user \}\}"[[:space:]]*$/ { bu = 1 }
-    END { flush() }' "$TASKS/main.yml" | while read -r n; do
-      # Задача встановлення (template з dest:) помічника не запускає.
-      sed -n "${n},/^- /p" "$TASKS/main.yml" | grep -qE '^[[:space:]]+dest:' || echo "$n"
-    done)
+  done < <(strip_comments "$TASKS/main.yml" | awk -F'\t' '
+    function flush() { if (run && !dest && (!bu || bfalse)) print start; run = 0; bu = 0; bfalse = 0; dest = 0 }
+    $2 ~ /^- / { flush(); start = $1 }
+    $2 ~ /^[[:space:]]+dest:/ { dest = 1 }
+    $2 ~ /a8-orch-trust/ { run = 1 }
+    $2 ~ /^[[:space:]]+become_user:[[:space:]]*"\{\{ a8_orch_user \}\}"[[:space:]]*$/ { bu = 1 }
+    $2 ~ /^[[:space:]]+become:[[:space:]]*(false|no|False)[[:space:]]*$/ { bfalse = 1 }
+    END { flush() }')
   for f in "$ROOT"/infra/ansible/group_vars/*.yml; do
     [[ -f "$f" ]] || continue
     while IFS= read -r hit; do

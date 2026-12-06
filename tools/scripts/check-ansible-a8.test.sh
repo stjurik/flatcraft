@@ -2142,6 +2142,9 @@ TRUST_RUN='  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"
   become: true
   become_user: "{{ a8_orch_user }}"'
 mut16 "21: помічник довіри від root" "$TASKS_M" "$TRUST_RUN" '  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"' "a8-orch-trust запускається не від orchestrator"
+mut16 "21: помічник довіри з become: false" "$TASKS_M" "$TRUST_RUN" '  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"
+  become: false
+  become_user: "{{ a8_orch_user }}"' "a8-orch-trust запускається не від orchestrator"
 mut16 "21: помічник довіри від іншого користувача" "$TASKS_M" "$TRUST_RUN" '  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"
   become: true
   become_user: "{{ a8_agent_user }}"' "a8-orch-trust запускається не від orchestrator"
