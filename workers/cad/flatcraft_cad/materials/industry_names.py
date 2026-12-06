@@ -33,8 +33,8 @@ class MaterialIndustryName:
 
 
 # slug (material_code з seed/CLAUDE.md §7) → industry-назва. Марки і стандарти
-# узгоджено з CLAUDE.md §7 (матеріали MVP). copper/brass — поза seed MVP, але
-# у §7-списку, тож тримаємо мапу повною (forward-сумісність).
+# узгоджено з CLAUDE.md §7 (матеріали MVP). Мідь і латунь у MVP не підтримуємо
+# (рішення yurii 2026-12-04, flatcraft #344 «б»), тож у мапі їх немає.
 _INDUSTRY_NAMES: Final[dict[str, MaterialIndustryName]] = {
     "cold_rolled_steel": MaterialIndustryName("DC01", "ДСТУ EN 10130", "холоднокатана сталь"),
     "hot_rolled_steel": MaterialIndustryName("S235JR", "ДСТУ EN 10025-2", "гарячекатана сталь"),
@@ -43,8 +43,6 @@ _INDUSTRY_NAMES: Final[dict[str, MaterialIndustryName]] = {
     "stainless_430": MaterialIndustryName("AISI 430", "ДСТУ EN 10088-2", "нержавіюча сталь"),
     "aluminum_amg3": MaterialIndustryName("АМг3", "ДСТУ 4400-86", "алюмінієвий сплав"),
     "aluminum_5754": MaterialIndustryName("5754-H22", "EN 573-3", "алюмінієвий сплав"),
-    "copper": MaterialIndustryName("М1", "ДСТУ ГОСТ 859", "мідь"),
-    "brass": MaterialIndustryName("Л63", "ДСТУ ГОСТ 15527", "латунь"),
 }
 
 
