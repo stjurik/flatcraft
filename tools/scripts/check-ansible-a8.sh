@@ -1399,21 +1399,27 @@ for tf in "$TASKS"/*.yml; do
     [[ -n "$v" ]] && violations+=("tasks/$(basename "$tf"):$v")
   done < <(strip_comments "$tf" | awk -F'\t' -v re="$AGENT_PATH_RE" '
     function flush() {
+      # Передача файла (copy/template/unarchive/script) до непривілейованого become_user
+      # на A8 (ssh від sudo-користувача, без ACL) падає — виміряно 06.12; незалежно від тек.
+      if (start && (mod == "copy" || mod == "template" || mod == "unarchive" || mod == "script") && (buo || pbuo))
+        print start ": " mod " з непривілейованим become_user — на A8 без ACL Ansible файл не передасть (інваріант 22)"
       if (start && refs) {
         if ((mod == "file" || mod == "lineinfile" || mod == "blockinfile" || mod == "replace" || trust) && (!(bu || pbu) || bfalse || pbfalse))
           print start ": " mod (trust ? " (помічник довіри)" : "") " пише в теку agent не від agent (become_user a8_agent_user) — інваріант 22"
         else if ((mod == "copy" || mod == "template") && followtrue)
           print start ": " mod " у теку agent з follow: true — інваріант 22"
       }
-      start = 0; refs = 0; mod = ""; trust = 0; bu = 0; bfalse = 0; followtrue = 0
+      start = 0; refs = 0; mod = ""; trust = 0; bu = 0; buo = 0; bfalse = 0; followtrue = 0
     }
     { l = $2 }
-    l ~ /^- name:/ { flush(); pbu = 0; pbfalse = 0; top = 1; start = $1; next }
+    l ~ /^- name:/ { flush(); pbu = 0; pbuo = 0; pbfalse = 0; top = 1; start = $1; next }
     l ~ /^[ \t]+- name:/ { flush(); top = 0; start = $1; next }
     top && l ~ /^  become_user:[ \t]*"\{\{ a8_agent_user \}\}"[ \t]*$/ { pbu = 1 }
     top && l ~ /^  become:[ \t]*(false|no|False)[ \t]*$/ { pbfalse = 1 }
+    top && l ~ /^  become_user:/ && l !~ /^  become_user:[ \t]*"?root"?[ \t]*$/ { pbuo = 1 }
+    l ~ /^[ \t]+become_user:/ && l !~ /^[ \t]+become_user:[ \t]*"?root"?[ \t]*$/ { buo = 1 }
     !start { next }
-    l ~ /^[ \t]+(ansible\.builtin\.)?(file|copy|template|lineinfile|blockinfile|replace):[ \t]*$/ {
+    l ~ /^[ \t]+(ansible\.builtin\.)?(file|copy|template|lineinfile|blockinfile|replace|unarchive|script):[ \t]*$/ {
       m = l; sub(/^[ \t]+(ansible\.builtin\.)?/, "", m); sub(/:.*/, "", m); mod = m }
     l ~ /a8-(orch-)?trust/ && l !~ /^[ \t]+dest:/ && l ~ /(command|shell|argv|cmd)/ { trust = 1 }
     l ~ /^[ \t]+(path|dest|src|name):/ && l ~ re { refs = 1 }

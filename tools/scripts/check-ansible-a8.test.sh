@@ -1170,9 +1170,14 @@ assert_exit "інв.14: hart.keep=truer — не та мітка → 1" 1 "$tmpr
 # ─── Інваріант 15: ключ у authorized_keys — лише з restrict і command= ───────
 akey_tree() { # akey_tree <тека> <вміст tasks/akey.yml>
   make_tree "$1" "$PLAY_OK" "$TASKS_OK"
-  # Від agent — інакше фікстуру ловить ще й інваріант 22 (запис у теку agent від root);
+  # lineinfile — від agent, copy — від root (інакше фікстуру ловить ще й інваріант 22:
+  # запис у теку agent від root, а copy від непривілейованого користувача на A8 падає);
   # тут перевіряється лише інваріант 15.
-  printf '%s\n  become: true\n  become_user: "{{ a8_agent_user }}"\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
+  if [[ "$2" == *lineinfile* ]]; then
+    printf '%s\n  become: true\n  become_user: "{{ a8_agent_user }}"\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
+  else
+    printf '%s\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
+  fi
 }
 akey_tree "$tmproot/k1" '---
 - name: Authorize key
@@ -2089,6 +2094,9 @@ mut16 "22: нова root-задача з буквальним /home/agent/" "$TA
     state: directory
 
 - name: Look up the agent user' "$I22"
+mut16 "22: copy у .ssh від agent — на A8 без ACL падає" "$TASKS_M" '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"' '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"
+  become: true
+  become_user: "{{ a8_agent_user }}"' "з непривілейованим become_user"
 # Коментар із a8-trust у root-задачі — не запуск помічника (strip_comments).
 python3 - "$mut/$TASKS_M" <<'PY2'
 import sys
