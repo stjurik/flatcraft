@@ -18,7 +18,9 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="${GUARD_UNDER_TEST:-$HERE/guard-destructive.sh}"
 fail=0
-T="$(mktemp -d)"
+# Тека тесту — поза /tmp: хук дозволяє `enqueue < /tmp/…`, і корінь /tmp перекрив би перевірки
+# ~/hart і `..` (мутанти #351 виживали саме через це).
+T="$(mktemp -d "$HOME/.guard-test.XXXXXX")"
 M=""
 trap 'rm -rf "$T" ${M:+"$M"}' EXIT
 T="$(cd "$T" && pwd -P)"
@@ -281,6 +283,125 @@ hart|пропуск|printf x | xargs --max-procs 2 echo
 tmp|пропуск|ln -s ~/hart-wt/tmp-x/a ~/hart-wt/tmp-x/b && rm -f ~/hart-wt/tmp-x/c
 EOF3
 
+# ─── 12. Черга A8: `ssh a8-ctl` — лише дозволені форми цілим рядком (#343) ───
+# Рецензії #343 (Hydrogen, Neon, Sonnet 5.5): хук пропускав `ssh a8-ctl requeue 1 >
+# CLAUDE.md` і `requeue $(…)` (rc=0), а allow `requeue *` бачить лише початок рядка.
+# Рядки «блок|…» / «пропуск|…» читає й probe-profile-rules.sh (справжній Claude Code).
+while IFS='|' read -r want cmd; do
+  expect "$want" "$SCRATCH" "$cmd"
+done <<'EOF'
+блок|ssh a8-ctl requeue 1 > x
+блок|ssh a8-ctl requeue $(true)
+блок|ssh a8-ctl requeue `true`
+блок|ssh a8-ctl status > x
+блок|ssh a8-ctl status | tail -n 1
+блок|ssh a8-ctl status; true
+блок|ssh a8-ctl requeue 1 && true
+блок|ssh -v a8-ctl status
+блок|bash -c "ssh a8-ctl status"
+пропуск|ssh a8-ctl status
+пропуск|ssh a8-ctl requeue 12
+EOF
+expect пропуск "$SCRATCH" 'ssh a8-ctl requeue worker-x-3 064'
+expect блок "$SCRATCH" 'ssh a8-ctl requeue --reset-pause worker-x-3'
+expect пропуск "$SCRATCH" 'ssh a8-ctl pause'
+expect пропуск "$SCRATCH" 'ssh a8-ctl resume'
+# Текст `ssh a8-ctl …` в аргументі — теж тригер (сирий рядок, F1): такі тексти — через файл.
+expect блок "$SCRATCH" 'git commit -m "ssh a8-ctl requeue 1 > x"'
+expect пропуск "$SCRATCH" 'git commit -m "a8-ctl: requeue 1"'
+expect пропуск "$SCRATCH" 'grep -n a8-ctl docs/x.md'
+expect блок "$SCRATCH" 'ssh a8-ctl  status'
+expect блок "$SCRATCH" $'ssh a8-ctl status\nrm -f x'
+expect блок "$SCRATCH" 'ssh a8-ctl requeue ../x'
+expect блок "$SCRATCH" 'command ssh a8-ctl requeue 1 >> x'
+expect блок "$SCRATCH" 'x=$(ssh a8-ctl status)'
+expect блок "$SCRATCH" 'ssh yurii@a8-ctl status > x'
+# enqueue: дані лише з файла в ~/hart, ~/hart-wt чи /tmp — без прихованих тек,
+# `..` і симлінків, інакше через A8 можна винести будь-який локальний файл.
+mkdir -p "$T/hart-wt/tmp-x/q" "$T/hart/.claude"
+ln -s "$T/hart/.claude" "$T/hart-wt/tmp-x/q/link"
+expect пропуск "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/task.json'
+expect пропуск "$TMPWT" 'ssh a8-ctl enqueue --urgent < q/task.json'
+expect пропуск "$SCRATCH" "ssh a8-ctl enqueue < $(python3 -c 'import tempfile,os;print(os.path.realpath(tempfile.gettempdir()))')/task.json"
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/.ssh/id.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart/.claude/settings.local.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/link/settings.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/../../.ssh/x.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/../../hart/q.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < /etc/x.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/task.txt'
+expect блок - 'ssh a8-ctl enqueue < q/task.json'
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/task.json > x'
+# Жорстке посилання на секрет під «чистим» шляхом; /tmp — і за іншого TMPDIR (рецензія #351).
+mkdir -p "$T/hart-wt/tmp-x/sec"
+echo s >"$T/hart-wt/tmp-x/sec/key" && ln "$T/hart-wt/tmp-x/sec/key" "$T/hart-wt/tmp-x/q/hl.json"
+expect блок "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart-wt/tmp-x/q/hl.json'
+expect пропуск "$SCRATCH" 'ssh a8-ctl enqueue < ~/hart/q.json'
+TMPDIR="$T/scratch" expect пропуск "$SCRATCH" 'ssh a8-ctl enqueue < /tmp/task.json'
+# Сирий рядок (F1): `ssh a8-ctl` будь-де в тексті — лише ціла форма, хоч би що думав розбір.
+expect блок "$SCRATCH" $'git status # <<X\nssh a8-ctl requeue 1 > x'
+expect блок "$SCRATCH" "bash <<< 'ssh a8-ctl status > x'"
+expect блок "$SCRATCH" 'echo "ssh a8-ctl status"'
+expect пропуск "$SCRATCH" 'grep -n a8-ctl docs/x.md'
+hook "$SCRATCH" 'ssh a8-ctl requeue 1 > x'
+grep -q 'ssh a8-ctl requeue <id>' "$T/err" && grep -q 'Відмова → STOP' "$T/err" &&
+  ok "відмова для a8-ctl називає дозволені форми і STOP" || bad "відмова для a8-ctl без форм чи STOP: $(<"$T/err")"
+
+# ─── 13. `<<` — heredoc лише справжній (рецензія #351, F1) ─────────────────
+# Раніше будь-яке `<<` ховало наступні рядки: `# <<X` (коментар) і `$((1<<2))` (арифметика)
+# пропускали `git reset --hard` на наступному рядку з rc=0.
+expect блок "$HART" $'git status # <<X\ngit reset --hard HEAD~1'
+expect блок "$HART" $'git status # <<X\ngit reset --hard HEAD~1\nX'
+expect блок "$HART" $'echo $((1<<2))\ngit reset --hard\n2'
+expect блок "$HART" $'((x=1<<2))\ngit reset --hard\n2'
+expect блок "$HART" $'cat <<X\ngit reset --hard'
+expect пропуск "$HART" $'cat <<\'EOF\' > /dev/null\ngit reset --hard\nEOF'
+expect пропуск "$HART" $'cat <<EOF > /dev/null\ntext\nEOF\ngit status'
+expect пропуск "$HART" 'echo $((16#ff)); git status'
+# Рецензія дельти #351: ті самі обходи в інших контекстах — here-string, арифметика в лапках,
+# `$[ … ]`, `${ … }`. Розділювач тут збігається з «словом» після `<<`, тож без контексту хук
+# прибрав би `git reset --hard` як тіло heredoc.
+expect блок "$HART" $'cat <<< x\ngit reset --hard\nx'
+expect блок "$HART" $'echo "$((1<<2))"\ngit reset --hard\n2'
+expect блок "$HART" $'echo $[1<<2]\ngit reset --hard\n2]'
+expect блок "$HART" $'echo "$[1<<2]"\ngit reset --hard\n2]"'
+expect блок "$HART" $'echo ${x/<<2/}\ngit reset --hard\n2/}'
+expect блок "$HART" $'echo "${x/<<y/}"\ngit reset --hard\ny/}"'
+expect пропуск "$HART" 'x=$(cat <<< "$y"); git status'
+# Четверта хвиля (рецензія дельти acd9b55): складні конструкції перед `<<` — тіло не ховається.
+expect блок "$HART" $'echo ${x:-$(echo \'}\')\\\'<<X }\ngit reset --hard\nX'
+expect блок "$HART" $'echo $[ $(echo \']\' \\\' >/dev/null; echo 1)<<X ]\ngit reset --hard\nX'
+expect блок "$HART" $'echo $(( (0 + $(case x in a) ;; x) echo 1;; esac)) << X ))\ngit reset --hard\nX'
+expect блок "$HART" $'echo "$(case x in x) echo "<<X ";; esac)"\ngit reset --hard\nX'
+expect блок "$HART" $'echo $\'\\\'<<X \'a\\\'\ngit reset --hard\nX'
+expect блок "$HART" $'echo `echo <<X`\ngit reset --hard\nX'
+expect блок "$HART" $'echo \\<<X\ngit reset --hard\nX'
+# Політика, а не вгадування bash: після `$'…'`, зворотних лапок чи `\` тіло не ховається,
+# навіть якщо bash вважав би його heredoc (хибний блок — свідома ціна).
+expect блок "$HART" $'echo $\'x\'<<X\ngit reset --hard\nX'
+expect блок "$HART" $'echo `x`<<X\ngit reset --hard\nX'
+expect блок "$HART" $'echo \\x<<X\ngit reset --hard\nX'
+# П'ята хвиля (рецензія дельти df63f3f): дужки в "$( … )", індекс масиву, два переноси поспіль.
+expect блок "$HART" $'echo "$( (true); echo "<<X" )"\ngit reset --hard\nX'
+expect блок "$HART" $'a[1<<2]=1\ngit reset --hard\n2]=1'
+# Після `f() { … }` тіло не ховається навіть для справжнього heredoc — свідомий хибний блок.
+expect блок "$HART" $'f() { cat; }\ncat <<X\ngit reset --hard\nX'
+expect блок "$HART" $'{ cat; } <<X\ngit reset --hard\nX'
+expect блок "$HART" $'git re\\\n\\\nset --hard'
+# `\`+перенос, який bash НЕ склеює: у коментарі й після `\\` (рецензія #351, п.11).
+expect блок "$HART" $'git status # x \\\ngit reset --hard'
+expect блок "$HART" $'echo a\\\\\ngit reset --hard'
+expect блок "$HART" $'git re\\\nset --hard'
+# Звичайне — проходить: heredoc у простій команді, тіло з «небезпечним» текстом — дані.
+expect пропуск "$HART" $'x=$(cat <<\'EOF\'\ntext with rm -rf docs\nEOF\n); echo "$x"'
+expect пропуск "$HART" $'gh issue comment 29 --body-file - <<\'EOF\'\n**Текст** з `rm -rf` і git reset --hard\nEOF'
+expect пропуск "$HART" $'gh pr create --draft \\\n  --title x --body y'
+expect пропуск "$HART" 'echo ${#x}; git status'
+# Сирий тригер: перенос через `\` і повний шлях до ssh.
+expect блок "$SCRATCH" $'ssh \\\na8-ctl requeue 1 > x'
+expect блок "$SCRATCH" '/usr/bin/ssh a8-ctl requeue 1 > x'
+expect блок "$SCRATCH" $'echo "ssh \\\na8-ctl requeue 1"'
+
 # ─── Мутанти: кожен механізм розбору тримається тестом (#216) ──────────────
 mutant_names=() mutant_from=() mutant_to=()
 mutant() { mutant_names+=("$1") mutant_from+=("$2") mutant_to+=("$3"); }
@@ -295,7 +416,7 @@ mutant 'VAR=$( — не підстановка (Flash #218, 2)' '(t == "(" and (
 mutant '"$(…)" у слові не розбирається (Flash #218, 2)' 'for inner in substitutions(t):' 'for inner in []:'
 mutant 'env -S пропускає рядок (Flash #218, 3)' 'tokens = shlex.split(value) + tokens[after:]' 'tokens = tokens[after:]'
 mutant 'worktree remove <ім'"'"'я> — від теки виклику (Flash #218, 4)' 'cur if os.path.isabs(p) or p == "~" or p.startswith("~/") else [None]' 'cur'
-mutant '\\+перенос не склеюється (Sonnet #218, 1)' 'cmd.replace("\\\n", "")' 'cmd'
+mutant '\\+перенос не склеюється (Sonnet #218, 1)' 'CONT.sub(r"\1", cmd), ' 'cmd, '
 mutant '# — коментар (Sonnet #218, 2)' '    lx.commenters = ""' '    pass'
 mutant 'склеєна пунктуація не розрізається (Sonnet #218, 3)' 'op = next(o for o in OPS + [t[i]] if t.startswith(o, i))' 'op = t[i:]'
 mutant 'cd у ( … ) діє назовні (Sonnet #218, 4)' '            run(g, cur, depth + 1)  # підоболонка: її cd назовні не діє' '            cur = cur'
@@ -310,8 +431,33 @@ mutant 'export GIT_DIR не відстежується (Sonnet #218, 11)' $'    
 mutant 'ln/mv у тій самій команді — без сліду (Sonnet #218, 12)' $'    if prog in ("ln", "mv"):\n        TAINT.extend(' $'    if False:\n        TAINT.extend('
 mutant 'оболонка зі stdin — пропуск (Sonnet #218, 13)' '            undefined(f"{prog} читає команду з stdin", [], cwds)' '            pass'
 mutant '~/.flatcraft не захищено (Sonnet #218, 14)' '    if under(p, HART) or under(p, FLAT):' '    if under(p, HART):'
-mutant 'тіла heredoc — як команди (Sonnet #218, 15)' '    cmd = strip_heredocs(cmd.replace("\\\n", ""))' '    cmd = cmd.replace("\\\n", "")'
+mutant 'тіла heredoc — як команди (Sonnet #218, 15)' '        segs, _ = parse(tokenize(strip_heredocs(variant)))' '        segs, _ = parse(tokenize(variant))'
 mutant 'скорочені довгі опції — пропуск' '    return any(a.startswith("--") and len(a) > 2 and name.startswith(a.split("=", 1)[0])' '    return any(a.split("=", 1)[0] == name'
+mutant 'a8-ctl: ssh не відстежується (#343)' '        A8CTL.append(True)' '        pass'
+mutant 'a8-ctl: форми не перевіряються (#343)' '        a8ctl_gate(cmd, cwd)' '        pass'
+mutant 'a8-ctl: збіг з початку, не цілим рядком (#343)' '    if any(f.fullmatch(c) for f in A8_FORMS):' '    if any(f.match(c) for f in A8_FORMS):'
+mutant 'a8-ctl: enqueue з будь-якого файла (#343)' '    if m and enqueue_source_ok(m.group(2), cwd):' '    if m:'
+mutant 'a8-ctl: приховані теки дозволено (#343)' '            return not any(part.startswith(".") for part in rel)' '            return True'
+mutant 'a8-ctl: симлінки дозволено (#343)' $'    if os.path.realpath(full) != full:\n        return False  # симлінк десь на шляху' $'    if False:\n        return False  # симлінк десь на шляху'
+mutant 'a8-ctl: user@a8-ctl не відстежується (#343)' ' or a.endswith("@a8-ctl")' ''
+mutant 'a8-ctl: сирий рядок не тригер (#351, F1)' '    if A8CTL or A8_RAW.search(re.sub(r"\\\n", "", cmd)):' '    if A8CTL:'
+mutant 'a8-ctl: resume не форма (#351)' '(status|pause|resume)' '(status|pause)'
+mutant 'a8-ctl: enqueue з ~/hart не дозволено (#351)' '    for root in (HART, WT, "/tmp"):' '    for root in (WT, "/tmp"):'
+mutant 'a8-ctl: .. дозволено (#351)' '    if ".." in path.split("/") or (path.startswith("~") and not path.startswith("~/")):' '    if path.startswith("~") and not path.startswith("~/"):'
+mutant 'a8-ctl: жорсткі посилання дозволено (#351)' '    if os.path.lexists(full) and os.stat(full).st_nlink != 1:' '    if False:'
+mutant 'heredoc: <<< — пропуск першого < (стара умова, дельта #351)' '        elif cmd.startswith("<<", i):  #' '        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i):  #'
+mutant 'a8-ctl: сирий тригер без склеювання \\+переносу (дельта #351)' 'A8_RAW.search(re.sub(r"\\\n", "", cmd))' 'A8_RAW.search(cmd)'
+mutant 'heredoc: складна команда не відрізняється (#351)' '        elif cmd.startswith("<<", i) and HARD_BEFORE.search(cmd, 0, i):' '        elif False:'
+mutant $'heredoc: HARD_BEFORE без «()» (#351)' $'\n            r"[()]",  # підоболонка, $( … ), (( … )), <( … ), f(), `)` шаблонів case\n' $'\n'
+mutant $'heredoc: HARD_BEFORE без «[]» (#351)' $'\n            r"[\\[\\]]",  # індекс масиву a[1<<2], $[ … ], [[ … ]]\n' $'\n'
+mutant $'heredoc: HARD_BEFORE без «{}» (#351)' $'\n            r"[{}]",  # ${ … }, { …; }\n' $'\n'
+mutant $'heredoc: HARD_BEFORE без «$» (#351)' $'\n            r"\\$",  # будь-яка підстановка: $x, $\'…\', $( … )\n' $'\n'
+mutant $'heredoc: HARD_BEFORE без «зворотні лапки» (#351)' $'\n            r"`",  # зворотні лапки\n' $'\n'
+mutant $'heredoc: HARD_BEFORE без «коментар» (#351)' $'\n            r"#",  # коментар: `<<` у ньому не heredoc, а `\\` у ньому не переносить рядок\n' $'\n'
+mutant $'heredoc: HARD_BEFORE без «екранування» (#351)' $'\n            r"\\\\",  # екранування\n' $'\n'
+mutant '\\+перенос: лише склеєне прочитання (#351, п.11)' ', CONT.sub(r"\1\n", cmd)]' ']'
+mutant '\\+перенос і після парного \\ (#351, п.11)' 'CONT = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")' 'CONT = re.compile(r"()\\\n")'
+mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
   M="$(mktemp -d)"
