@@ -147,6 +147,425 @@
     group: root
     mode: "0755"
 
+# ─── 3a. Користувач orchestrator (ADR-044 п.1–3, S3a) ─────────────────────
+# Межа між оркестратором і агентом — права Unix і forced-command (ADR-044, «Що
+# це НЕ доводить»). Тому: без sudo, поза docker (= root) і поза групою agent,
+# домашня тека 0700, а /home/agent — явно 0750, не дефолтом дистрибутива (F5).
+# Доказ — V27 у verify.yml.
+- name: Ensure the orchestrator group exists
+  # Перед користувачем: `user` з явним `group:` групи не створює і на чистій машині
+  # падає «Group … does not exist» (рецензія дельти #354, п.1).
+  ansible.builtin.group:
+    name: "{{ a8_orch_user }}"
+    state: present
+
+- name: Ensure orchestrator user exists without sudo, docker or agent groups
+  ansible.builtin.user:
+    name: "{{ a8_orch_user }}"
+    home: "{{ a8_orch_home }}"
+    shell: /bin/bash
+    create_home: true
+    group: "{{ a8_orch_user }}" # первинна — власна; наявному користувачу роль її повертає (рецензія #354, п.4)
+    groups: "" # лише первинна група: прибирає з будь-якої додаткової, зокрема docker і agent
+    append: false
+    state: present
+
+- name: Ensure orchestrator has no sudoers entry
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/{{ a8_orch_user }}"
+    state: absent
+
+- name: Orchestrator home is private
+  ansible.builtin.file:
+    path: "{{ a8_orch_home }}"
+    state: directory
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0700"
+
+- name: Agent home is closed to other users explicitly
+  ansible.builtin.file:
+    path: "{{ a8_agent_home }}"
+    state: directory
+    owner: "{{ a8_agent_user }}"
+    group: "{{ a8_agent_user }}"
+    mode: "0750"
+
+- name: Create the root-owned a8-ctl directory of the orchestrator
+  # root:orchestrator 0750 — оркестратор читає, але не створює й не підміняє файли.
+  ansible.builtin.file:
+    path: "{{ a8_orch_ctl_dir }}"
+    state: directory
+    owner: root
+    group: "{{ a8_orch_user }}"
+    mode: "0750"
+
+- name: Generate the orchestrator a8-ctl key pair as root
+  # Пару генерує root і лише раз (creates): новий ключ на кожному прогоні
+  # розірвав би двері. Заміна ключа — видалити обидва файли й застосувати роль:
+  # відкликання нижче прибере старий рядок з authorized_keys агента.
+  ansible.builtin.command:
+    argv:
+      - ssh-keygen
+      - -q
+      - -t
+      - ed25519
+      - -N
+      - ""
+      - -C
+      - "{{ a8_orch_user }}@a8 a8-ctl local"
+      - -f
+      - "{{ a8_orch_ctl_dir }}/id_ed25519"
+    creates: "{{ a8_orch_ctl_dir }}/id_ed25519"
+
+# У check mode (`--check --diff` перед першим застосуванням) ssh-keygen не
+# виконується — файлів пари ще немає. Задачі нижче на них тоді пропускаються, а
+# orchestrator-key.yml читає ключ лише якщо він є (рецензія #354, п.1).
+- name: Stat the orchestrator a8-ctl private key
+  ansible.builtin.stat:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519"
+  register: a8_orch_key_stat
+
+- name: Orchestrator may read its private key but not change it
+  when: a8_orch_key_stat.stat.exists
+  ansible.builtin.file:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519"
+    owner: root
+    group: "{{ a8_orch_user }}"
+    mode: "0640"
+
+- name: Stat the orchestrator a8-ctl public key file
+  ansible.builtin.stat:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+  register: a8_orch_pub_stat
+
+- name: The public key is root's file
+  # Своя перевірка наявності (рецензія дельти #354, п.7): без .pub зрозуміле
+  # повідомлення дасть orchestrator-key.yml, а не ця задача.
+  when: a8_orch_pub_stat.stat.exists
+  ansible.builtin.file:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read the host ed25519 key for the orchestrator known_hosts
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: a8_orch_hostkey
+
+- name: Install the orchestrator known_hosts for the local door
+  # Лише ключ хоста під псевдонімом дверей — StrictHostKeyChecking yes у
+  # ssh_config нижче не дасть піти на інший ключ і не допише цей файл.
+  ansible.builtin.copy:
+    content: "{{ a8_orch_ctl_host_alias }} {{ (a8_orch_hostkey.content | b64decode).split()[:2] | join(' ') }}\n"
+    dest: "{{ a8_orch_ctl_dir }}/known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the orchestrator ssh_config for the local door
+  # `ssh -F` бере лише цей файл: ні ~/.ssh/config, ні /etc/ssh/ssh_config не діють.
+  ansible.builtin.template:
+    src: orchestrator-ctl-ssh_config.j2
+    dest: "{{ a8_orch_ctl_dir }}/ssh_config"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Clone the orchestrator's own read-only copy of the repository
+  # Лише якщо клону немає (creates); далі fetch і скидання на origin/main робить
+  # крок оркестратора (S3c). Від orchestrator і в його теці 0700 — не hgit: hgit
+  # захищає клон агента від того, що підклав контейнер (#276), а сюди контейнер
+  # не дістає. Інваріант 16b пускає git лише в такій задачі (check-ansible-a8.sh).
+  # Хуки вимкнено й на клоні: на ньому ще немає жодного чужого конфігу, але так
+  # жоден хук шаблону git не виконається.
+  ansible.builtin.command:
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - clone
+      - --quiet
+      - "{{ a8_orch_repo_url }}"
+      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: true
+  become_user: "{{ a8_orch_user }}"
+  # У check mode command усе одно стартує (перевіряє creates) — від користувача, якого
+  # на чистій машині ще немає (рецензія дельти #354, п.1).
+  when: not ansible_check_mode
+
+# ─── 3b. Профіль, пісочниця, довіра оркестратора (ADR-044 п.4–5, S3b) ──────
+# Межа для моделі кроку — пісочниця Claude Code (рішення yurii hart-inbox #34 «1»):
+# Read/Edit deny профілю стають забороною читання й запису на рівні ОС для кожної
+# команди. На Linux їй потрібні bubblewrap і socat (документація Claude Code).
+# Профіль ставить інсталятор із клону — той самий механізм, що на T470 (ADR-044
+# п.4); доказ — V28 у verify.yml.
+- name: Install the sandbox packages for the orchestrator
+  ansible.builtin.apt:
+    name:
+      - bubblewrap
+      - socat
+    state: present
+
+# Профіль AppArmor для bwrap — лише коли обмеження увімкнене і жоден наявний профіль
+# ще не прив'язаний до /usr/bin/bwrap (рішення Архітектора 05.12). sysctl не чіпаємо.
+- name: Read whether AppArmor restricts unprivileged user namespaces
+  # Прямо з /proc/sys — без залежності від PATH (рецензія дельти #355, п.3).
+  ansible.builtin.slurp:
+    src: /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+  register: a8_userns_restrict
+  failed_when: false
+
+- name: Find AppArmor profiles other than ours attached to /usr/bin/bwrap
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -rlE
+      # Наш файл і його копії — не чужий профіль; рівно ці імена, а не все з таким
+      # початком (рецензія дельти f22324c..44f200e, п.2).
+      - --exclude=a8-bwrap
+      - --exclude=a8-bwrap.orig
+      - --exclude=a8-bwrap~
+      - --exclude=a8-bwrap.dpkg-*
+      # Лише ЗАГОЛОВКИ профілів, прив'язаних до /usr/bin/bwrap: необов'язкове `profile [ІМ'Я]`,
+      # шлях, будь-які групи `(…)` з `ім'я=` чи без (`flags=`, `xattrs=`, `flags = (…)`), далі
+      # `{` або кінець рядка (`{` на наступному). Не `/usr/bin/bwrap-helper`, не коментар і не
+      # рядки-правила чужих профілів (`/usr/bin/bwrap rix,`) — рецензії дельт #355.
+      - "^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/usr/bin/bwrap([[:space:]]+([a-z_]+[[:space:]]*=[[:space:]]*)?\\([^)]*\\))*[[:space:]]*(\\{.*)?$"
+      - /etc/apparmor.d
+  register: a8_bwrap_other_profiles
+  changed_when: false
+  failed_when: a8_bwrap_other_profiles.rc > 1
+  check_mode: false
+
+- name: Install the AppArmor profile for bwrap
+  ansible.builtin.template:
+    src: a8-bwrap.apparmor.j2
+    dest: /etc/apparmor.d/a8-bwrap
+    owner: root
+    group: root
+    mode: "0644"
+  register: a8_bwrap_profile
+  when:
+    - (a8_userns_restrict.content | default('') | b64decode | trim) == '1'
+    - a8_bwrap_other_profiles.stdout_lines | length == 0
+
+# Завантаження — за станом ЯДРА, а не лише за зміною файла (рецензія дельти #355,
+# блокер): якщо попереднє застосування впало після шаблону, повтор бачить незмінений
+# файл, але профілю в ядрі немає — і вантажить його.
+- name: Read the AppArmor profiles loaded in the kernel
+  ansible.builtin.slurp:
+    src: /sys/kernel/security/apparmor/profiles
+  register: a8_apparmor_loaded
+  failed_when: false
+  when: a8_bwrap_profile is not skipped
+
+- name: Decide whether the bwrap profile must be loaded
+  ansible.builtin.set_fact:
+    a8_bwrap_needs_load: >-
+      {{ (a8_bwrap_profile is changed)
+         or ((a8_apparmor_loaded.content | default('') | b64decode) is not search('(?m)^a8-bwrap ')) }}
+  when: a8_bwrap_profile is not skipped
+
+# Вантажимо ЩОРАЗУ, коли профілем керує роль (рецензія дельти f22324c, п.1): рядок
+# `a8-bwrap ` у списку ядра доводить ім'я, а не вміст — після збою `apparmor_parser -r` на
+# новій версії шаблону ядро лишилося б зі старою, а повтор був би зеленим. `-r` замінює
+# профіль на вміст файла; «змінено» — лише коли файл змінився чи профілю в ядрі не було.
+- name: Load the AppArmor profile for bwrap
+  ansible.builtin.command:
+    argv: [apparmor_parser, -r, /etc/apparmor.d/a8-bwrap]
+  changed_when: a8_bwrap_needs_load | bool
+  when: a8_bwrap_profile is not skipped
+
+- name: Create the orchestrator outbox — the only directory the step model writes to
+  ansible.builtin.file:
+    path: "{{ a8_orch_home }}/outbox"
+    state: directory
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0700"
+    follow: false
+
+- name: Create the orchestrator Claude Code config if it is absent
+  # Без запису довіри Claude Code мовчки ігнорує allow-список (виміряно для agent,
+  # a8-ops PROGRESS §4.10). force: false — наявний файл (після логіну) не чіпаємо.
+  ansible.builtin.copy:
+    content: "{}\n"
+    dest: "{{ a8_orch_home }}/.claude.json"
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0600"
+    force: false
+
+- name: Install the trust helper for the orchestrator clone
+  # Той самий шаблон, що для agent, з іншим власником конфігу й коренем клону.
+  ansible.builtin.template:
+    src: a8-trust.py.j2
+    dest: /usr/local/bin/a8-orch-trust
+    owner: root
+    group: root
+    mode: "0755"
+  vars:
+    a8_agent_home: "{{ a8_orch_home }}"
+    a8_repo_dir: "{{ a8_orch_repo_dir }}"
+
+- name: Mark the orchestrator clone as trusted
+  # Від ВЛАСНИКА конфігу, не від root: root-задача в теці користувача йшла за симлінком;
+  # від власника ОС не пустить далі його власних прав (hart-inbox #35, 05.12). Конфіг не
+  # прочитано — MISSING (rc 3), і застосування падає (fail closed; задача вище щойно
+  # створила конфіг, тож справжньої відсутності тут не буває).
+  ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_orch_repo_dir }}"
+  register: a8_orch_trust
+  changed_when: "'CHANGED' in a8_orch_trust.stdout"
+  become: true
+  become_user: "{{ a8_orch_user }}"
+  when: not ansible_check_mode
+
+- name: Create the libexec directory of the orchestrator
+  # Тут — root-файл профілю (--settings), далі (S3b′) — двері й інструменти: усе,
+  # що оркестратор виконує чи читає як межу, лежить там, де він не пише.
+  ansible.builtin.file:
+    path: /usr/local/libexec/a8-orch
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the orchestrator doors and tools into libexec
+  # Копії з репозиторію play'ю (після merge — main); V29 звіряє суми й те, що
+  # orchestrator у них не пише. Скрипти libexec не читають файлів клону.
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../tools/scripts/{{ item }}"
+    dest: "/usr/local/libexec/a8-orch/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - orch-queue.sh
+    - orch-outbox-read.py
+    - check-agy-scope.sh
+
+- name: Print the A8 orchestrator profile on the controller
+  # Рішення Архітектора 04.12 (hart-inbox #35; ADR-044 п.4, редакція 5 у #338):
+  # allowUnsandboxedCommands з settings.local.json може не діяти, тож крок S3c кличе
+  # `claude -p --settings <root-файл>`. Профіль — той самий, що злитий у клон, з
+  # репозиторію play'ю (після merge — main); інсталятор нічого не пише в --print.
+  ansible.builtin.command:
+    argv: [bash, tools/scripts/install-orchestrator-profile.sh, --print, --host, a8]
+    chdir: "{{ playbook_dir }}/../.."
+  register: a8_orch_settings
+  changed_when: false
+  check_mode: false
+  delegate_to: localhost
+  become: false
+
+- name: Install the A8 orchestrator profile as a root settings file
+  ansible.builtin.copy:
+    content: "{{ a8_orch_settings.stdout }}\n"
+    dest: /usr/local/libexec/a8-orch/settings.a8.json
+    owner: root
+    group: root
+    mode: "0644"
+
+# Клон — на origin/main ПЕРЕД інсталятором (рецензія #355, п.1): клон створюється
+# один раз (S3a), а інсталятор і накладка — з клону. Без цього роль після кожного
+# merge ставила б профіль зі старого клону (або падала на --host, якого там ще немає).
+# Від orchestrator, у його теці 0700; хуки й fsmonitor вимкнено, програма fetch —
+# опцією (той самий набір, що в hgit для клону агента, #276). Інваріант 16b пускає
+# git лише в таких задачах (become: true, become_user orchestrator, без тек агента).
+- name: Remember the orchestrator clone HEAD
+  ansible.builtin.command:
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - rev-parse
+      - HEAD
+  register: a8_orch_head_before
+  changed_when: false
+  when: not ansible_check_mode
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: Fetch origin/main into the orchestrator clone
+  ansible.builtin.command:
+    argv:
+      - git
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - -c
+      - protocol.ext.allow=never
+      - fetch
+      - --quiet
+      - --upload-pack=git-upload-pack
+      - origin
+      - +refs/heads/main:refs/remotes/origin/main
+  changed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+  when: not ansible_check_mode # become до користувача, якого на чистій машині ще немає
+
+- name: Check out origin/main (detached) in the orchestrator clone
+  ansible.builtin.command:
+    argv:
+      - git
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - checkout
+      - --quiet
+      - --force
+      - --detach
+      - refs/remotes/origin/main^{commit}
+  changed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+  when: not ansible_check_mode # become до користувача, якого на чистій машині ще немає
+
+- name: Read the orchestrator clone HEAD after the checkout
+  ansible.builtin.command:
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - rev-parse
+      - HEAD
+  register: a8_orch_head_after
+  changed_when: a8_orch_head_after.stdout != a8_orch_head_before.stdout
+  when: not ansible_check_mode
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: Install the A8 orchestrator profile and hook copies
+  # Від orchestrator, у його клоні: профіль T470 + накладка A8 → settings.local.json
+  # клону, копії хуків — з main на origin у ~/.flatcraft/hooks (install-orchestrator-profile.sh).
+  ansible.builtin.command:
+    argv: [bash, tools/scripts/install-orchestrator-profile.sh, --host, a8]
+    chdir: "{{ a8_orch_repo_dir }}"
+  register: a8_orch_profile
+  changed_when: a8_orch_profile.stdout is search('Додано|Хук|Замінено')
+  become: true
+  become_user: "{{ a8_orch_user }}"
+  when: not ansible_check_mode # become до користувача, якого на чистій машині ще немає
+
 # ─── 4. Swap і swappiness (docs/19 §B.5) ───────────────────────────────────
 - name: Check if swap file exists
   ansible.builtin.stat:
@@ -648,6 +1067,13 @@
   loop:
     - a8-queue
     - a8-ctl
+
+# Ключ оркестратора на A8 — у a8_ctl_local_pubkey ДО перевірки формату,
+# відкликання й авторизації: інакше відкликання прибрало б його рядок (#301).
+# Той самий файл імпортує verify.yml перед V22j — прогін `--tags verify` інакше
+# не мав би локального ключа в списку і V22j був би червоним (контрприклад E).
+- name: Read the local orchestrator key into a8_ctl_local_pubkey
+  ansible.builtin.import_tasks: orchestrator-key.yml
 
 - name: Check the a8-ctl public key format
   # Лише голий публічний ключ: тип, base64 точної для типу довжини, необов'язковий

@@ -436,6 +436,72 @@ restrict,command="/usr/local/bin/a8-ctl" ssh-ed25519 AAAA… a8-ctl@t470
 
 ---
 
+## 7-bis. Користувач `orchestrator` (ADR-044 п.1–3, етап S3a)
+
+Перший етап переїзду оркестратора на A8 (`docs/promts/s3-orchestrator-on-a8.md`). Роль готує користувача і двері; сам оркестратор на A8 ще нічого не запускає — профіль, пісочниця, двері запису й таймер — наступні етапи (S3b–S3c).
+
+| Що                   | Як                                                                                                                                                                                                                      |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Користувач           | `orchestrator`: лише первинна група (`groups: ""` прибирає з будь-якої додаткової — `docker`, `agent`, `sudo`), без файла в `sudoers.d`, домашня тека 0700                                                              |
+| `/home/agent`        | явно 0750 `agent:agent` — межу тримає роль, а не дефолт дистрибутива (ADR-044 п.1, F5)                                                                                                                                  |
+| Ключ до черги        | пару ed25519 генерує root один раз у `/etc/a8/orchestrator-ctl/` (тека 0750 `root:orchestrator`, приватний 0640 `root:orchestrator`, `.pub` 0644 `root:root`); оркестратор ключ читає, але ні файла, ні теки не змінить |
+| Ключ у списку        | `tasks/orchestrator-key.yml` читає `.pub` у `a8_ctl_local_pubkey` **до** перевірки формату, відкликання й авторизації; той самий файл імпортує `verify.yml` перед V22j. `a8_ctl_pubkeys` = T470 + A8                    |
+| Як оркестратор кличе | `ssh -F /etc/a8/orchestrator-ctl/ssh_config a8-local status` — root-файл `ssh_config` (127.0.0.1, `agent`, цей ключ, `StrictHostKeyChecking yes`, свій `known_hosts` з ключем хоста ed25519, без forwarding і pty)      |
+| Власний клон         | `~orchestrator/hart`, `git clone` з публічного GitHub від `orchestrator`, лише якщо клону немає; fetch і скидання на `origin/main` — крок оркестратора (S3c)                                                            |
+
+**Ключ замінити:** видалити обидва файли пари в `/etc/a8/orchestrator-ctl/` і застосувати роль — нова пара, а відкликання прибере старий рядок з `authorized_keys` агента.
+
+**git на хості без `hgit` — лише тут.** Інваріант 16b (`check-ansible-a8.sh`) забороняє git у задачах ролі поза `hgit`: `hgit` захищає клон **агента** від того, що підклав контейнер (#276). Клон оркестратора лежить у теці 0700, контейнер туди не дістає, тож виняток вузький: задача з `become_user: "{{ a8_orch_user }}"`, що не згадує жодної теки агента; модуль git виняток не покриває. Мутації в `check-ansible-a8.test.sh` доводять, що виняток не ширший.
+
+**`verify` (V27):** групи й `sudo -n -l -U`; власник, режим і «не симлінк» для домашніх тек, теки ключа й чотирьох її файлів; від `orchestrator` — `ls /home/agent` → відмова, `touch` у теку ключа → відмова, `ssh … a8-local status` → 0 і «черга:», `ssh … a8-local 'status; id'` → 126 і «ВІДХИЛЕНО»; клон — власний. Що в `authorized_keys` агента обидва ключі рівно з `restrict,command=` — V22j.
+
+**sshd не пускає `orchestrator`.** V22j кличе `a8-ssh-doors.sh --closed orchestrator`: `AllowUsers`/`DenyUsers`/`AllowGroups`/`DenyGroups` мусять його відкинути, інакше ключ у `~orchestrator/.ssh/authorized_keys` дав би вхід повз пісочницю. Роль sshd не чіпає — якщо `AllowUsers` на A8 не задано, verify червоний, і потрібен крок адміністратора (`DenyUsers orchestrator` чи `AllowUsers <адмін> agent`, docs/19 §B.2).
+
+**Check mode.** `--check --diff` до першого застосування не падає: задачі на файлах пари й читання ключа пропускаються, доки ssh-keygen не виконувався; поза check mode відсутній чи не-`.pub` ключ — відмова.
+
+**Чого не доводить.** Що модель кроку не прочитає ключ: оркестратор як користувач його читати мусить, а межу для моделі дають deny-правила профілю і пісочниця — етап S3b.
+
+## 7-ter. Профіль і пісочниця оркестратора (ADR-044 п.4–5, етап S3b)
+
+Межа для моделі кроку — **пісочниця Claude Code**, а не нові правила хука (рішення yurii hart-inbox #34 «1»; хук `guard-destructive.sh` заморожено, #351). Claude Code перетворює правила профілю на межу ОС для кожної команди Bash: deny `Read(…)` — заборона читання, deny `Edit(…)` — заборона запису, allow `Edit(…)` — дозвіл запису (документація Claude Code, розділ sandboxing).
+
+| Що        | Як                                                                                                                                                                                                                                                                                                                                                         |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Профіль   | `install-orchestrator-profile.sh --host a8` від `orchestrator` у його клоні: профіль T470 + накладка `.claude/settings.orchestrator.a8.json` → `settings.local.json` клону; копії хуків — з `main` на origin у `~orchestrator/.flatcraft/hooks`                                                                                                            |
+| Секрети   | deny `Read`/`Edit` для ключа App, логіна Claude Code, логіна agy, ключа a8-ctl; deny `Read(//proc/**)`; `cat`/`head`/`tail`/`less` цих шляхів. **`//` — абсолютний шлях**: `/шлях` у правилах Read/Edit означає шлях від кореня проєкту                                                                                                                    |
+| Запис     | deny `Edit` на весь клон, `.claude/**` і `tools/scripts/**`; allow — лише `~/outbox/**` (тека 0700, не симлінк). Без deny на клон пісочниця за замовчуванням дала б писати в cwd                                                                                                                                                                           |
+| Пісочниця | `enabled`, `failIfUnavailable: true` (без bwrap — відмова, а не робота без пісочниці), `allowUnsandboxedCommands: false`, `autoAllowBashIfSandboxed: false`, `excludedCommands` — рівно двері, що вже лежать у libexec (зараз лише `orch-queue.sh`; `orch-gh.sh` і `agy-call.sh` додаються разом зі своєю копією), мережа — `github.com`, `api.github.com` |
+| Довіра    | `~orchestrator/.claude.json` створюється, якщо його немає; `a8-orch-trust` (той самий шаблон, що `a8-trust`) ставить `hasTrustDialogAccepted` для клону — **від `orchestrator`, не від root** (інваріант 21): root-задача в теці користувача йшла за симлінком; тепер від власника                                                                         |
+| Пакети    | `bubblewrap`, `socat`                                                                                                                                                                                                                                                                                                                                      |
+
+**root-файл `--settings` (рішення Архітектора 04.12, ADR-044 п.4 — редакція 5 у #338).** `allowUnsandboxedCommands: false` з `settings.local.json` може не діяти: Claude Code обмежує цей ключ для project/local settings. Тому роль кладе той самий профіль A8 ще й у `/usr/local/libexec/a8-orch/settings.a8.json` (root, 0644; з `install-orchestrator-profile.sh --print --host a8` на контролері), і крок S3c кличе `claude -p --settings <цей файл>`. `orchestrator` цей файл не змінить навіть поза пісочницею; `--check --host a8` звіряє і його.
+
+**Клон перед профілем — на `origin/main`.** Роль від `orchestrator` робить `fetch` і `checkout --detach origin/main` (хуки й fsmonitor вимкнено, `--upload-pack` опцією) і лише тоді запускає інсталятор: інакше після merge профіль ставився б зі старого клону.
+
+**Локальний файл на A8 — рівно профіль.** `--host a8` не зливає з наявним `settings.local.json`, а замінює; `--check --host a8` вимагає точної рівності — `defaultMode`, `disableAllHooks`, зайвий allow чи хук дають «НЕ ВСТАНОВЛЕНО». У накладці — лише дозволені ключі `sandbox`, мережа — точні імена без шаблонів, запис — лише `Edit(//home/orchestrator/outbox/**)`, `additionalDirectories` профілю T470 на A8 не переходять. Секрети — явними шляхами `//home/orchestrator/…`.
+
+**AppArmor для `bwrap` (рішення Архітектора 05.12).** На A8 `kernel.apparmor_restrict_unprivileged_userns=1` (S3-0, M8): Ubuntu 24.04 забирає привілеї в непривілейованому просторі імен, а `bwrap` вони потрібні. Роль, лише коли обмеження увімкнене і жоден інший профіль не прив'язаний до `/usr/bin/bwrap`, ставить `/etc/apparmor.d/a8-bwrap` (root 0644; `userns,` і `flags=(unconfined)` лише для `/usr/bin/bwrap`) і завантажує його `apparmor_parser -r`. sysctl лишається `1`. **Чого не доводить:** `bwrap` отримує простір імен для **будь-якого** користувача хоста, зокрема `agent` поза контейнером — залишковий ризик того самого класу, що в будь-якого застосунку з таким профілем; агент виконує код лише в контейнері, де `bwrap` хоста недоступний. Якщо після застосування V28 червоний — STOP і звіт Архітектору (без вимкнення sysctl і без `failIfUnavailable: false`).
+
+**V28 пробує `bwrap`** від `orchestrator` (`bwrap --ro-bind / / --dev /dev --proc /proc true` → 0), а **контроль** — `unshare -Urm true` від `orchestrator` мусить **відмовити** (інакше обмеження вимкнене чи обійдене) і sysctl мусить бути `1`. Проба `bwrap` не дорівнює пісочниці Claude Code (мережевий простір, `socat`) — це доводить лише проба `claude -p` (S3f). Ще V28: `.claude.json` — `orchestrator` 0600, тека libexec — root 0755, домашня тека адміністратора для `orchestrator` закрита.
+
+Інсталятор відмовляє, якщо накладка послаблює будь-що з цього, а `--check --host a8` (V28 і крок S3c перед кожною сесією) — якщо локальний файл розійшовся з профілем, зокрема блок `sandbox`.
+
+**Чого не доводить.** Що пісочниця справді відмовляє на A8: це доводить лише проба `claude -p` (постановка S3b, S3f). Чи діють ключі `sandbox` з `settings.local.json` так само, як з `--settings` (у бінарнику 2.1.336 є рядок «When managed settings or a --settings file set allowUnsandboxedCommands: false…»), — НЕ ПЕРЕВІРЕНО, питання до Архітектора. На Ubuntu 24.04 з `kernel.apparmor_restrict_unprivileged_userns=1` bwrap потребує профілю AppArmor (S3-0, M8–M9).
+
+## 7-quater. Двері оркестратора в libexec (етап S3b′, частина 1)
+
+Модель кроку не має ні ключа a8-ctl, ні ключа App (S3b). Записує вона лише через **двері** — скрипти з фіксованими дієсловами, які роль копіює з репозиторію в `/usr/local/libexec/a8-orch/` (root, 0755). `install-orchestrator-profile.sh --host a8` переписує `tools/scripts/X` на libexec, прибирає правила лише для T470 (`ssh a8-ctl`, `a8-report.sh`, `ansible-playbook`, `agy -p`, запис git і `gh pr create`) і відмовляє, якщо в allow лишився хоч один `tools/scripts/`.
+
+**allow на двері — ще ні.** `excludedCommands` уже називає `orch-queue.sh`, але allow `Bash(<двері> *)` з'явиться лише разом із правилом «цілим рядком» у хуку (S3b′-3, після #351): allow з `*` бачить лише початок рядка (рецензія #357). До того інсталятор відмовляє на такий allow.
+
+- **`orch-queue.sh status | enqueue <файл> | requeue <id>…`** — на A8 через `ssh -F /etc/a8/orchestrator-ctl/ssh_config a8-local` (ключ S3a); тека є, а конфігу немає — відмова; на T470 (теки немає) — `ssh a8-ctl`. Інших дієслів немає; відмова — код 126 до будь-якого запиту, без повтору аргументів моделі.
+- **`orch-outbox-read.py`** — єдиний спосіб, яким двері беруть файл: ім'я прямо в `~orchestrator/outbox`, тека й файл з `O_NOFOLLOW`, на дескрипторі — звичайний файл, власник — той, хто запускає, `st_nlink == 1`, ≤ 64 КіБ; двері передають його в ssh байт у байт (через тимчасовий файл), порожній — відмова.
+- Двері — `bash -p`, свій `PATH`, ssh і читач — з `env -i`; читач — `python3 -I`. Шви `ORCH_*` для тестів діють лише в копії з `/tmp/` (fail closed). Кожне з цього тримає динамічний сценарій і мутант у `orch-queue.test.sh`.
+- `orch-*` і `check-agy-scope.sh` — у backstop заборонених шляхів агента (інваріант 18).
+- **V29**: `/usr/local`, `/usr/local/libexec`, `/usr/local/libexec/a8-orch` — справжні теки root 0755; копії = репозиторію, звичайні файли 0755 root; `test -w` від `orchestrator` — рівно 1 на теку й кожен файл; `orch-queue.sh status` від `orchestrator` — 0; читач outbox від `orchestrator` віддає пробний файл байт у байт, а на `../outbox/…` відмовляє без повтору аргументу (V29f2–g).
+
+Далі: `orch-gh.sh` (S3b′-2) і правило «цілим рядком» у хуку разом з allow дверей (S3b′-3). `agy-call.sh` у libexec ще не встановлено.
+
 ## 8. Змінні
 
 Усі — у [`defaults/main.yml`](defaults/main.yml), префікс `a8_`. Дефолти там **консервативні**: вони обслуговують підйом чистої машини, де ще нічого не перевірено.
