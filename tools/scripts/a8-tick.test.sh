@@ -211,6 +211,13 @@ case "${AGENT_MODE:-commit}" in
   commit)
     git -C "$wt" -c user.email=a@a -c user.name=a commit -q --allow-empty -m work
     echo '{"type":"result","is_error":false,"result":"done"}' ;;
+  rotree)
+    # #356: закомічена тека без права запису — `worktree remove` не зможе її стерти.
+    mkdir -p "$wt/ro" && echo x >"$wt/ro/x"
+    git -C "$wt" add ro/x
+    git -C "$wt" -c user.email=a@a -c user.name=a commit -q -m work
+    chmod 555 "$wt/ro"
+    echo '{"type":"result","is_error":false,"result":"done"}' ;;
   work)
     # Робота, яку оракул може ПЕРЕВІРИТИ: без файла той самий оракул червоніє.
     echo MARKER >"$wt/result.txt"
@@ -644,6 +651,7 @@ teardown() {
   # Процеси сценарію, яких тік не дочекався (убитий тік, «довга сесія»):
   # у їхньому рядку запуску є $ROOT, а в інших сценаріях — ні.
   pkill -9 -f "$ROOT/" 2>/dev/null
+  chmod -R u+rwX "$ROOT" 2>/dev/null # #356: сценарій worktree_kept лишає теку без права запису
   rm -rf "$ROOT"
 }
 # Живі процеси тіку — сам тік і його спостерігач (підоболонка має той самий
@@ -679,7 +687,9 @@ tick_rc() {
   bash "$BIN/a8-tick" >>"$LOGS/tick.out" 2>&1 || rc=$?
   echo "$rc"
 }
-last() { tail -n 1 "$LOGS/runs.log"; }
+# Події прибирання дерева (#356) тік пише ПІСЛЯ рядка результату, тож «останній
+# рядок» для перевірок результату — останній без них; самі події тести шукають grep-ом.
+last() { grep -v -E '"event":"worktree_(removed|kept)"' "$LOGS/runs.log" | tail -n 1; }
 jl() { jq -r "$1" <<<"$(last)"; }
 
 # ─── 26. Смуга виконавця gemini (PR-B #262, orchestrator-autonomy.md §8) ───
@@ -1431,17 +1441,67 @@ EOF
   [[ "$(jl .result)" == ok ]] && git -C "$ROOT/origin.git" rev-parse -q --verify refs/heads/ai/a >/dev/null &&
     ok "deploy_key: push на A8_PUSH_SSH_URL → ok" || bad "push deploy_key: $(last)"
   teardown
+  for kind in token_file deploy_key; do
+    PUSH_KIND=$kind setup
+    enqueue 001-a "$(valid a)"
+    chmod -R a-w "$ROOT/origin.git"
+    tick
+    chmod -R u+w "$ROOT/origin.git"
+    [[ "$(jl .result)" == failed && "$(jl .detail)" == push ]] && ok "$kind: push відхилено → failed push, не ok" || bad "push fail $kind: $(last)"
+    [[ -d "$ROOT/wt/a" ]] && ! grep -q '"event":"worktree_removed"' "$LOGS/runs.log" &&
+      ok "#356 $kind: push відхилено → дерево лишається" || bad "#356 $kind: дерево прибрано після невдалого push"
+    teardown
+  done
+
+  # 17a. #356: після успішного push дерево задачі прибрано, гілка лишилась, осиротілий
+  # запис (тека зникла, реєстрація лишилась) — теж; без креденшала дерево не чіпаємо.
+  for kind in token_file deploy_key; do
+    PUSH_KIND=$kind setup
+    git -C "$ROOT/repo" worktree add --quiet -b ai/orphan "$ROOT/wt/orphan" >/dev/null 2>&1
+    rm -rf "$ROOT/wt/orphan"
+    # Оракул пише в дерево неіндексований файл: без --force `worktree remove` відмовив би.
+    enqueue 001-a "$(with_oracle a 'echo x >oracle-out.txt')"
+    tick
+    res_n="$(grep -n '"result":"ok"' "$LOGS/runs.log" | tail -n 1 | cut -d: -f1)"
+    ev_n="$(grep -n '"event":"worktree_removed"' "$LOGS/runs.log" | tail -n 1 | cut -d: -f1)"
+    if [[ "$(jl .result)" == ok && "$(jl .detail)" == pushed && ! -e "$ROOT/wt/a" ]] &&
+      git -C "$ROOT/repo" rev-parse -q --verify refs/heads/ai/a >/dev/null &&
+      [[ -n "$res_n" && -n "$ev_n" && "$ev_n" -gt "$res_n" ]] &&
+      ! git -C "$ROOT/repo" worktree list --porcelain | grep -q 'wt/orphan'; then
+      ok "#356 $kind: після push і запису результату дерево прибрано (з виходом оракула), гілка ai/a лишилась, осиротілий запис прибрано"
+    else
+      bad "#356 $kind: дерево $(ls -d "$ROOT/wt/a" 2>&1); $(git -C "$ROOT/repo" worktree list --porcelain | grep worktree | tr '\n' ' '); $(last)"
+    fi
+    teardown
+  done
+  setup
+  enqueue 001-a "$(valid a)"
+  tick
+  [[ "$(jl .result)" == no-credential && -d "$ROOT/wt/a" ]] && ! grep -q '"event":"worktree_removed"' "$LOGS/runs.log" &&
+    ok "#356: без креденшала (нікуди не запушено) → дерево лишається" || bad "#356 no-credential: $(last)"
+  teardown
+  # #356, рецензія Б2: дерево не прибирається → подія worktree_kept, задача лишається ok.
   PUSH_KIND=token_file setup
   enqueue 001-a "$(valid a)"
-  chmod -R a-w "$ROOT/origin.git"
+  AGENT_MODE=rotree tick
+  [[ "$(jl .result)" == ok && "$(jl .detail)" == pushed && -d "$ROOT/wt/a" ]] &&
+    grep -q '"event":"worktree_kept"' "$LOGS/runs.log" && ! grep -q '"event":"worktree_removed"' "$LOGS/runs.log" &&
+    [[ -e "$QD/done/001-a.json" ]] &&
+    ok "#356: дерево не стерлось → worktree_kept, задача ok pushed і в done/" || bad "#356 worktree_kept: $(last); $(grep worktree_ "$LOGS/runs.log")"
+  teardown
+  # #356: смуга gemini теж прибирає дерево після push.
+  PUSH_KIND=token_file setup
+  enqueue 001-g "$(gem g true)"
   tick
-  chmod -R u+w "$ROOT/origin.git"
-  [[ "$(jl .result)" == failed && "$(jl .detail)" == push ]] && ok "push відхилено → failed push, не ok" || bad "push fail: $(last)"
+  [[ "$(jl .result)" == ok && "$(jl .detail)" == pushed && ! -e "$ROOT/wt/g" ]] &&
+    grep -q '"event":"worktree_removed"' "$LOGS/runs.log" &&
+    ok "#356 gemini: після push дерево прибрано" || bad "#356 gemini: $(last); $(ls -d "$ROOT/wt/g" 2>&1)"
   teardown
   PUSH_KIND=weird setup
   enqueue 001-a "$(valid a)"
   tick
-  [[ "$(jl .result)" == failed ]] && ok "невідомий A8_PUSH_CREDENTIAL_KIND → failed" || bad "unknown kind: $(last)"
+  [[ "$(jl .result)" == failed && -d "$ROOT/wt/a" ]] && ! grep -q '"event":"worktree_removed"' "$LOGS/runs.log" &&
+    ok "невідомий A8_PUSH_CREDENTIAL_KIND → failed, дерево лишається" || bad "unknown kind: $(last)"
   teardown
 
   # ─── 18. Оракул приймання ────────────────────────────────────────────────
@@ -1716,7 +1776,7 @@ EOF
   [[ "$(jl .result)" == stopped && "$(jl .detail)" == *"контейнер a8-a не зник"* &&
     "$(jl .detail)" == *"не повертаю в чергу"* && -e "$QD/failed/001-a.json" ]] && no_failures &&
     git -C "$ROOT/repo" rev-parse -q --verify refs/heads/ai/a >/dev/null && [[ -d "$ROOT/wt/a" ]] &&
-    ! on_origin a &&
+    ! git -C "$ROOT/origin.git" rev-parse -q --verify refs/heads/ai/a >/dev/null &&
     ok "20n: контейнер не зник на шляху зупинки → release_or_keep не чіпає git, гілку й worktree лишено, нічого не запушено" ||
     bad "20n stuck-on-stop: $(last); failed/: $(ls "$QD/failed" 2>/dev/null); wt: $([[ -d "$ROOT/wt/a" ]] && echo є || echo нема)"
   teardown
@@ -2577,6 +2637,15 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   mutate "правила вкладеного .gitignore не від кореня" 's/else print n d "\/\*\*\/" l/else print n l/' lib
   # Рецензія #315: G (info/attributes, --attr-source) і порядок identity → симлінки.
   mutate "info/attributes не перевіряється" 's/    for f in info\/attributes info\/sparse-checkout config\.worktree; do/    for f in; do/' lib
+  mutate "#356: дерево після push не прибирається" 's/(finish ok ok pushed done\n      )release_pushed_tree\n/$1/g'
+  mutate "#356: прибирання до finish (рецензія Б1)" 's/      finish ok ok pushed done\n      release_pushed_tree\n/      release_pushed_tree\n      finish ok ok pushed done\n/g'
+  mutate "#356: прибирання до finish лише в deploy_key" 's/      finish ok ok pushed done\n      release_pushed_tree\n/      release_pushed_tree\n      finish ok ok pushed done\n/'
+  mutate "#356: прибирається й дерево невдалого push" 's/      fail_task push\n/      release_pushed_tree; fail_task push\n/g'
+  mutate "#356: прибирається й дерево невдалого push лише в deploy_key" 's/      fail_task push\n/      release_pushed_tree; fail_task push\n/'
+  mutate "#356: без worktree prune" 's/    if hgit worktree prune >>"\$log" 2>&1; then/    if true; then/'
+  mutate "#356: прибирається й дерево без креденшала" 's/(    "\$GUARD" record ok\n)(    finish no-credential)/$1    release_pushed_tree\n$2/'
+  mutate "#356: без --force" 's/hgit worktree remove --force "\$wt" >>"\$log" 2>&1; then\n    if hgit worktree prune/hgit worktree remove "\$wt" >>"\$log" 2>\&1; then\n    if hgit worktree prune/'
+  mutate "#356: невдале прибирання валить задачу" 's/    "\$JOURNAL" event worktree_kept "\$id: worktree remove не вдався — \$wt лишається"/    fail_task worktree/'
   mutate "add -A з атрибутами дерева агента" 's/hgit --attr-source="\$base" --work-tree="\$wt" add -A/hgit --work-tree="\$wt" add -A/'
   mutate "симлінки перевіряються раніше за identity" 's/(  elif \[\[ -n "\$git_snapshot" && "\$\(git_identity\)" != "\$git_snapshot" \]\]; then\n(?:    #[^\n]*\n)*    echo "[^\n]*\n)(  elif \(\(symrc != 0\)\); then\n    echo "[^\n]*\n  elif \[\[ -n "\$sym" \]\]; then\n    echo "[^\n]*\n)/$2$1/' lib
   wait
