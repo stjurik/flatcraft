@@ -1438,13 +1438,13 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
     violations+=("verify.yml: import orchestrator-key.yml (${vimp:-—}) не перед V22j (${vj:-—}) — \`--tags verify\` звірить authorized_keys без ключа оркестратора (контрприклад E)")
   fi
   # Інваріант 21 — помічник довіри оркестратора виконується від orchestrator, не від
-  # root (hart-inbox #35, 05.12): від root він іде за симлінком ~/.claude.json і копіює
-  # чужий JSON у теку orchestrator (доведено в лабораторії). Кожна задача, що ЗАПУСКАЄ
+  # root (hart-inbox #35, 05.12): root-задача в теці користувача йшла за симлінком; від
+  # власника ОС не пустить далі його власних прав. Кожна задача, що ЗАПУСКАЄ
   # a8-orch-trust (не встановлює — з dest:), мусить мати become_user a8_orch_user і не
   # мати `become: false` (рецензія дельти #355 44f200e..b11560e, п.1). Коментарі —
   # без впливу (strip_comments).
   while IFS= read -r bad_trust; do
-    [[ -n "$bad_trust" ]] && violations+=("tasks/main.yml:$bad_trust: a8-orch-trust запускається не від orchestrator — root піде за симлінком ~/.claude.json (інваріант 21)")
+    [[ -n "$bad_trust" ]] && violations+=("tasks/main.yml:$bad_trust: a8-orch-trust запускається не від orchestrator (інваріант 21)")
   done < <(strip_comments "$TASKS/main.yml" | awk -F'\t' '
     function flush() { if (run && !dest && (!bu || bfalse)) print start; run = 0; bu = 0; bfalse = 0; dest = 0 }
     $2 ~ /^- / { flush(); start = $1 }
