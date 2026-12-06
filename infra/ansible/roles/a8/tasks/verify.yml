@@ -1152,14 +1152,17 @@
 # Читач outbox теж запускається бодай раз (рецензія #357 на bc3fd80, п.3): пробний файл
 # від orchestrator у outbox, читач віддає його байт у байт; шлях з `..` — відмова без
 # повтору аргументу. Пробний файл прибирається одразу.
-- name: V29f2 — as orchestrator — put a probe file in the outbox
+- name: V29f2 — put a probe file owned by orchestrator in the outbox
+  # Від root з власником orchestrator: `copy` від непривілейованого користувача на A8
+  # (ssh від sudo-користувача) падає без ACL — виміряно в лабораторії 06.12. Outbox — справжня
+  # тека 0700 orchestrator (V28), а `copy` за симлінком замінює посилання, не ціль.
   ansible.builtin.copy:
     content: '{"v29":"probe"}'
     dest: "{{ a8_orch_home }}/outbox/v29-probe.json"
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
     mode: "0600"
   changed_when: false
-  become: true
-  become_user: "{{ a8_orch_user }}"
 
 - name: V29f3 — as orchestrator — the outbox reader from libexec
   ansible.builtin.command:
