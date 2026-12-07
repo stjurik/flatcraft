@@ -162,6 +162,23 @@ setup "$d" "$LINE"
 mv "$d/home/agent/.ssh/authorized_keys" "$d/real"
 ln -s "$d/real" "$d/home/agent/.ssh/authorized_keys"
 expect "authorized_keys — симлінк → 1" 1 "не звичайний файл" "$d" "${A[@]}" --key "$KEY"
+# Симлінк вище батьківської теки файла ключів: .ssh → чужа тека, файл — у .ssh/k/. Права
+# батьківської (k) — справжні 700, тож ловить саме перевірка «симлінк у шляху».
+T_DEEP="${T_OK/authorizedkeysfile .ssh\/authorized_keys .ssh\/authorized_keys2/authorizedkeysfile .ssh/k/authorized_keys}"
+deep_symlink_ssh() {
+  setup "$d" - "$T_DEEP"
+  mkdir -m 700 -p "$d/realssh/k"
+  printf '%s\n' "$LINE" >"$d/realssh/k/authorized_keys"
+  chmod 600 "$d/realssh/k/authorized_keys"
+  rm -rf "$d/home/agent/.ssh"
+  ln -s "$d/realssh" "$d/home/agent/.ssh"
+}
+deep_symlink_ssh
+expect "тека .ssh — симлінк (файл ключів і його тека звичайні) → 1" 1 "симлінк у шляху" "$d" "${A[@]}" --key "$KEY"
+setup "$d" "$LINE
+SECRETLINE-not-a-key"
+expect "чужий рядок у ключах — без повтору вмісту → 1" 1 "рядок не «" "$d" "${A[@]}" --key "$KEY"
+if grep -qF SECRETLINE "$tmp/out"; then echo "✗ вміст рядка повторено у виводі"; fail=1; else echo "✓ вміст чужого рядка у виводі не повторено"; fi
 setup "$d" "$LINE"
 expect "--key не рядок .pub → 1" 1 "не рядок .pub" "$d" "${A[@]}" --key "ssh-ed25519"
 
@@ -250,6 +267,16 @@ mutant "немає перевірки «ключ задано — рядок є�
   'bad+=("ключ a8-ctl задано (${w:0:24}…${w: -8}), а рядка «$CTL_OPTS …» у файлах ключів $agent немає — двері зачинені")' ':'
 setup "$d" -
 expect_mut "немає перевірки «ключ задано — рядок є»" "$d" "${A[@]}" --key "$KEY"
+mutant "симлінк у шляху ключів не перевіряється" '    if [[ "$(realpath -e -- "$p")" != "$want_rp" ]]; then' '    if false; then'
+deep_symlink_ssh
+expect_mut "симлінк у шляху ключів не перевіряється" "$d" "${A[@]}" --key "$KEY"
+mutant "вміст чужого рядка повторюється" '(опції — перше поле, рівно так)")' '(опції — перше поле, рівно так): ${line:0:60}")'
+setup "$d" "$LINE
+SECRETLINE-not-a-key"
+SCRIPT_REAL="$SCRIPT"
+SCRIPT="$tmp/mut.sh" run "$d" "${A[@]}" --key "$KEY"
+SCRIPT="$SCRIPT_REAL"
+if grep -qF SECRETLINE "$tmp/out"; then echo "✓ мутація «вміст чужого рядка повторюється»: сценарій її ловить"; else echo "✗ мутація «вміст чужого рядка повторюється» вижила"; fail=1; fi
 mutant "адміна не перевіряємо" 'check_user "$admin" адмін 1' ':'
 setup "$d" "$LINE" "$(grep -v '^allowusers yurii' <<<"$T_OK")"
 expect_mut "адміна не перевіряємо" "$d" "${A[@]}" --key "$KEY"

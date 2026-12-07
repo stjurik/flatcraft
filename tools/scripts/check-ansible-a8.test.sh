@@ -1173,7 +1173,7 @@ akey_tree() { # akey_tree <тека> <вміст tasks/akey.yml>
   # lineinfile — від agent, copy — від root (інакше фікстуру ловить ще й інваріант 22:
   # запис у теку agent від root, а copy від непривілейованого користувача на A8 падає);
   # тут перевіряється лише інваріант 15.
-  if [[ "$2" == *lineinfile* ]]; then
+  if [[ "$2" == *lineinfile* || "$2" == *slurp* ]]; then
     printf '%s\n  become: true\n  become_user: "{{ a8_agent_user }}"\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
   else
     printf '%s\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
@@ -1198,7 +1198,9 @@ akey_tree "$tmproot/k3" '---
   ansible.builtin.copy:
     content: "restrict {{ k }}"
     dest: /home/agent/.ssh/authorized_keys'
-assert_exit "інв.15: copy без command= → 1" 1 "$tmproot/k3" "без command="
+# copy у теку agent — ще й порушення 22 (файл пише сам agent), тож тут два порушення.
+assert_exit "інв.15: copy без command= → 1" 1 "$tmproot/k3"
+grep -qF "без command=" "$tmproot/out" || { echo "✗ інв.15: copy без command= — немає «без command=»"; fail=1; }
 
 akey_tree "$tmproot/k4" '---
 - name: Authorize key
@@ -2065,38 +2067,115 @@ mut16 "V23b без звірки .git/hooks" "$VERIFY_Y" ' && echo HOOKS_UNCHANGE
 mut16 "V23a пише в config як у теку" "$VERIFY_Y" 'if : >> "{{ a8_repo_dir }}/.git/config" 2>/dev/null; then' \
   'if touch "{{ a8_repo_dir }}/.git/config/.a8probe" 2>/dev/null; then' "дає ENOTDIR при будь-яких правах"
 
-# Інваріант 22 — запис у теки agent іде від agent (root-задача йшла за симлінком).
-I22="інваріант 22"
-mut16 "22: помічник довіри agent від root" "$TASKS_M" '  failed_when: a8_trust.rc not in [0, 3]
-  become: true
-  become_user: "{{ a8_agent_user }}"' '  failed_when: a8_trust.rc not in [0, 3]' "$I22"
-mut16 "22: помічник довіри з become: false" "$TASKS_M" '  failed_when: a8_trust.rc not in [0, 3]
+# Інваріант 22 — запис і читання вмісту в теках agent ідуть від agent.
+# mut22: рівно одне порушення, і в ньому — назва задачі (рецензія #364, п.7).
+mut22() { # mut22 <назва> <файл> <було> <стало> <назва задачі в порушенні>
+  python3 - "$mut/$2" "$3" "$4" <<'PY2'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+assert s.count(old) == 1, "фікстура застаріла: " + old[:60]
+open(p, "w").write(s.replace(old, new, 1))
+PY2
+  assert_exit "мутація 22: $1 → 1" 1 "$mut" "«$5»"
+  cp "$REPO/$2" "$mut/$2"
+}
+AS_AGENT='  become: true
+  become_user: "{{ a8_agent_user }}"'
+mut22 "помічник довіри agent від root" "$TASKS_M" '  failed_when: a8_trust.rc not in [0, 3]
+'"$AS_AGENT" '  failed_when: a8_trust.rc not in [0, 3]' "Mark the main clone as trusted"
+mut22 "помічник довіри з become: false" "$TASKS_M" '  failed_when: a8_trust.rc not in [0, 3]
   become: true' '  failed_when: a8_trust.rc not in [0, 3]
-  become: false' "$I22"
-mut16 "22: робочі теки agent від root" "$TASKS_M" '  become_user: "{{ a8_agent_user }}"
+  become: false' "Mark the main clone as trusted"
+mut22 "помічник довіри — argv кількома рядками, від root" "$TASKS_M" '  ansible.builtin.command: "/usr/local/bin/a8-trust {{ a8_repo_dir }}"
+  register: a8_trust
+  changed_when: "'"'"'CHANGED'"'"' in a8_trust.stdout"
+  failed_when: a8_trust.rc not in [0, 3]
+'"$AS_AGENT" '  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/a8-trust
+      - "{{ a8_repo_dir }}"
+  register: a8_trust
+  changed_when: "'"'"'CHANGED'"'"' in a8_trust.stdout"
+  failed_when: a8_trust.rc not in [0, 3]' "Mark the main clone as trusted"
+mut22 "робочі теки agent від root" "$TASKS_M" '    follow: false
+'"$AS_AGENT"'
   when: a8_as_agent | bool
-  loop:
-    - "{{ a8_worktrees_dir }}"' '  when: a8_as_agent | bool
-  loop:
-    - "{{ a8_worktrees_dir }}"' "$I22"
-mut16 "22: відкликання рядків authorized_keys від root" "$TASKS_M" '    state: absent
-  become: true
-  become_user: "{{ a8_agent_user }}"' '    state: absent' "$I22"
-mut16 "22: copy у .ssh з follow: true" "$TASKS_M" '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"' '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"
-    follow: true' "copy у теку agent з follow: true"
+  loop:' '    follow: false
+  when: a8_as_agent | bool
+  loop:' "Create agent working directories"
+mut22 "робочі теки без follow: false" "$TASKS_M" '    mode: "0755"
+    follow: false
+'"$AS_AGENT" '    mode: "0755"
+'"$AS_AGENT" "Create agent working directories"
+mut22 ".gemini від root" "$TASKS_M" '    mode: "0700"
+    follow: false
+'"$AS_AGENT"'
+  when: a8_as_agent | bool
+' '    mode: "0700"
+    follow: false
+  when: a8_as_agent | bool
+' "Create the mount point for the agy settings copy in the container home"
+mut22 ".ssh для a8-ctl від root" "$TASKS_M" '    follow: false
+'"$AS_AGENT"'
+  when:
+    - a8_ctl_pubkeys | length > 0' '    follow: false
+  when:
+    - a8_ctl_pubkeys | length > 0' "Ensure agent ssh directory exists for the a8-ctl key"
+mut22 "відкликання рядків authorized_keys від root" "$TASKS_M" '    state: absent
+'"$AS_AGENT" '    state: absent' "Revoke a8-ctl key lines that are not current"
+mut22 "запис ключа a8-ctl від root" "$TASKS_M" '    mode: "0600"
+'"$AS_AGENT"'
+  when: a8_as_agent | bool
+  loop: "{{ a8_ctl_pubkeys }}"' '    mode: "0600"
+  when: a8_as_agent | bool
+  loop: "{{ a8_ctl_pubkeys }}"' "Authorize the orchestrator key for a8-ctl only"
+mut22 "known_hosts знову через copy від root" "$TASKS_M" '  ansible.builtin.command:
+    argv: [/usr/bin/install, -m, "0644", /dev/stdin, "{{ a8_agent_home }}/.ssh/known_hosts"]
+    stdin: "{{ a8_known_hosts_text }}"
+    stdin_add_newline: false
+  changed_when: true
+'"$AS_AGENT" '  ansible.builtin.copy:
+    content: "{{ a8_known_hosts_text }}"
+    dest: "{{ a8_agent_home }}/.ssh/known_hosts"
+    mode: "0644"' "Write known_hosts for github.com as agent when it differs"
+mut22 "id_push через copy від agent" "$TASKS_M" '  ansible.builtin.command:
+    argv: [/usr/bin/install, -m, "0600", /dev/stdin, "{{ a8_agent_home }}/.ssh/id_push"]
+    stdin: "{{ a8_id_push_text }}"
+    stdin_add_newline: false
+  changed_when: true
+  no_log: true
+'"$AS_AGENT" '  ansible.builtin.copy:
+    content: "{{ a8_id_push_text }}"
+    dest: /srv/x
+  no_log: true
+'"$AS_AGENT" "Write the push deploy key as agent when it differs"
+mut22 "V3a читає конфіг agent від root" "$VERIFY_Y" '  failed_when: false
+'"$AS_AGENT"'
+
+- name: V3b' '  failed_when: false
+
+- name: V3b' "V3a — read Claude Code config"
 mut16 "22: блок V26 без become_user — підзадачі від root" "$VERIFY_Y" '- name: V26 — agy container through the wrapper, with a throwaway settings copy
   become: true
   become_user: "{{ a8_agent_user }}"' '- name: V26 — agy container through the wrapper, with a throwaway settings copy
-  become: true' "$I22"
-mut16 "22: нова root-задача з буквальним /home/agent/" "$TASKS_M" '- name: Look up the agent user' '- name: Lab probe
-  ansible.builtin.file:
-    path: /home/agent/x
-    state: directory
+  become: true' "«V26c — fresh copy directory, as the tick makes it» — file у теці agent не від agent"
+mut22 "у блоці agent підзадача з become_user: root" "$VERIFY_Y" '    - name: V26c — fresh copy directory, as the tick makes it
+      ansible.builtin.file:' '    - name: V26c — fresh copy directory, as the tick makes it
+      become_user: root
+      ansible.builtin.file:' "V26c — fresh copy directory, as the tick makes it"
+mut16 "22: authorized_key від root з a8_agent_home ~" "$TASKS_M" '- name: Look up the agent user' '- name: Lab authorized_key
+  ansible.posix.authorized_key:
+    user: agent
+    key: x
+    path: "{{ a8_agent_home ~ '"'"'/.ssh/authorized_keys'"'"' }}"
 
-- name: Look up the agent user' "$I22"
-mut16 "22: copy у .ssh від agent — на A8 без ACL падає" "$TASKS_M" '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"' '    dest: "{{ a8_agent_home }}/.ssh/known_hosts"
-  become: true
-  become_user: "{{ a8_agent_user }}"' "з непривілейованим become_user"
+- name: Look up the agent user' "«Lab authorized_key» — authorized_key у теці agent не від agent"
+# Файл задач у підтеці — теж перевіряється.
+mkdir -p "$mut/infra/ansible/roles/a8/tasks/sub"
+printf '%s\n' '- name: Lab sub task' '  ansible.builtin.file:' '    path: /home/agent/x' '    state: absent' >"$mut/infra/ansible/roles/a8/tasks/sub/x.yaml"
+assert_exit "мутація 22: файл задач у підтеці (*.yaml) → 1" 1 "$mut" "«Lab sub task»"
+rm -rf "$mut/infra/ansible/roles/a8/tasks/sub"
 # Коментар із a8-trust у root-задачі — не запуск помічника (strip_comments).
 python3 - "$mut/$TASKS_M" <<'PY2'
 import sys
@@ -2104,7 +2183,7 @@ p = sys.argv[1]
 s = open(p).read()
 a = "- name: Look up the agent user\n"
 assert s.count(a) == 1
-open(p, "w").write(s.replace(a, "- name: Lab note\n  # a8-trust command {{ a8_repo_dir }} — лише коментар\n  ansible.builtin.debug:\n    msg: x\n\n" + a, 1))
+open(p, "w").write(s.replace(a, "- name: Lab note\n  # /usr/local/bin/a8-trust {{ a8_repo_dir }} — лише коментар\n  ansible.builtin.debug:\n    msg: x\n\n" + a, 1))
 PY2
 assert_exit "22: коментар із a8-trust у root-задачі — не порушення → 0" 0 "$mut"
 cp "$REPO/$TASKS_M" "$mut/$TASKS_M"

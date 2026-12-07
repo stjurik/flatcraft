@@ -442,36 +442,82 @@
   when: a8_push_kind == 'deploy_key'
   check_mode: false
 
-- name: Install known_hosts for github.com
+- name: Stat the agent known_hosts (as agent)
   # Без цього файла push падає на `Host key verification failed`: тека .ssh
   # щойно створена й порожня, а тік пушить із `-o BatchMode=yes`, який
   # забороняє інтерактивний запит «довіряти цьому хосту?». SSH не може ні
   # спитати, ні прийняти мовчки — і відмовляє. Спостережено 2026-09-20,
   # дослівно в логу задачі log-pr116.
-  ansible.builtin.copy:
-    content: |
+  #
+  # Пише САМ agent (інваріант 22): `copy` від agent на A8 без ACL не працює (виміряно),
+  # а root у теці agent — не варіант. Тому: stat від agent → `install` від agent зі stdin,
+  # лише коли вміст інший (ідемпотентно).
+  ansible.builtin.stat:
+    path: "{{ a8_agent_home }}/.ssh/known_hosts"
+    follow: false
+    get_checksum: true
+    checksum_algorithm: sha1
+  register: a8_known_hosts_stat
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when:
+    - a8_push_kind == 'deploy_key'
+    - a8_as_agent | bool
+
+- name: Write known_hosts for github.com as agent when it differs
+  vars:
+    a8_known_hosts_text: |
       {% for k in a8_gh_meta.json.ssh_keys %}
       github.com {{ k }}
       {% endfor %}
-    dest: "{{ a8_agent_home }}/.ssh/known_hosts"
-    owner: "{{ a8_agent_user }}"
-    group: "{{ a8_agent_user }}"
-    mode: "0644"
-  when: a8_push_kind == 'deploy_key'
+  ansible.builtin.command:
+    argv: [/usr/bin/install, -m, "0644", /dev/stdin, "{{ a8_agent_home }}/.ssh/known_hosts"]
+    stdin: "{{ a8_known_hosts_text }}"
+    stdin_add_newline: false
+  changed_when: true
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when:
+    - a8_push_kind == 'deploy_key'
+    - a8_as_agent | bool
+    - not ansible_check_mode
+    - a8_known_hosts_stat.stat.islnk | default(false) or (a8_known_hosts_stat.stat.checksum | default('')) != (a8_known_hosts_text | hash('sha1'))
 
-- name: Install push deploy key
+- name: Stat the agent push deploy key (as agent)
   # Копіюємо, ЛИШЕ коли джерело задане. При `keep` ключ уже на машині, і файла
   # на керуючій станції може не бути взагалі — саме заради цього випадку й
   # заводився дефолт `keep`.
-  ansible.builtin.copy:
-    src: "{{ a8_push_deploy_key_src }}"
-    dest: "{{ a8_agent_home }}/.ssh/id_push"
-    owner: "{{ a8_agent_user }}"
-    group: "{{ a8_agent_user }}"
-    mode: "0600"
+  # Пише САМ agent, як known_hosts вище; ключ — лише в stdin, no_log.
+  ansible.builtin.stat:
+    path: "{{ a8_agent_home }}/.ssh/id_push"
+    follow: false
+    get_checksum: true
+    checksum_algorithm: sha1
+  register: a8_id_push_stat
+  become: true
+  become_user: "{{ a8_agent_user }}"
   when:
     - a8_push_kind == 'deploy_key'
     - a8_push_deploy_key_src | length > 0
+    - a8_as_agent | bool
+
+- name: Write the push deploy key as agent when it differs
+  vars:
+    a8_id_push_text: "{{ lookup('ansible.builtin.file', a8_push_deploy_key_src, rstrip=false) }}"
+  ansible.builtin.command:
+    argv: [/usr/bin/install, -m, "0600", /dev/stdin, "{{ a8_agent_home }}/.ssh/id_push"]
+    stdin: "{{ a8_id_push_text }}"
+    stdin_add_newline: false
+  changed_when: true
+  no_log: true
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when:
+    - a8_push_kind == 'deploy_key'
+    - a8_push_deploy_key_src | length > 0
+    - a8_as_agent | bool
+    - not ansible_check_mode
+    - a8_id_push_stat.stat.islnk | default(false) or (a8_id_push_stat.stat.checksum | default('')) != (a8_id_push_text | hash('sha1'))
 
 - name: Install push token file
   ansible.builtin.copy:

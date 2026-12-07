@@ -1380,54 +1380,80 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_ctl_pubkey:' "$DEFAULTS_Y"; then
   fi
 fi
 
-# Інваріант 22 — запис у теки agent іде від agent, а не від root.
+# Інваріант 22 — запис і читання вмісту в теках agent ідуть від agent, а не від root.
 #
 # ЧОМУ. Root-задача в теці користувача йшла за симлінком; від власника ОС не пустить
-# далі його власних прав (hart-inbox #35, 05.12). `copy`/`template` від
-# непривілейованого користувача без ACL не працюють (виміряно), тому вони лишаються
-# від root — але без `follow: true`: тоді `copy` замінює симлінк, а не пише в ціль.
-# Дивимося всі файли задач ролі; задача — від `- name:` до наступного `- name:` на
-# будь-якому відступі. Підзадачі `block:` успадковують become_user задачі верхнього
-# рівня, лише якщо він стоїть ПЕРЕД підзадачами (так у verify.yml); стоїть після —
-# порушення (безпечний бік: перевірка не пропустить, а попросить переставити).
-AGENT_PATH_RE='\{\{ (a8_agent_home \}\}/|(a8_repo_dir|a8_worktrees_dir|a8_logs_dir|a8_queue_dir|a8_container_home|a8_agy_config_dir|a8_claude_token_file|a8_kill_switch_path) \}\})|/home/agent/'
-for tf in "$TASKS"/*.yml; do
-  [[ -f "$tf" ]] || continue
+# далі його власних прав (hart-inbox #35, 05.12). `copy`/`template`/`unarchive`/`script`
+# від непривілейованого користувача на A8 (ssh від sudo-користувача, без ACL) падають —
+# виміряно, тож у теки agent їх немає зовсім: файл пише сам agent (stdin → install).
+# Що ловимо (усі файли задач і хендлерів ролі, *.yml і *.yaml):
+#   • file/lineinfile/blockinfile/replace/ini_file/authorized_key/get_url/slurp і запуск
+#     /usr/local/bin/a8-(orch-)trust, що згадують теку agent, — лише від agent і без
+#     `become: false`; `file state: directory` — ще й з `follow: false`;
+#   • copy/template/unarchive у теку agent — порушення будь-від-кого;
+#   • copy/template/unarchive/script з непривілейованим become_user — порушення будь-куди.
+# Задача верхнього рівня — рядок `- ` у першій колонці (і безіменний `- block:`);
+# підзадача — `- name:`/`- block:` з відступом. become_user підзадачі перекриває
+# батьківський (підзадача з `become_user: root` у блоці agent — порушення); батьківський
+# зараховується, лише якщо стоїть ПЕРЕД підзадачами.
+AGENT_PATH_RE='\{\{ ?(a8_agent_home ?(\}\}/|~)|(a8_repo_dir|a8_worktrees_dir|a8_logs_dir|a8_queue_dir|a8_container_home|a8_agy_config_dir|a8_claude_token_file|a8_kill_switch_path) ?(\}\}|~|\|))|/home/agent/'
+while IFS= read -r -d '' tf; do
   while IFS= read -r v; do
-    [[ -n "$v" ]] && violations+=("tasks/$(basename "$tf"):$v")
+    [[ -n "$v" ]] && violations+=("${tf#"$ROLE"/}:$v")
   done < <(strip_comments "$tf" | awk -F'\t' -v re="$AGENT_PATH_RE" '
-    function flush() {
-      # Передача файла (copy/template/unarchive/script) до непривілейованого become_user
-      # на A8 (ssh від sudo-користувача, без ACL) падає — виміряно 06.12; незалежно від тек.
-      if (start && (mod == "copy" || mod == "template" || mod == "unarchive" || mod == "script") && (buo || pbuo))
-        print start ": " mod " з непривілейованим become_user — на A8 без ACL Ansible файл не передасть (інваріант 22)"
-      if (start && refs) {
-        if ((mod == "file" || mod == "lineinfile" || mod == "blockinfile" || mod == "replace" || trust) && (!(bu || pbu) || bfalse || pbfalse))
-          print start ": " mod (trust ? " (помічник довіри)" : "") " пише в теку agent не від agent (become_user a8_agent_user) — інваріант 22"
-        else if ((mod == "copy" || mod == "template") && followtrue)
-          print start ": " mod " у теку agent з follow: true — інваріант 22"
+    function eff_set() { return cset ? 1 : pset }
+    function eff_agent() { return cset ? cagent : pagent }
+    function eff_nonroot() { return cset ? cnonroot : pnonroot }
+    function flush(   w) {
+      if (!start) return
+      w = start ": «" name "» — "
+      if ((mod == "copy" || mod == "template" || mod == "unarchive" || mod == "script") && eff_set() && eff_nonroot())
+        print w mod " з непривілейованим become_user — на A8 без ACL Ansible файл не передасть (інваріант 22)"
+      if (refs) {
+        if (mod == "copy" || mod == "template" || mod == "unarchive")
+          print w mod " у теку agent — файл має писати сам agent (інваріант 22)"
+        else if ((must[mod] || trust) && (!eff_agent() || bfalse || pbfalse))
+          print w mod (trust ? " (помічник довіри)" : "") " у теці agent не від agent (become_user a8_agent_user) — інваріант 22"
+        else if (mod == "file" && dirstate && !nofollow)
+          print w "file state: directory у теці agent без follow: false — інваріант 22"
       }
-      start = 0; refs = 0; mod = ""; trust = 0; bu = 0; buo = 0; bfalse = 0; followtrue = 0
+      start = 0; refs = 0; mod = ""; trust = 0; cset = 0; cagent = 0; cnonroot = 0
+      bfalse = 0; dirstate = 0; nofollow = 0; name = ""
+    }
+    function setuser(l, child,   agent, nonroot) {
+      agent = (l ~ /become_user:[ \t]*"\{\{ a8_agent_user \}\}"[ \t]*$/)
+      nonroot = (l !~ /become_user:[ \t]*"?root"?[ \t]*$/)
+      if (child) { cset = 1; cagent = agent; cnonroot = nonroot }
+      else { pset = 1; pagent = agent; pnonroot = nonroot }
+    }
+    BEGIN {
+      split("file lineinfile blockinfile replace ini_file authorized_key get_url slurp", a, " ")
+      for (k in a) must[a[k]] = 1
     }
     { l = $2 }
-    l ~ /^- name:/ { flush(); pbu = 0; pbuo = 0; pbfalse = 0; top = 1; start = $1; next }
-    l ~ /^[ \t]+- name:/ { flush(); top = 0; start = $1; next }
-    top && l ~ /^  become_user:[ \t]*"\{\{ a8_agent_user \}\}"[ \t]*$/ { pbu = 1 }
-    top && l ~ /^  become:[ \t]*(false|no|False)[ \t]*$/ { pbfalse = 1 }
-    top && l ~ /^  become_user:/ && l !~ /^  become_user:[ \t]*"?root"?[ \t]*$/ { pbuo = 1 }
-    l ~ /^[ \t]+become_user:/ && l !~ /^[ \t]+become_user:[ \t]*"?root"?[ \t]*$/ { buo = 1 }
+    l ~ /^- / {
+      flush(); pset = 0; pagent = 0; pnonroot = 0; pbfalse = 0; top = 1; start = $1
+      name = l; sub(/^- (name:[ \t]*)?/, "", name); next
+    }
+    l ~ /^[ \t]+- (name|block):/ {
+      flush(); top = 0; start = $1; name = l; sub(/^[ \t]+- (name:[ \t]*)?/, "", name); next
+    }
+    # Ключ задачі верхнього рівня ПІСЛЯ підзадач: підзадачі вже скінчились — закриваємо
+    # останню, і цей ключ на них не діє (безпечний бік).
+    !top && l ~ /^  [A-Za-z_]/ { flush(); top = 1 }
+    l ~ /^  become_user:/ { setuser(l, 0); next }
+    l ~ /^  become:[ \t]*(false|no|False)[ \t]*$/ { pbfalse = 1; next }
     !start { next }
-    l ~ /^[ \t]+(ansible\.builtin\.)?(file|copy|template|lineinfile|blockinfile|replace|unarchive|script):[ \t]*$/ {
-      m = l; sub(/^[ \t]+(ansible\.builtin\.)?/, "", m); sub(/:.*/, "", m); mod = m }
-    l ~ /a8-(orch-)?trust/ && l !~ /^[ \t]+dest:/ && l ~ /(command|shell|argv|cmd)/ { trust = 1 }
-    l ~ /^[ \t]+(path|dest|src|name):/ && l ~ re { refs = 1 }
-    l ~ /^[ \t]+- / && l ~ re { refs = 1 }
-    trust && l ~ re { refs = 1 }
-    l ~ /^[ \t]+become_user:[ \t]*"\{\{ a8_agent_user \}\}"[ \t]*$/ { bu = 1 }
-    l ~ /^[ \t]+become:[ \t]*(false|no|False)[ \t]*$/ { bfalse = 1 }
-    l ~ /^[ \t]+follow:[ \t]*(true|yes|True)[ \t]*$/ { followtrue = 1 }
+    l ~ /^    +become_user:/ { setuser(l, 1) }
+    l ~ /^    +become:[ \t]*(false|no|False)[ \t]*$/ { bfalse = 1 }
+    l ~ /^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?(file|copy|template|lineinfile|blockinfile|replace|ini_file|authorized_key|get_url|slurp|unarchive|script):([ \t]|$)/ {
+      m = l; sub(/^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?/, "", m); sub(/:.*/, "", m); mod = m }
+    l ~ /\/usr\/local\/bin\/a8-(orch-)?trust/ && l !~ /^[ \t]+dest:/ { trust = 1 }
+    l ~ re { refs = 1 }
+    l ~ /^[ \t]+state:[ \t]*"?directory"?[ \t]*$/ { dirstate = 1 }
+    l ~ /^[ \t]+follow:[ \t]*(false|no|False)[ \t]*$/ { nofollow = 1 }
     END { flush() }')
-done
+done < <(find "$ROLE/tasks" "$ROLE/handlers" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null | sort -z)
 
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "::error::Інваріанти ролі A8 порушено (${#violations[@]}):" >&2

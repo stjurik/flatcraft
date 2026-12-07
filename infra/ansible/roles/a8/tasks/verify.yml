@@ -60,10 +60,13 @@
 
 # ─── V3. Довіра Claude Code — саме на КОРІНЬ клону ─────────────────────────
 - name: V3a — read Claude Code config
+  # Від agent (інваріант 22): root-читання в теці користувача йшло б за симлінком.
   ansible.builtin.slurp:
     src: "{{ a8_agent_home }}/.claude.json"
   register: a8_v_claude
   failed_when: false
+  become: true
+  become_user: "{{ a8_agent_user }}"
 
 - name: V3b — main clone is marked trusted
   # Перевіряємо ключ саме кореня клону: виміряно (PR #110), що запис для теки
