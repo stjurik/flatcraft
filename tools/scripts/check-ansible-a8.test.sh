@@ -2058,6 +2058,115 @@ mut16 "V23b без звірки .git/hooks" "$VERIFY_Y" ' && echo HOOKS_UNCHANGE
 mut16 "V23a пише в config як у теку" "$VERIFY_Y" 'if : >> "{{ a8_repo_dir }}/.git/config" 2>/dev/null; then' \
   'if touch "{{ a8_repo_dir }}/.git/config/.a8probe" 2>/dev/null; then' "дає ENOTDIR при будь-яких правах"
 
+# Мутації S3a — власний клон і ключ a8-ctl оркестратора на A8 (ADR-044 п.2–3).
+# Виняток 16b рівно такий вузький, як описано: без become_user orchestrator, з
+# текою агента чи модулем git — знову порушення; інваріант 20 — порядок і джерело
+# ключа. mut16 вимагає рівно одне порушення з потрібним текстом.
+DEF_T="infra/ansible/roles/a8/defaults/main.yml"
+OKEY_T="infra/ansible/roles/a8/tasks/orchestrator-key.yml"
+CLONE_OK='      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: true
+  become_user: "{{ a8_orch_user }}"'
+mut16 "S3a: клон orchestrator без become_user" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: клон від orchestrator, але в теку агента" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: true
+  become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: від orchestrator — у /home/agent" "$TASKS_M" "$CLONE_OK" '      - /home/agent/x
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: true
+  become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: become_user agent замість orchestrator" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: true
+  become_user: "{{ a8_agent_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: модуль git від orchestrator" "$TASKS_M" '  ansible.builtin.command:
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - clone
+      - --quiet
+      - "{{ a8_orch_repo_url }}"
+      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"' '  ansible.builtin.git:
+    repo: "{{ a8_orch_repo_url }}"
+    dest: "{{ a8_orch_repo_dir }}"' "модуль git"
+mut16 "S3a: become_user orchestrator без become: true (git від root)" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: become: false з become_user orchestrator" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: false
+  become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: від orchestrator — у теку журналів агента" "$TASKS_M" "$CLONE_OK" '      - "{{ a8_logs_dir }}/x"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: true
+  become_user: "{{ a8_orch_user }}"' "git на хості поза hgit (#291, #302 E)"
+mut16 "S3a: slurp ключа з теки orchestrator" "$OKEY_T" '    src: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"' \
+  '    src: "{{ a8_orch_home }}/.ssh/id_ed25519.pub"' "джерело ключа оркестратора не root-файл"
+mut16 "S3a: другий slurp перекриває перший" "$OKEY_T" '  register: a8_orch_ctl_pub
+' '  register: a8_orch_ctl_pub
+
+- name: second
+  ansible.builtin.slurp:
+    src: /home/orchestrator/k.pub
+  register: a8_orch_ctl_pub
+' "джерело ключа оркестратора не root-файл"
+mut16 "S3a: група orchestrator не створюється перед користувачем" "$TASKS_M" '- name: Ensure the orchestrator group exists
+  # Перед користувачем: `user` з явним `group:` групи не створює і на чистій машині
+  # падає «Group … does not exist» (рецензія дельти #354, п.1).
+  ansible.builtin.group:
+    name: "{{ a8_orch_user }}"
+    state: present
+
+' '' "без задачі ansible.builtin.group перед ним"
+mut16 "S3a: задача групи — для іншої групи" "$TASKS_M" '  ansible.builtin.group:
+    name: "{{ a8_orch_user }}"
+    state: present' '  ansible.builtin.group:
+    name: other
+    state: present' "без задачі ansible.builtin.group перед ним"
+mut16 "S3a: a8_ctl_pubkeys без локального ключа" "$DEF_T" \
+  "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey, a8_ctl_local_pubkey] | map('trim') | select | list }}\"" \
+  "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey] | map('trim') | select | list }}\"" "a8_ctl_pubkeys не з [a8_ctl_pubkey, a8_ctl_local_pubkey]"
+mut16 "S3a: ключ не з root-файла" "$OKEY_T" 'a8_ctl_local_pubkey: "{{ a8_orch_ctl_pub.content | b64decode | trim }}"' \
+  'a8_ctl_local_pubkey: "{{ lookup(\"file\", \"/home/orchestrator/.ssh/id_ed25519.pub\") }}"' "немає set_fact a8_ctl_local_pubkey з root-файла .pub"
+mut16 "S3a: verify без імпорту ключа перед V22j" "$VERIFY_Y" '- name: V22h2 — the local orchestrator key joins a8_ctl_pubkeys (same file as main.yml)
+  ansible.builtin.import_tasks: orchestrator-key.yml
+' '' "не перед V22j"
+# Імпорт після відкликання: переносимо його блок у кінець main.yml.
+IMP_BLK='- name: Read the local orchestrator key into a8_ctl_local_pubkey
+  ansible.builtin.import_tasks: orchestrator-key.yml
+'
+mut16 "S3a: імпорт ключа прибрано з main.yml" "$TASKS_M" "$IMP_BLK" '' "import orchestrator-key.yml (—)"
+python3 - "$mut/$TASKS_M" "$IMP_BLK" <<'PY2'
+import sys
+p, blk = sys.argv[1:3]
+s = open(p).read()
+assert s.count(blk) == 1, "фікстура застаріла: імпорт ключа оркестратора"
+open(p, "w").write(s.replace(blk, "", 1) + "\n" + blk)
+PY2
+assert_exit "мутація S3a: імпорт ключа в кінці main.yml, після відкликання → 1" 1 "$mut" "порушено — роль не поставить або сама відкличе"
+cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
+printf '%s\n' 'a8_ctl_local_pubkey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOeQ0B2cVd0tZRmBAQEQJlFoTjf1EBm9PTSxGv7gNxQm x"' \
+  >>"$mut/infra/ansible/group_vars/a8.yml"
+assert_exit "мутація S3a: a8_ctl_local_pubkey у group_vars → 1" 1 "$mut" "a8_ctl_local_pubkey задано в group_vars"
+cp "$REPO/infra/ansible/group_vars/a8.yml" "$mut/infra/ansible/group_vars/a8.yml"
+printf '%s\n' 'a8_ctl_local_pubkey: ""' >>"$mut/infra/ansible/group_vars/a8.yml"
+assert_exit "S3a: порожній a8_ctl_local_pubkey у group_vars — не друге джерело → 0" 0 "$mut"
+cp "$REPO/infra/ansible/group_vars/a8.yml" "$mut/infra/ansible/group_vars/a8.yml"
+
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
 else
