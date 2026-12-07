@@ -111,6 +111,12 @@ expect блок "$TMPWT" 'git worktree remove ~/hart-wt/feat-y'
 expect блок "$TMPWT" 'git worktree remove ../feat-y'
 expect пропуск "$HART" 'git worktree remove ~/hart-wt/tmp-x'
 expect пропуск "$TMPWT" 'git worktree remove ~/hart-wt/tmp-x'
+# Форма прибирання з orchestrator-autonomy.md §6 — проходить; з перенаправленням хук бере число
+# дескриптора за шлях і блокує (хибний блок від #218, хук заморожено — hart-inbox #34). Якщо
+# розбір колись виправлять, другий рядок має стати «пропуск», а документ — оновитись.
+expect пропуск "$HART" 'git -C ~/hart worktree remove --force ~/hart-wt/tmp-x'
+expect пропуск "$HART" 'git -C ~/hart worktree prune'
+expect блок "$HART" 'git -C ~/hart worktree remove --force ~/hart-wt/tmp-x 2>&1'
 
 # ─── 4. Ціль задано в самій команді: cwd нейтральний (scratch) ─────────────
 # Ці рядки читає й probe-profile-rules.sh: там HOME справжній, тож `~/hart` — це
