@@ -1242,6 +1242,7 @@
         path: "{{ a8_logs_dir }}/agy-verify"
         state: "{{ item }}"
         mode: "0700"
+        follow: false
       loop: [absent, directory]
 
     - name: V26c — copy the agy settings and login, then lay the executor profile over them as the tick does

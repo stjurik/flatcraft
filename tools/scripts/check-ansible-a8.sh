@@ -1453,51 +1453,67 @@ fi
 # далі його власних прав (hart-inbox #35, 05.12). `copy`/`template`/`unarchive`/`script`
 # від непривілейованого користувача на A8 (ssh від sudo-користувача, без ACL) падають —
 # виміряно, тож у теки agent їх немає зовсім: файл пише сам agent (stdin → install).
-# Що ловимо (усі файли задач і хендлерів ролі, *.yml і *.yaml):
-#   • file/lineinfile/blockinfile/replace/ini_file/authorized_key/get_url/slurp і запуск
-#     /usr/local/bin/a8-(orch-)trust, що згадують теку agent, — лише від agent і без
-#     `become: false`; `file state: directory` — ще й з `follow: false`;
-#   • copy/template/unarchive у теку agent — порушення будь-від-кого;
-#   • copy/template/unarchive/script з непривілейованим become_user — порушення будь-куди.
-# Задача верхнього рівня — рядок `- ` у першій колонці (і безіменний `- block:`);
-# підзадача — `- name:`/`- block:` з відступом. become_user підзадачі перекриває
-# батьківський (підзадача з `become_user: root` у блоці agent — порушення); батьківський
-# зараховується, лише якщо стоїть ПЕРЕД підзадачами.
-AGENT_PATH_RE='\{\{ ?(a8_agent_home ?(\}\}/|~)|(a8_repo_dir|a8_worktrees_dir|a8_logs_dir|a8_queue_dir|a8_container_home|a8_agy_config_dir|a8_claude_token_file|a8_kill_switch_path) ?(\}\}|~|\|))|/home/agent/'
+# Що ловимо (усі файли задач і хендлерів ролі з підтеками, *.yml і *.yaml):
+#   • file/lineinfile/blockinfile/replace/ini_file/authorized_key/get_url/slurp/fetch/
+#     assemble/acl і запуск /usr/local/bin/a8-(orch-)trust, що згадують теку agent
+#     (змінні тек agent будь-де в задачі, `a8_agent_home` не сам по собі, /home/agent/,
+#     ~agent, `user:` агента), — лише від agent і без `become: false` (будь-які лапки й
+#     регістр); `file` не з `state: absent` — ще й з `follow: false`;
+#   • copy/template/unarchive/synchronize у теку agent — порушення будь-від-кого;
+#   • copy/template/unarchive/script з непривілейованим become_user — порушення будь-куди;
+#   • вкладений `block:` — порушення (become вкладених блоків тут не розбираємо).
+# Задача верхнього рівня — рядок `- ` у першій колонці; підзадача — `- name:`/`- block:`
+# з відступом. become/become_user підзадачі перекривають батьківські; батьківські
+# зараховуються, лише якщо стоять ПЕРЕД підзадачами. Безіменних задач тут не шукаємо —
+# їх не пускає ansible-lint у CI (`name[missing]`). `command`/`shell` загалом не судимо:
+# читання від запису за текстом не відрізнити — межа перевірки.
+AGENT_VARS_RE='a8_(repo_dir|worktrees_dir|logs_dir|queue_dir|container_home|agy_config_dir|claude_token_file|kill_switch_path)'
 while IFS= read -r -d '' tf; do
   while IFS= read -r v; do
     [[ -n "$v" ]] && violations+=("${tf#"$ROLE"/}:$v")
-  done < <(strip_comments "$tf" | awk -F'\t' -v re="$AGENT_PATH_RE" '
+  done < <(strip_comments "$tf" | awk -F'\t' -v vars="$AGENT_VARS_RE" '
+    function is_false(x) { x = tolower(x); return x ~ /become:[ \t]*["\047]?(false|no)["\047]?[ \t]*$/ }
+    function is_true(x) { x = tolower(x); return x ~ /become:[ \t]*["\047]?(true|yes)["\047]?[ \t]*$/ }
     function eff_set() { return cset ? 1 : pset }
     function eff_agent() { return cset ? cagent : pagent }
     function eff_nonroot() { return cset ? cnonroot : pnonroot }
+    function eff_false() { return cbset ? cbfalse : pbfalse }
     function flush(   w) {
       if (!start) return
       w = start ": «" name "» — "
       if ((mod == "copy" || mod == "template" || mod == "unarchive" || mod == "script") && eff_set() && eff_nonroot())
         print w mod " з непривілейованим become_user — на A8 без ACL Ansible файл не передасть (інваріант 22)"
       if (refs) {
-        if (mod == "copy" || mod == "template" || mod == "unarchive")
+        if (mod == "copy" || mod == "template" || mod == "unarchive" || mod == "synchronize")
           print w mod " у теку agent — файл має писати сам agent (інваріант 22)"
-        else if ((must[mod] || trust) && (!eff_agent() || bfalse || pbfalse))
+        else if ((must[mod] || trust) && (!eff_agent() || eff_false()))
           print w mod (trust ? " (помічник довіри)" : "") " у теці agent не від agent (become_user a8_agent_user) — інваріант 22"
-        else if (mod == "file" && dirstate && !nofollow)
-          print w "file state: directory у теці agent без follow: false — інваріант 22"
+        else if (mod == "file" && !stateabsent && !nofollow)
+          print w "file у теці agent не з state: absent і без follow: false — інваріант 22"
       }
       start = 0; refs = 0; mod = ""; trust = 0; cset = 0; cagent = 0; cnonroot = 0
-      bfalse = 0; dirstate = 0; nofollow = 0; name = ""
+      cbset = 0; cbfalse = 0; stateabsent = 0; nofollow = 0; name = ""
     }
     function setuser(l, child,   agent, nonroot) {
-      agent = (l ~ /become_user:[ \t]*"\{\{ a8_agent_user \}\}"[ \t]*$/)
-      nonroot = (l !~ /become_user:[ \t]*"?root"?[ \t]*$/)
+      agent = (l ~ /become_user:[ \t]*["\047]?\{\{-? ?a8_agent_user ?-?\}\}["\047]?[ \t]*$/)
+      nonroot = (l !~ /become_user:[ \t]*["\047]?root["\047]?[ \t]*$/)
       if (child) { cset = 1; cagent = agent; cnonroot = nonroot }
       else { pset = 1; pagent = agent; pnonroot = nonroot }
     }
+    function scan_refs(l,   t) {
+      if (l ~ vars || l ~ /\/home\/agent\// || l ~ /~agent/) refs = 1
+      if (l ~ /a8_agent_home/) {
+        t = l; gsub(/\{\{-? ?a8_agent_home ?-?\}\}["\047]?[ \t]*$/, "", t)
+        if (t ~ /a8_agent_home/) refs = 1
+      }
+      if (l ~ /^[ \t]+user:[ \t]*["\047]?(\{\{-? ?a8_agent_user ?-?\}\}|agent)["\047]?[ \t]*$/) refs = 1
+    }
     BEGIN {
-      split("file lineinfile blockinfile replace ini_file authorized_key get_url slurp", a, " ")
+      split("file lineinfile blockinfile replace ini_file authorized_key get_url slurp fetch assemble acl", a, " ")
       for (k in a) must[a[k]] = 1
     }
     { l = $2 }
+    l ~ /^    +block:[ \t]*$/ || l ~ /^[ \t]+- block:/ { print $1 ": «" name "» — вкладений block: — become вкладених блоків інваріант 22 не розбирає"; }
     l ~ /^- / {
       flush(); pset = 0; pagent = 0; pnonroot = 0; pbfalse = 0; top = 1; start = $1
       name = l; sub(/^- (name:[ \t]*)?/, "", name); next
@@ -1509,16 +1525,16 @@ while IFS= read -r -d '' tf; do
     # останню, і цей ключ на них не діє (безпечний бік).
     !top && l ~ /^  [A-Za-z_]/ { flush(); top = 1 }
     l ~ /^  become_user:/ { setuser(l, 0); next }
-    l ~ /^  become:[ \t]*(false|no|False)[ \t]*$/ { pbfalse = 1; next }
+    l ~ /^  become:/ { if (is_false(l)) pbfalse = 1; next }
     !start { next }
     l ~ /^    +become_user:/ { setuser(l, 1) }
-    l ~ /^    +become:[ \t]*(false|no|False)[ \t]*$/ { bfalse = 1 }
-    l ~ /^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?(file|copy|template|lineinfile|blockinfile|replace|ini_file|authorized_key|get_url|slurp|unarchive|script):([ \t]|$)/ {
+    l ~ /^    +become:/ { cbset = 1; cbfalse = is_false(l) }
+    l ~ /^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?(file|copy|template|lineinfile|blockinfile|replace|ini_file|authorized_key|get_url|slurp|fetch|assemble|acl|unarchive|script|synchronize):[ \t]*([a-z_]+=.*)?$/ {
       m = l; sub(/^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?/, "", m); sub(/:.*/, "", m); mod = m }
     l ~ /\/usr\/local\/bin\/a8-(orch-)?trust/ && l !~ /^[ \t]+dest:/ { trust = 1 }
-    l ~ re { refs = 1 }
-    l ~ /^[ \t]+state:[ \t]*"?directory"?[ \t]*$/ { dirstate = 1 }
-    l ~ /^[ \t]+follow:[ \t]*(false|no|False)[ \t]*$/ { nofollow = 1 }
+    { scan_refs(l) }
+    l ~ /^[ \t]+state:[ \t]*["\047]?absent["\047]?[ \t]*$/ { stateabsent = 1 }
+    tolower(l) ~ /^[ \t]+follow:[ \t]*["\047]?(false|no)["\047]?[ \t]*$/ { nofollow = 1 }
     END { flush() }')
 done < <(find "$ROLE/tasks" "$ROLE/handlers" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null | sort -z)
 

@@ -1173,7 +1173,7 @@ akey_tree() { # akey_tree <тека> <вміст tasks/akey.yml>
   # lineinfile — від agent, copy — від root (інакше фікстуру ловить ще й інваріант 22:
   # запис у теку agent від root, а copy від непривілейованого користувача на A8 падає);
   # тут перевіряється лише інваріант 15.
-  if [[ "$2" == *lineinfile* || "$2" == *slurp* ]]; then
+  if [[ "$2" == *lineinfile* || "$2" == *slurp* || "$2" == *authorized_key* ]]; then
     printf '%s\n  become: true\n  become_user: "{{ a8_agent_user }}"\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
   else
     printf '%s\n' "$2" >"$1/infra/ansible/roles/a8/tasks/akey.yml"
@@ -2240,7 +2240,7 @@ mut22 "запис ключа a8-ctl від root" "$TASKS_M" '    mode: "0600"
   when: a8_as_agent | bool
   loop: "{{ a8_ctl_pubkeys }}"' "Authorize the orchestrator key for a8-ctl only"
 mut22 "known_hosts знову через copy від root" "$TASKS_M" '  ansible.builtin.command:
-    argv: [/usr/bin/install, -m, "0644", /dev/stdin, "{{ a8_agent_home }}/.ssh/known_hosts"]
+    argv: [/usr/bin/install, -T, -m, "0644", /dev/stdin, "{{ a8_agent_home }}/.ssh/known_hosts"]
     stdin: "{{ a8_known_hosts_text }}"
     stdin_add_newline: false
   changed_when: true
@@ -2249,7 +2249,7 @@ mut22 "known_hosts знову через copy від root" "$TASKS_M" '  ansible
     dest: "{{ a8_agent_home }}/.ssh/known_hosts"
     mode: "0644"' "Write known_hosts for github.com as agent when it differs"
 mut22 "id_push через copy від agent" "$TASKS_M" '  ansible.builtin.command:
-    argv: [/usr/bin/install, -m, "0600", /dev/stdin, "{{ a8_agent_home }}/.ssh/id_push"]
+    argv: [/usr/bin/install, -T, -m, "0600", /dev/stdin, "{{ a8_agent_home }}/.ssh/id_push"]
     stdin: "{{ a8_id_push_text }}"
     stdin_add_newline: false
   changed_when: true
@@ -2280,6 +2280,114 @@ mut16 "22: authorized_key від root з a8_agent_home ~" "$TASKS_M" '- name: Lo
     path: "{{ a8_agent_home ~ '"'"'/.ssh/authorized_keys'"'"' }}"
 
 - name: Look up the agent user' "«Lab authorized_key» — authorized_key у теці agent не від agent"
+# Синтетичні задачі перед «Look up the agent user» (контрприклади Neon #364, пп.1–7, 10–12).
+add22() { # add22 <назва> <задача YAML> <очікувана назва задачі в порушенні або порожньо — 0>
+  python3 - "$mut/$TASKS_M" "$2" <<'PY2'
+import sys
+p, task = sys.argv[1:3]
+s = open(p).read()
+a = "- name: Look up the agent user\n"
+assert s.count(a) == 1
+open(p, "w").write(s.replace(a, task.rstrip("\n") + "\n\n" + a, 1))
+PY2
+  if [[ -n "$3" ]]; then assert_exit "22: $1 → 1" 1 "$mut" "«$3»"; else assert_exit "22: $1 → 0" 0 "$mut"; fi
+  cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
+}
+for m in blockinfile replace ini_file get_url fetch assemble acl; do
+  add22 "$m від root у теці agent" "- name: Lab $m
+  ansible.builtin.$m:
+    path: \"{{ a8_agent_home }}/x\"" "Lab $m"
+done
+# Від root: від agent template/unarchive дають ще й порушення «без ACL» (окремий сценарій нижче).
+for m in template unarchive synchronize; do
+  add22 "$m у теку agent" "- name: Lab $m
+  ansible.builtin.$m:
+    dest: \"{{ a8_agent_home }}/x\"" "Lab $m"
+done
+add22 "script від agent" '- name: Lab script
+  ansible.builtin.script:
+    cmd: x.sh
+  become: true
+  become_user: "{{ a8_agent_user }}"' "Lab script"
+add22 "a8-orch-trust від root у теці agent" '- name: Lab orch trust
+  ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_repo_dir }}"' "Lab orch trust"
+add22 "authorized_key лише з user: agent" '- name: Lab ak user
+  ansible.posix.authorized_key:
+    user: "{{ a8_agent_user }}"
+    key: x
+    key_options: restrict,command="/usr/local/bin/a8-ctl"' "Lab ak user"
+add22 "шлях через +" "- name: Lab plus
+  ansible.builtin.file:
+    path: \"{{ a8_agent_home + '/x' }}\"
+    state: absent" "Lab plus"
+add22 "шлях через path_join" "- name: Lab join
+  ansible.builtin.file:
+    path: \"{{ a8_agent_home | path_join('x') }}\"
+    state: absent" "Lab join"
+add22 "шлях ~agent/" '- name: Lab tilde
+  ansible.builtin.file:
+    path: ~agent/x
+    state: absent' "Lab tilde"
+add22 "шлях {{- a8_repo_dir }}" '- name: Lab dash
+  ansible.builtin.file:
+    path: "{{- a8_repo_dir }}/x"
+    state: absent' "Lab dash"
+add22 'become: "False" у лапках' '- name: Lab quoted false
+  ansible.builtin.file:
+    path: "{{ a8_repo_dir }}/x"
+    state: absent
+  become: "False"
+  become_user: "{{ a8_agent_user }}"' "Lab quoted false"
+add22 "вкладений block" '- name: Lab outer
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  block:
+    - name: Lab inner
+      become_user: root
+      block:
+        - name: Lab inner task
+          ansible.builtin.debug:
+            msg: x' "Lab inner"
+add22 "у блоці agent підзадача з become: false" '- name: Lab block
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  block:
+    - name: Lab child false
+      ansible.builtin.file:
+        path: "{{ a8_repo_dir }}/x"
+        state: absent
+      become: false' "Lab child false"
+# Легітимні форми — без хибної відмови (п.10–11).
+add22 "become_user в одинарних лапках і без пробілів" "- name: Lab quotes ok
+  ansible.builtin.file:
+    path: \"{{ a8_repo_dir }}/x\"
+    state: absent
+  become: true
+  become_user: '{{a8_agent_user}}'" ""
+add22 "include_tasks з file: — не модуль file" '- name: Lab include
+  ansible.builtin.include_tasks:
+    file: x.yml
+  vars:
+    d: "{{ a8_repo_dir }}"' ""
+add22 "підзадача з become: true у блоці з become: false" '- name: Lab parent false
+  become: false
+  block:
+    - name: Lab child true
+      ansible.builtin.file:
+        path: "{{ a8_repo_dir }}/x"
+        state: absent
+      become: true
+      become_user: "{{ a8_agent_user }}"' ""
+# Хендлери ролі — теж перевіряються.
+mkdir -p "$mut/infra/ansible/roles/a8/handlers"
+cp "$mut/infra/ansible/roles/a8/handlers/main.yml" "$tmproot/handlers.bak" 2>/dev/null || : >"$tmproot/handlers.bak"
+printf '%s\n' '- name: Lab handler' '  ansible.builtin.file:' '    path: "{{ a8_repo_dir }}/x"' '    state: absent' >>"$mut/infra/ansible/roles/a8/handlers/main.yml"
+assert_exit "мутація 22: root-хендлер у теці agent → 1" 1 "$mut" "«Lab handler»"
+cp "$tmproot/handlers.bak" "$mut/infra/ansible/roles/a8/handlers/main.yml"
+mut22 "V26c без follow: false" "$VERIFY_Y" '        mode: "0700"
+        follow: false
+      loop: [absent, directory]' '        mode: "0700"
+      loop: [absent, directory]' "V26c — fresh copy directory, as the tick makes it"
 # Файл задач у підтеці — теж перевіряється.
 mkdir -p "$mut/infra/ansible/roles/a8/tasks/sub"
 printf '%s\n' '- name: Lab sub task' '  ansible.builtin.file:' '    path: /home/agent/x' '    state: absent' >"$mut/infra/ansible/roles/a8/tasks/sub/x.yaml"
