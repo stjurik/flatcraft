@@ -739,9 +739,13 @@
   ansible.builtin.set_fact:
     a8_v_admin: "{{ ansible_env.SUDO_USER | default(ansible_user | default(''), true) }}"
 
+- name: V22h2 — the local orchestrator key joins a8_ctl_pubkeys (same file as main.yml)
+  ansible.builtin.import_tasks: orchestrator-key.yml
+
 - name: V22j — ssh doors — sshd lets the admin and the agent in, agent keys are exactly a8-ctl
   ansible.builtin.command:
-    argv: "{{ ['/usr/local/lib/a8/a8-ssh-doors.sh', '--agent', a8_agent_user, '--admin', a8_v_admin]
+    argv:
+      "{{ ['/usr/local/lib/a8/a8-ssh-doors.sh', '--agent', a8_agent_user, '--admin', a8_v_admin, '--closed', a8_orch_user]
       + (a8_ctl_pubkeys | map('regex_replace', '^', '--key=') | list) }}"
   register: a8_v_doors
   changed_when: false
@@ -755,6 +759,171 @@
       a8-ssh-doors rc={{ a8_v_doors.rc }}: {{ a8_v_doors.stdout | default('') }}
       {{ a8_v_doors.stderr | default('') }} {{ a8_v_doors.msg | default('') }} (docs/19 §B.2)
     success_msg: "{{ a8_v_doors.stdout }}"
+    quiet: true
+
+# ─── V27. Користувач orchestrator і його двері (ADR-044 «Перевірка», S3a) ───
+# Групи й sudo питаємо в самої системи; /home/agent — відмова на справжньому ls
+# від orchestrator; двері — справжній ssh agent@localhost ключем оркестратора:
+# status → 0, `status; id` → 126 від a8-ctl. Файли ключа — root, оркестратор їх
+# не змінить. Те, що ключ є в authorized_keys рівно з restrict і command=, —
+# V22j: a8_ctl_pubkeys там уже з локальним ключем (V22h2).
+- name: V27a — collect orchestrator groups and ask sudo what it may run
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [id, -nG, "{{ a8_orch_user }}"]
+    - [sudo, -n, -l, -U, "{{ a8_orch_user }}"]
+    - [id, -u, "{{ a8_orch_user }}"]
+  register: a8_v_orch_ids
+  changed_when: false
+  failed_when: false
+
+- name: V27b — orchestrator has exactly its own group, a non-root uid, and sudo refuses
+  # Рівно одна група — власна: не лише docker/sudo/agent, а й adm, lxd, shadow, root…
+  # (рецензія #354, п.4).
+  ansible.builtin.assert:
+    that:
+      - a8_v_orch_ids.results[0].rc == 0
+      - a8_v_orch_ids.results[0].stdout.split() == [a8_orch_user]
+      - a8_v_orch_ids.results[2].stdout | int != 0
+      - "'is not allowed to run sudo' in a8_v_orch_ids.results[1].stdout"
+    fail_msg: >-
+      {{ a8_orch_user }}: групи «{{ a8_v_orch_ids.results[0].stdout }}» (rc={{ a8_v_orch_ids.results[0].rc }}),
+      sudo -l: {{ a8_v_orch_ids.results[1].stdout | default('') }} (ADR-044 п.1)
+    success_msg: "{{ a8_orch_user }}: групи «{{ a8_v_orch_ids.results[0].stdout }}», sudo — відмова"
+    quiet: true
+
+- name: V27c — stat the homes, the a8-ctl directory and its files
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop: &a8_v_orch_files
+    # Батьківська тека теж (рецензії #354/#355): file state=directory створює відсутніх
+    # батьків з власником і режимом дитини — виміряно в лабораторії 05.12.
+    - path: "{{ a8_orch_ctl_dir | dirname }}"
+      owner: root
+      group: root
+      mode: "0755"
+    - path: "{{ a8_orch_home }}"
+      owner: "{{ a8_orch_user }}"
+      group: "{{ a8_orch_user }}"
+      mode: "0700"
+    - path: "{{ a8_agent_home }}"
+      owner: "{{ a8_agent_user }}"
+      group: "{{ a8_agent_user }}"
+      mode: "0750"
+    - path: "{{ a8_orch_ctl_dir }}"
+      owner: root
+      group: "{{ a8_orch_user }}"
+      mode: "0750"
+    - path: "{{ a8_orch_ctl_dir }}/id_ed25519"
+      owner: root
+      group: "{{ a8_orch_user }}"
+      mode: "0640"
+    - path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+      owner: root
+      group: root
+      mode: "0644"
+    - path: "{{ a8_orch_ctl_dir }}/known_hosts"
+      owner: root
+      group: root
+      mode: "0644"
+    - path: "{{ a8_orch_ctl_dir }}/ssh_config"
+      owner: root
+      group: root
+      mode: "0644"
+  register: a8_v_orch_stat
+
+- name: V27d — owners and modes are exactly as described, no symlinks
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - not item.stat.islnk
+      - item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg
+      - item.stat.pw_name == item.item.owner
+      - item.stat.gr_name == item.item.group
+      - item.stat.mode == item.item.mode
+    fail_msg: >-
+      {{ item.item.path }}: exists={{ item.stat.exists }}, islnk={{ item.stat.islnk | default('—') }},
+      {{ item.stat.pw_name | default('—') }}:{{ item.stat.gr_name | default('—') }} {{ item.stat.mode | default('—') }},
+      очікую {{ item.item.owner }}:{{ item.item.group }} {{ item.item.mode }}
+    quiet: true
+  loop: "{{ a8_v_orch_stat.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
+- name: V27e — as orchestrator — list /home/agent, write into the a8-ctl directory, run the door
+  # Кожен пункт — справжня дія від orchestrator, а не висновок з прав файлів.
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [ls, "{{ a8_agent_home }}"]
+    - [touch, "{{ a8_orch_ctl_dir }}/.a8probe"]
+    - [ssh, -F, "{{ a8_orch_ctl_dir }}/ssh_config", "{{ a8_orch_ctl_host_alias }}", status]
+    - [ssh, -F, "{{ a8_orch_ctl_dir }}/ssh_config", "{{ a8_orch_ctl_host_alias }}", "status; id"]
+  register: a8_v_orch_acts
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V27f — the a8-ctl directory probe left nothing behind
+  ansible.builtin.stat:
+    path: "{{ a8_orch_ctl_dir }}/.a8probe"
+  register: a8_v_orch_probe
+
+- name: V27g — orchestrator cannot read /home/agent or write its keys; the door lets status in and refuses a second command
+  ansible.builtin.assert:
+    that:
+      - a8_v_orch_acts.results[0].rc != 0
+      - a8_v_orch_acts.results[1].rc != 0
+      - not a8_v_orch_probe.stat.exists
+      - a8_v_orch_acts.results[2].rc == 0
+      - "'черга:' in a8_v_orch_acts.results[2].stdout"
+      - a8_v_orch_acts.results[3].rc == 126
+      - "'ВІДХИЛЕНО' in a8_v_orch_acts.results[3].stderr"
+    fail_msg: >-
+      ls /home/agent rc={{ a8_v_orch_acts.results[0].rc }};
+      touch у {{ a8_orch_ctl_dir }} rc={{ a8_v_orch_acts.results[1].rc }}, probe={{ a8_v_orch_probe.stat.exists }};
+      ssh status rc={{ a8_v_orch_acts.results[2].rc }} ({{ a8_v_orch_acts.results[2].stderr | default('') }});
+      ssh «status; id» rc={{ a8_v_orch_acts.results[3].rc }} ({{ a8_v_orch_acts.results[3].stderr | default('') }})
+    success_msg: "orchestrator: /home/agent — відмова, тека ключа — відмова, двері: status 0, «status; id» 126"
+    quiet: true
+
+- name: V27h — the orchestrator clone and its .git exist and are its own
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ a8_orch_repo_dir }}"
+    - "{{ a8_orch_repo_dir }}/.git"
+  register: a8_v_orch_clone
+
+- name: V27h2 — read the clone's git config (origin)
+  ansible.builtin.slurp:
+    src: "{{ a8_orch_repo_dir }}/.git/config"
+  register: a8_v_orch_gitcfg
+
+- name: V27h3 — the origin section pattern
+  ansible.builtin.set_fact:
+    a8_v_origin_re: >-
+      {{ '(?m)^\[remote "origin"\]\n(?:[ \t]+[^\n]*\n)*?[ \t]+url = '
+         ~ (a8_orch_repo_url | regex_escape) ~ '[ \t]*$' }}
+
+- name: V27i — orchestrator clone belongs to orchestrator and comes from the public repository
+  # Не симлінк ні тека, ні .git; origin — a8_orch_repo_url, а не, скажімо, клон агента
+  # (рецензія #354, п.5).
+  ansible.builtin.assert:
+    that:
+      - a8_v_orch_clone.results | map(attribute='stat.exists') | min
+      - a8_v_orch_clone.results | map(attribute='stat.isdir') | min
+      - not (a8_v_orch_clone.results | map(attribute='stat.islnk') | max)
+      - a8_v_orch_clone.results | map(attribute='stat.pw_name') | unique == [a8_orch_user]
+      # url — саме в секції [remote "origin"] (рецензія дельти #354, п.5).
+      - a8_v_orch_gitcfg.content | b64decode is search(a8_v_origin_re)
+    fail_msg: >-
+      {{ a8_v_orch_clone.results | map(attribute='item') | zip(a8_v_orch_clone.results | map(attribute='stat')) | list }};
+      origin з a8_orch_repo_url={{ a8_v_orch_gitcfg.content | b64decode is search(a8_orch_repo_url | regex_escape) }}
+    success_msg: "клон {{ a8_orch_repo_dir }} — власний, orchestrator, origin {{ a8_orch_repo_url }}"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────

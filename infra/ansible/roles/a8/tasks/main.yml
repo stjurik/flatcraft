@@ -172,6 +172,156 @@
     group: root
     mode: "0755"
 
+# ─── 3a. Користувач orchestrator (ADR-044 п.1–3, S3a) ─────────────────────
+# Межа між оркестратором і агентом — права Unix і forced-command (ADR-044, «Що
+# це НЕ доводить»). Тому: без sudo, поза docker (= root) і поза групою agent,
+# домашня тека 0700, а /home/agent — явно 0750, не дефолтом дистрибутива (F5).
+# Доказ — V27 у verify.yml.
+- name: Ensure the orchestrator group exists
+  # Перед користувачем: `user` з явним `group:` групи не створює і на чистій машині
+  # падає «Group … does not exist» (рецензія дельти #354, п.1).
+  ansible.builtin.group:
+    name: "{{ a8_orch_user }}"
+    state: present
+
+- name: Ensure orchestrator user exists without sudo, docker or agent groups
+  ansible.builtin.user:
+    name: "{{ a8_orch_user }}"
+    home: "{{ a8_orch_home }}"
+    shell: /bin/bash
+    create_home: true
+    group: "{{ a8_orch_user }}" # первинна — власна; наявному користувачу роль її повертає (рецензія #354, п.4)
+    groups: "" # лише первинна група: прибирає з будь-якої додаткової, зокрема docker і agent
+    append: false
+    state: present
+
+- name: Ensure orchestrator has no sudoers entry
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/{{ a8_orch_user }}"
+    state: absent
+
+- name: Orchestrator home is private
+  ansible.builtin.file:
+    path: "{{ a8_orch_home }}"
+    state: directory
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0700"
+
+- name: Agent home is closed to other users explicitly
+  ansible.builtin.file:
+    path: "{{ a8_agent_home }}"
+    state: directory
+    owner: "{{ a8_agent_user }}"
+    group: "{{ a8_agent_user }}"
+    mode: "0750"
+
+- name: Create the root-owned a8-ctl directory of the orchestrator
+  # root:orchestrator 0750 — оркестратор читає, але не створює й не підміняє файли.
+  ansible.builtin.file:
+    path: "{{ a8_orch_ctl_dir }}"
+    state: directory
+    owner: root
+    group: "{{ a8_orch_user }}"
+    mode: "0750"
+
+- name: Generate the orchestrator a8-ctl key pair as root
+  # Пару генерує root і лише раз (creates): новий ключ на кожному прогоні
+  # розірвав би двері. Заміна ключа — видалити обидва файли й застосувати роль:
+  # відкликання нижче прибере старий рядок з authorized_keys агента.
+  ansible.builtin.command:
+    argv:
+      - ssh-keygen
+      - -q
+      - -t
+      - ed25519
+      - -N
+      - ""
+      - -C
+      - "{{ a8_orch_user }}@a8 a8-ctl local"
+      - -f
+      - "{{ a8_orch_ctl_dir }}/id_ed25519"
+    creates: "{{ a8_orch_ctl_dir }}/id_ed25519"
+
+# У check mode (`--check --diff` перед першим застосуванням) ssh-keygen не
+# виконується — файлів пари ще немає. Задачі нижче на них тоді пропускаються, а
+# orchestrator-key.yml читає ключ лише якщо він є (рецензія #354, п.1).
+- name: Stat the orchestrator a8-ctl private key
+  ansible.builtin.stat:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519"
+  register: a8_orch_key_stat
+
+- name: Orchestrator may read its private key but not change it
+  when: a8_orch_key_stat.stat.exists
+  ansible.builtin.file:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519"
+    owner: root
+    group: "{{ a8_orch_user }}"
+    mode: "0640"
+
+- name: Stat the orchestrator a8-ctl public key file
+  ansible.builtin.stat:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+  register: a8_orch_pub_stat
+
+- name: The public key is root's file
+  # Своя перевірка наявності (рецензія дельти #354, п.7): без .pub зрозуміле
+  # повідомлення дасть orchestrator-key.yml, а не ця задача.
+  when: a8_orch_pub_stat.stat.exists
+  ansible.builtin.file:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read the host ed25519 key for the orchestrator known_hosts
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: a8_orch_hostkey
+
+- name: Install the orchestrator known_hosts for the local door
+  # Лише ключ хоста під псевдонімом дверей — StrictHostKeyChecking yes у
+  # ssh_config нижче не дасть піти на інший ключ і не допише цей файл.
+  ansible.builtin.copy:
+    content: "{{ a8_orch_ctl_host_alias }} {{ (a8_orch_hostkey.content | b64decode).split()[:2] | join(' ') }}\n"
+    dest: "{{ a8_orch_ctl_dir }}/known_hosts"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the orchestrator ssh_config for the local door
+  # `ssh -F` бере лише цей файл: ні ~/.ssh/config, ні /etc/ssh/ssh_config не діють.
+  ansible.builtin.template:
+    src: orchestrator-ctl-ssh_config.j2
+    dest: "{{ a8_orch_ctl_dir }}/ssh_config"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Clone the orchestrator's own read-only copy of the repository
+  # Лише якщо клону немає (creates); далі fetch і скидання на origin/main робить
+  # крок оркестратора (S3c). Від orchestrator і в його теці 0700 — не hgit: hgit
+  # захищає клон агента від того, що підклав контейнер (#276), а сюди контейнер
+  # не дістає. Інваріант 16b пускає git лише в такій задачі (check-ansible-a8.sh).
+  # Хуки вимкнено й на клоні: на ньому ще немає жодного чужого конфігу, але так
+  # жоден хук шаблону git не виконається.
+  ansible.builtin.command:
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - clone
+      - --quiet
+      - "{{ a8_orch_repo_url }}"
+      - "{{ a8_orch_repo_dir }}"
+    creates: "{{ a8_orch_repo_dir }}/.git"
+    chdir: "{{ a8_orch_home }}"
+  become: true
+  become_user: "{{ a8_orch_user }}"
+  # У check mode command усе одно стартує (перевіряє creates) — від користувача, якого
+  # на чистій машині ще немає (рецензія дельти #354, п.1).
+  when: not ansible_check_mode
+
 # ─── 4. Swap і swappiness (docs/19 §B.5) ───────────────────────────────────
 - name: Check if swap file exists
   ansible.builtin.stat:
@@ -727,6 +877,13 @@
   loop:
     - a8-queue
     - a8-ctl
+
+# Ключ оркестратора на A8 — у a8_ctl_local_pubkey ДО перевірки формату,
+# відкликання й авторизації: інакше відкликання прибрало б його рядок (#301).
+# Той самий файл імпортує verify.yml перед V22j — прогін `--tags verify` інакше
+# не мав би локального ключа в списку і V22j був би червоним (контрприклад E).
+- name: Read the local orchestrator key into a8_ctl_local_pubkey
+  ansible.builtin.import_tasks: orchestrator-key.yml
 
 - name: Check the a8-ctl public key format
   # Лише голий публічний ключ: тип, base64 точної для типу довжини, необов'язковий

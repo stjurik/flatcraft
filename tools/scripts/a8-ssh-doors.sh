@@ -29,7 +29,10 @@
 #   - Що T470 справді входить: це доводить лише `ssh a8-ctl status` з T470.
 #
 # Використання (від root — sshd -T читає ключі хоста):
-#   a8-ssh-doors.sh --agent agent --admin yurii [--key "ssh-ed25519 AAAA… коментар"]…
+#   a8-ssh-doors.sh --agent agent --admin yurii [--key "ssh-ed25519 AAAA… коментар"]… [--closed orchestrator]…
+#   --closed <користувач> — sshd мусить його НЕ пускати (AllowUsers/DenyUsers/AllowGroups/
+#   DenyGroups): orchestrator з власним ~/.ssh/authorized_keys пройшов би повз пісочницю
+#   (S3a, рецензія #354, п.7). Роль sshd не чіпає — це вимога до конфігурації A8.
 #   (--key=<рядок> теж можна; ключів може бути кілька або жодного)
 # Вихід: 0 — двері такі, як описано; 1 — порушення (кожне рядком «✗»); 2 — виклик.
 #
@@ -45,13 +48,14 @@ ID="${A8_ID:-id}"
 CTL_OPTS='restrict,command="/usr/local/bin/a8-ctl"'
 
 agent="" admin=""
-keys=()
+keys=() closed=()
 while (($#)); do
   case "$1" in
     --agent) agent="${2:-}"; shift 2 || exit 2 ;;
     --admin) admin="${2:-}"; shift 2 || exit 2 ;;
     --key) keys+=("${2:-}"); shift 2 || exit 2 ;;
     --key=*) keys+=("${1#--key=}"); shift ;;
+    --closed) closed+=("${2:-}"); shift 2 || exit 2 ;;
     *) echo "a8-ssh-doors: невідомий аргумент: $1" >&2; exit 2 ;;
   esac
 done
@@ -87,11 +91,19 @@ cfg_values() { sed -n "s/^$1 //p" <<<"$2"; }
 
 # Відмова sshd у доступі — порушення лише тоді, коли доступ мусить бути (need=1).
 # agent без заданого ключа a8-ctl не мусить проходити AllowUsers — так навіть краще.
-deny_access() { ((need)) && bad+=("$1"); }
+# denials — лише ПЕВНІ відмови: для --closed доказом, що sshd не пустить, є тільки
+# вони. Запис з адресою (`u@host`) чи запереченням (`!`) — сумнів: verify адреси клієнта
+# не знає, а семантику `!` у Deny* не виміряно (рецензія дельти #354, п.2–3). Для need=1
+# сумнів, як і раніше, — порушення (fail closed в обидва боки).
+denials=0
+deny_access() { # deny_access <повідомлення> [сумнів]
+  [[ -n "${2:-}" ]] || denials=$((denials + 1))
+  ((need)) && bad+=("$1")
+}
 
 root_checked=0
 check_user() { # check_user <користувач> <роль: агент|адмін> <need: 1 — мусить входити>
-  local u="$1" role="$2" need="$3" cfg rc e upart groups g allowed maybe v
+  local u="$1" role="$2" need="$3" cfg rc e upart groups g allowed maybe v neg groups_ok
   cfg="$("$SSHD" -T -C "user=$u,host=localhost,addr=127.0.0.1" 2>&1)"
   rc=$?
   if ((rc != 0)); then
@@ -102,7 +114,8 @@ check_user() { # check_user <користувач> <роль: агент|адм�
     bad+=("$u ($role): PasswordAuthentication не no — паролі увімкнено (docs/19 §B.2)")
   [[ "$(cfg_values kbdinteractiveauthentication "$cfg")" == no ]] ||
     bad+=("$u ($role): KbdInteractiveAuthentication не no — через PAM це той самий пароль (docs/19 §B.2)")
-  [[ "$(cfg_values pubkeyauthentication "$cfg")" == yes ]] ||
+  # Для закритого користувача відсутність ключового входу — не порушення (п.6).
+  [[ "$(cfg_values pubkeyauthentication "$cfg")" == yes || "$role" == закритий ]] ||
     bad+=("$u ($role): PubkeyAuthentication не yes — ключем не ввійти")
   if ((root_checked == 0)); then
     root_checked=1
@@ -110,7 +123,7 @@ check_user() { # check_user <користувач> <роль: агент|адм�
       bad+=("PermitRootLogin не no — root входить через ssh (docs/19 §B.2)")
   fi
   v="$(cfg_values authenticationmethods "$cfg")"
-  if [[ "$v" != any ]] && ! tr ' ' '\n' <<<"$v" | grep -qx publickey; then
+  if [[ "$v" != any && "$role" != закритий ]] && ! tr ' ' '\n' <<<"$v" | grep -qx publickey; then
     bad+=("$u ($role): AuthenticationMethods «$v» — немає методу «лише publickey»")
   fi
 
@@ -118,7 +131,10 @@ check_user() { # check_user <користувач> <роль: агент|адм�
   while IFS= read -r e; do
     [[ -z "$e" ]] && continue
     upart="${e%%@*}"
-    if [[ "$e" == '!'* ]] || glob_match "$u" "$upart"; then
+    if [[ "$e" == '!'* || "$e" == *@* ]]; then
+      glob_match "$u" "${upart#!}" && deny_access "$u ($role): DenyUsers «$e» — sshd відкине" сумнів
+      [[ "$e" == '!'* ]] && deny_access "$u ($role): DenyUsers «$e» — заперечення, verify його не оцінює" сумнів
+    elif glob_match "$u" "$upart"; then
       deny_access "$u ($role): DenyUsers «$e» — sshd відкине"
     fi
   done < <(cfg_values denyusers "$cfg")
@@ -141,26 +157,42 @@ check_user() { # check_user <користувач> <роль: агент|адм�
   fi
   if ((allowed == 0)); then
     if [[ -n "$maybe" ]]; then
-      deny_access "$u ($role): AllowUsers пускає лише з адреси (${maybe# }) — verify адреси клієнта не знає; потрібен запис «$u» без @ (docs/19 §B.2)"
+      deny_access "$u ($role): AllowUsers пускає лише з адреси (${maybe# }) — verify адреси клієнта не знає; потрібен запис «$u» без @ (docs/19 §B.2)" сумнів
     else
       deny_access "$u ($role): не проходить AllowUsers (${v_allow[*]}) — sshd відкине ще до ключа (docs/19 §B.2: AllowUsers <адмін> $agent)"
     fi
   fi
 
   # AllowGroups / DenyGroups — за групами з самої машини.
-  groups="$("$ID" -Gn "$u" 2>/dev/null)"
+  # Помилка id (користувача немає, NSS недоступний) — групи невідомі: відмова за
+  # AllowGroups тоді — сумнів, а не доказ (рецензія дельти #354, п.2).
+  groups_ok=1
+  groups="$("$ID" -Gn "$u" 2>/dev/null)" || groups_ok=0
+  [[ -n "$groups" ]] || groups_ok=0
   mapfile -t v_allow < <(cfg_values allowgroups "$cfg")
   if ((${#v_allow[@]} > 0)); then
     allowed=0
     for e in "${v_allow[@]}"; do
       for g in $groups; do glob_match "$g" "$e" && allowed=1; done
     done
-    ((allowed == 1)) || deny_access "$u ($role): не в жодній з AllowGroups (${v_allow[*]}); групи: ${groups:-—}"
+    if ((allowed == 0)); then
+      neg=0
+      for e in "${v_allow[@]}"; do [[ "$e" == '!'* ]] && neg=1; done
+      if ((neg || !groups_ok)); then
+        deny_access "$u ($role): не в жодній з AllowGroups (${v_allow[*]}); групи: ${groups:-—}" сумнів
+      else
+        deny_access "$u ($role): не в жодній з AllowGroups (${v_allow[*]}); групи: ${groups:-—}"
+      fi
+    fi
   fi
   while IFS= read -r e; do
     [[ -z "$e" ]] && continue
     for g in $groups; do
-      glob_match "$g" "${e#!}" && deny_access "$u ($role): група $g у DenyGroups «$e» — sshd відкине"
+      if [[ "$e" == '!'* ]]; then
+        glob_match "$g" "${e#!}" && deny_access "$u ($role): група $g у DenyGroups «$e» — заперечення, verify його не оцінює" сумнів
+      else
+        glob_match "$g" "$e" && deny_access "$u ($role): група $g у DenyGroups «$e» — sshd відкине"
+      fi
     done
   done < <(cfg_values denygroups "$cfg")
 
@@ -200,6 +232,17 @@ if ((${#bad[@]} == before)); then
   ((${#wanted[@]} > 0)) && ok+=("$agent (агент): sshd пускає, лише ключем; паролів немає") ||
     ok+=("$agent (агент): ключа a8-ctl не задано — проходити AllowUsers не мусить; паролів немає")
 fi
+# Закриті користувачі: sshd мусить відкинути їх ще до ключа.
+for u in ${closed[@]+"${closed[@]}"}; do
+  [[ -n "$u" ]] || { bad+=("--closed без імені"); continue; }
+  before_d=$denials
+  check_user "$u" закритий 0
+  if ((denials == before_d)); then
+    bad+=("$u (закритий): sshd може пустити його ключем з ~$u/.ssh (певної відмови немає; запис з @ чи ! — не доказ) — потрібен DenyUsers $u або AllowUsers без нього (docs/19 §B.2, роль A8 README §7-bis)")
+  else
+    ok+=("$u (закритий): sshd не пускає")
+  fi
+done
 check_match_blocks
 
 # ─── Файли ключів agent ──────────────────────────────────────────────────────
