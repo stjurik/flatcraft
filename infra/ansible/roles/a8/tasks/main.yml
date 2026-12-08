@@ -637,6 +637,7 @@
     # права теж мусять сходитися, як робила copy).
     - >-
       not (a8_known_hosts_stat.stat.isreg | default(false))
+      or a8_known_hosts_stat.stat.pw_name | default('') != a8_agent_user
       or a8_known_hosts_stat.stat.mode | default('') != '0644'
       or (a8_known_hosts_stat.stat.checksum | default('')) != (a8_known_hosts_text | hash('sha1'))
 
@@ -651,6 +652,8 @@
     get_checksum: true
     checksum_algorithm: sha1
   register: a8_id_push_stat
+  # Результат містить sha1 ключа — при -v він друкувався б (погляд безпеки #364, п.8).
+  no_log: true
   become: true
   become_user: "{{ a8_agent_user }}"
   when:
@@ -676,6 +679,7 @@
     - not ansible_check_mode
     - >-
       not (a8_id_push_stat.stat.isreg | default(false))
+      or a8_id_push_stat.stat.pw_name | default('') != a8_agent_user
       or a8_id_push_stat.stat.mode | default('') != '0600'
       or (a8_id_push_stat.stat.checksum | default('')) != (a8_id_push_text | hash('sha1'))
 
@@ -698,12 +702,30 @@
 #
 # Перевірка потрібна і при `keep`: тоді роль нічого не копіює, і без неї
 # зламаний стан просто відтворювався б з кожним застосуванням.
-- name: Stat the credential the configuration promises
+- name: Stat the promised deploy key (as agent)
+  # Від agent і без контрольної суми (погляд безпеки #364, п.2): root-stat у теці agent
+  # ішов би за проміжним посиланням; рахувати sha1 ключа тут нема потреби.
   ansible.builtin.stat:
-    path: >-
-      {{ a8_agent_home ~ '/.ssh/id_push' if a8_push_kind == 'deploy_key'
-         else a8_config_dir ~ '/push-token' }}
-  register: a8_cred_promised
+    path: "{{ a8_agent_home }}/.ssh/id_push"
+    follow: false
+    get_checksum: false
+  register: a8_cred_promised_key
+  become: true
+  become_user: "{{ a8_agent_user }}"
+  when:
+    - a8_push_kind == 'deploy_key'
+    - a8_as_agent | bool
+
+- name: Stat the promised push token
+  ansible.builtin.stat:
+    path: "{{ a8_config_dir }}/push-token"
+  register: a8_cred_promised_token
+  when: a8_push_kind == 'token_file'
+
+- name: Pick the promised credential
+  ansible.builtin.set_fact:
+    a8_cred_promised: >-
+      {{ a8_cred_promised_key if a8_push_kind == 'deploy_key' else a8_cred_promised_token }}
   when: a8_push_kind != 'none'
 
 - name: Assert the promised credential exists on disk
@@ -721,7 +743,10 @@
       або свідомо зняти креденшал (-e a8_push_credential_kind=none).
     success_msg: "Креденшал {{ a8_push_kind }} на місці"
     quiet: true
-  when: a8_push_kind != 'none'
+  when:
+    - a8_push_kind != 'none'
+    # --check на чистій машині: stat від agent пропущено (agent ще немає) — судити нема про що.
+    - a8_cred_promised is not skipped
 
 # ─── 11. Образ агента (files/agent.Dockerfile) ─────────────────────────────
 - name: Create agent image build directory

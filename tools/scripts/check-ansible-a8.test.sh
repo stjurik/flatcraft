@@ -2378,6 +2378,46 @@ add22 "підзадача з become: true у блоці з become: false" '- nam
         state: absent
       become: true
       become_user: "{{ a8_agent_user }}"' ""
+# Погляд безпеки #364: stat, find, command, ключі блоку після підзадач, PYTHONNOUSERSITE.
+add22 "stat від root з контрольною сумою" '- name: Lab stat
+  ansible.builtin.stat:
+    path: "{{ a8_agent_home }}/.ssh/id_push"' "Lab stat"
+add22 "stat від root з get_checksum: false — дозволено" '- name: Lab stat nosum
+  ansible.builtin.stat:
+    path: "{{ a8_agent_home }}/.ssh/id_push"
+    get_checksum: false' ""
+add22 "find від root" '- name: Lab find
+  ansible.builtin.find:
+    paths: "{{ a8_repo_dir }}"' "Lab find"
+add22 "command від root зі шляхом agent" '- name: Lab cmd
+  ansible.builtin.command:
+    argv: [/usr/bin/install, -T, /dev/stdin, "{{ a8_agent_home }}/.ssh/x"]' "Lab cmd"
+add22 "command від root з sudo -u агента (argv списком) — дозволено" '- name: Lab cmd sudo list
+  ansible.builtin.command:
+    argv:
+      - sudo
+      - -n
+      - -u
+      - "{{ a8_agent_user }}"
+      - cat
+      - "{{ a8_agent_home }}/.ssh/x"' ""
+add22 "shell від root з sudo -u агента в рядку — дозволено" '- name: Lab shell sudo
+  ansible.builtin.shell: sudo -n -u "{{ a8_agent_user }}" ls {{ a8_repo_dir }}' ""
+add22 "задача від orchestrator у теці agent — дозволено (не root)" '- name: Lab orch
+  ansible.builtin.command:
+    argv: [ls, /home/agent/]
+  become: true
+  become_user: "{{ a8_orch_user }}"' ""
+add22 "become_user блоку після підзадач" '- name: Lab late become
+  block:
+    - name: Lab late child
+      ansible.builtin.debug:
+        msg: x
+  become: true
+  become_user: "{{ a8_agent_user }}"' "Lab late become"
+mut16 "22: play a8.yml без PYTHONNOUSERSITE" "infra/ansible/a8.yml" '  environment:
+    PYTHONNOUSERSITE: "1"
+' '' 'play без environment PYTHONNOUSERSITE'
 # Хендлери ролі — теж перевіряються.
 mkdir -p "$mut/infra/ansible/roles/a8/handlers"
 cp "$mut/infra/ansible/roles/a8/handlers/main.yml" "$tmproot/handlers.bak" 2>/dev/null || : >"$tmproot/handlers.bak"
