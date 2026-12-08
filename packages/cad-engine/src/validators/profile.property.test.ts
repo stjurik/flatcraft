@@ -15,6 +15,34 @@ const ITER = 300;
 const tArb = fc.constantFrom(0.5, 1, 1.5, 2, 3, 4, 6, 8);
 const rArb = fc.constantFrom(0.5, 1, 2.5, 4, 5);
 const dimArb = fc.constantFrom(0.5, 1, 2, 4, 4.5, 5, 9, 10, 50, 100, 500);
+// Issue #348: t+r сягає макс. 13 (8+5); lipArb покриває (0, t+r] для будь-якої
+// пари (t, r) з tArb × rArb — включно з межею й по обидва боки від неї.
+const lipArb = fc.constantFrom(
+  0,
+  0.5,
+  1,
+  1.5,
+  2,
+  2.5,
+  3,
+  4,
+  4.5,
+  5,
+  6,
+  7,
+  7.5,
+  8,
+  8.5,
+  9,
+  10,
+  11,
+  12,
+  13,
+  13.5,
+  14,
+  20,
+  50,
+);
 
 function has(issues: { which: string }[], which: string): boolean {
   return issues.some((i) => i.which === which);
@@ -76,6 +104,25 @@ describe("validateProfile — property parity з geometry.ts", () => {
           has(issues, "back_height") === bh <= t + r &&
           has(issues, "shelf_depth") === sd <= shelfThreshold
         );
+      }),
+      { numRuns: ITER },
+    );
+  });
+
+  it("wall_shelf: issue #348 — front_lip issue ⇔ 0 < lip <= t+r", () => {
+    fc.assert(
+      fc.property(tArb, rArb, dimArb, dimArb, lipArb, (t, r, bh, sd, lip) => {
+        const issues = validateProfile({
+          templateSlug: "wall_shelf",
+          parameters: {
+            back_height_mm: bh,
+            shelf_depth_mm: sd,
+            front_lip_mm: lip,
+            bend_radius_mm: r,
+          },
+          thicknessMm: t,
+        });
+        return has(issues, "front_lip") === (lip > 0 && lip <= t + r);
       }),
       { numRuns: ITER },
     );
