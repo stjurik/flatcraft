@@ -2418,6 +2418,43 @@ add22 "become_user блоку після підзадач" '- name: Lab late bec
 mut16 "22: play a8.yml без PYTHONNOUSERSITE" "infra/ansible/a8.yml" '  environment:
     PYTHONNOUSERSITE: "1"
 ' '' 'play без environment PYTHONNOUSERSITE'
+# Рецензія Hydrogen на daa2810: raw, shell, runuser, argv поспіль, loop-словники, k=v.
+add22 "raw від root зі шляхом agent" '- name: Lab raw
+  ansible.builtin.raw: ls {{ a8_repo_dir }}' "Lab raw"
+add22 "shell від root зі шляхом agent" '- name: Lab shell root
+  ansible.builtin.shell: cat {{ a8_repo_dir }}/x' "Lab shell root"
+add22 "shell: root-команда, а sudo -u агента лише далі" '- name: Lab shell late sudo
+  ansible.builtin.shell: rm -f {{ a8_repo_dir }}/x && sudo -n -u "{{ a8_agent_user }}" true' "Lab shell late sudo"
+add22 "shell: sudo -u агента, але далі && root-команда" '- name: Lab shell then root
+  ansible.builtin.shell: sudo -n -u "{{ a8_agent_user }}" true && rm -f {{ a8_repo_dir }}/x' "Lab shell then root"
+add22 "runuser з прапорцями перед -u — дозволено" '- name: Lab runuser
+  ansible.builtin.command: runuser -m -u "{{ a8_agent_user }}" -- ls {{ a8_repo_dir }}' ""
+add22 "argv: sudo не першим" '- name: Lab argv order
+  ansible.builtin.command:
+    argv:
+      - cat
+      - "{{ a8_repo_dir }}/x"
+      - sudo
+      - -u
+      - "{{ a8_agent_user }}"' "Lab argv order"
+add22 "argv рядком: sudo -n -u агента першим — дозволено" '- name: Lab argv flow
+  ansible.builtin.command:
+    argv: [sudo, -n, -u, "{{ a8_agent_user }}", cat, "{{ a8_repo_dir }}/x"]' ""
+add22 "stat k=v з get_checksum=false — дозволено" '- name: Lab stat kv
+  ansible.builtin.stat: path={{ a8_repo_dir }} get_checksum=false' ""
+add22 "loop зі словниками з name:, become після loop — не блок" '- name: Lab loop dicts
+  ansible.builtin.debug:
+    msg: "{{ item.name }}"
+  loop:
+    - name: a
+    - name: b
+  become: true
+  become_user: "{{ a8_agent_user }}"' ""
+mut16 "22: PYTHONNOUSERSITE не в environment play" "infra/ansible/a8.yml" '  environment:
+    PYTHONNOUSERSITE: "1"
+' '  vars_extra:
+    PYTHONNOUSERSITE: "1"
+' 'play без environment PYTHONNOUSERSITE'
 # Хендлери ролі — теж перевіряються.
 mkdir -p "$mut/infra/ansible/roles/a8/handlers"
 cp "$mut/infra/ansible/roles/a8/handlers/main.yml" "$tmproot/handlers.bak" 2>/dev/null || : >"$tmproot/handlers.bak"

@@ -726,7 +726,11 @@
   ansible.builtin.set_fact:
     a8_cred_promised: >-
       {{ a8_cred_promised_key if a8_push_kind == 'deploy_key' else a8_cred_promised_token }}
-  when: a8_push_kind != 'none'
+  # Не вибираємо з пропущеного stat (--check на чистій машині: agent ще немає) — рецензія
+  # Hydrogen на daa2810, п.5.
+  when: >-
+    a8_push_kind == 'token_file'
+    or (a8_push_kind == 'deploy_key' and (a8_as_agent | bool))
 
 - name: Assert the promised credential exists on disk
   ansible.builtin.assert:
@@ -746,6 +750,7 @@
   when:
     - a8_push_kind != 'none'
     # --check на чистій машині: stat від agent пропущено (agent ще немає) — судити нема про що.
+    - a8_cred_promised is defined
     - a8_cred_promised is not skipped
 
 # ─── 11. Образ агента (files/agent.Dockerfile) ─────────────────────────────

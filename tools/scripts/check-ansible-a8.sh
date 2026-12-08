@@ -1512,10 +1512,10 @@ while IFS= read -r -d '' tf; do
       }
       start = 0; refs = 0; mod = ""; trust = 0; cset = 0; cagent = 0; cnonroot = 0
       cbset = 0; cbfalse = 0; stateabsent = 0; nofollow = 0; name = ""; nochecksum = 0; cmdmod = ""; sudoagent = 0
-      argsudo = 0; argu = 0
+      argst = 0
     }
     function setuser(l, child,   agent, nonroot) {
-      agent = (l ~ /become_user:[ \t]*["\047]?\{\{-? ?a8_agent_user ?-?\}\}["\047]?[ \t]*$/)
+      agent = (l ~ /become_user:[ \t]*["\047]?(\{\{-? ?a8_agent_user ?-?\}\}|agent)["\047]?[ \t]*$/)
       nonroot = (l !~ /become_user:[ \t]*["\047]?root["\047]?[ \t]*$/)
       if (child) { cset = 1; cagent = agent; cnonroot = nonroot }
       else { pset = 1; pagent = agent; pnonroot = nonroot }
@@ -1535,10 +1535,11 @@ while IFS= read -r -d '' tf; do
     { l = $2 }
     l ~ /^    +block:[ \t]*$/ || l ~ /^[ \t]+- block:/ { print $1 ": «" name "» — вкладений block: — become вкладених блоків інваріант 22 не розбирає"; }
     l ~ /^- / {
-      flush(); pset = 0; pagent = 0; pnonroot = 0; pbfalse = 0; top = 1; hadkids = 0; latewarned = 0; start = $1
+      flush(); pset = 0; pagent = 0; pnonroot = 0; pbfalse = 0; top = 1; hadkids = 0; latewarned = 0; inblock = 0; start = $1
       name = l; sub(/^- (name:[ \t]*)?/, "", name); pname = name; next
     }
-    l ~ /^[ \t]+- (name|block):/ {
+    l ~ /^  (block|rescue|always):[ \t]*$/ { inblock = 1 }
+    inblock && l ~ /^    - (name|block):/ {
       flush(); top = 0; hadkids = 1; start = $1; name = l; sub(/^[ \t]+- (name:[ \t]*)?/, "", name); next
     }
     # Ключ задачі верхнього рівня ПІСЛЯ підзадач: підзадачі вже скінчились — закриваємо
@@ -1553,11 +1554,19 @@ while IFS= read -r -d '' tf; do
     l ~ /^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?(file|copy|template|lineinfile|blockinfile|replace|ini_file|authorized_key|get_url|slurp|fetch|assemble|acl|unarchive|script|synchronize|stat|find):[ \t]*([a-z_]+=.*)?$/ {
       m = l; sub(/^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?/, "", m); sub(/:.*/, "", m); mod = m }
     l ~ /^[ \t]+(ansible\.builtin\.)?(command|shell|raw):/ { cmdmod = l; sub(/^[ \t]+(ansible\.builtin\.)?/, "", cmdmod); sub(/:.*/, "", cmdmod) }
-    l ~ /(sudo([ \t]+-[a-zA-Z]+)*[ \t]+-u|runuser[ \t]+-u)[ \t,"\047]+\{\{ ?a8_agent_user ?\}\}/ { sudoagent = 1 }
-    # argv списком: `- sudo` / `- runuser`, далі `- -u`, далі `- "{{ a8_agent_user }}"`.
-    l ~ /^[ \t]+- (sudo|runuser)[ \t]*$/ { argsudo = 1 }
-    argsudo && l ~ /^[ \t]+- -u[ \t]*$/ { argu = 1 }
-    argu && l ~ /^[ \t]+- ["\047]?\{\{ ?a8_agent_user ?\}\}["\047]?[ \t]*$/ { sudoagent = 1 }
+    # sudo/runuser -u агента — лише ПЕРШИМ словом команди і без розділювачів оболонки
+    # (`a && sudo -u agent b` інакше виправдав би root-`a`), рецензія Hydrogen на daa2810.
+    l ~ /^[ \t]+((ansible\.builtin\.)?(command|shell|raw)|cmd):[ \t]*[">|-]*[ \t]*["\047]?(sudo|runuser)([ \t]+-[a-zA-Z]+)*[ \t]+-u[ \t]+["\047]?(\{\{ ?a8_agent_user ?\}\}|agent)["\047]?([ \t]|$)/ && l !~ /(;|&&|\|\||\||`|\$\()/ { sudoagent = 1 }
+    l ~ /^[ \t]+argv:[ \t]*\[[ \t]*["\047]?(sudo|runuser)["\047]?[ \t]*,([ \t]*["\047]?-[a-zA-Z]+["\047]?[ \t]*,)*[ \t]*["\047]?-u["\047]?[ \t]*,[ \t]*["\047]?(\{\{ ?a8_agent_user ?\}\}|agent)["\047]?[ \t]*[,\]]/ { sudoagent = 1 }
+    # argv списком: ПЕРШИЙ елемент — sudo/runuser, далі лише прапорці, далі -u, далі агент.
+    l ~ /^[ \t]+argv:[ \t]*$/ { argst = 1; next }
+    argst && l ~ /^[ \t]+- / {
+      it = l; sub(/^[ \t]+- [ \t]*/, "", it); gsub(/^["\047]|["\047][ \t]*$/, "", it)
+      if (argst == 1) argst = (it == "sudo" || it == "runuser") ? 2 : -1
+      else if (argst == 2) argst = (it == "-u") ? 3 : (it ~ /^-[a-zA-Z]+$/ ? 2 : -1)
+      else if (argst == 3) { if (it ~ /^\{\{ ?a8_agent_user ?\}\}$/ || it == "agent") sudoagent = 1; argst = -1 }
+    }
+    tolower(l) ~ /get_checksum=["\047]?(false|no)["\047]?([ \t]|$)/ { nochecksum = 1 }
     tolower(l) ~ /^[ \t]+get_checksum:[ \t]*["\047]?(false|no)["\047]?[ \t]*$/ { nochecksum = 1 }
     l ~ /\/usr\/local\/bin\/a8-(orch-)?trust/ && l !~ /^[ \t]+dest:/ { trust = 1 }
     { scan_refs(l) }
@@ -1565,7 +1574,12 @@ while IFS= read -r -d '' tf; do
     tolower(l) ~ /^[ \t]+follow:[ \t]*["\047]?(false|no)["\047]?[ \t]*$/ { nofollow = 1 }
     END { flush() }')
 done < <(find "$ROLE/tasks" "$ROLE/handlers" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null | sort -z)
-if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! grep -qE '^[[:space:]]+PYTHONNOUSERSITE:[[:space:]]*"1"[[:space:]]*$' "$ROOT/infra/ansible/a8.yml"; then
+# PYTHONNOUSERSITE — саме в `environment:` на рівні play (2 пробіли), будь-які лапки.
+if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! strip_comments "$ROOT/infra/ansible/a8.yml" | cut -f2- | awk '
+    /^  environment:[ \t]*$/ { env = 1; next }
+    env && /^    PYTHONNOUSERSITE:[ \t]*["\047]?1["\047]?[ \t]*$/ { ok = 1 }
+    /^  [^ ]/ || /^- / { env = 0 }
+    END { exit ok ? 0 : 1 }'; then
   violations+=("infra/ansible/a8.yml: play без environment PYTHONNOUSERSITE: \"1\" — модулі від agent виконають ~agent/.local/…/usercustomize.py (інваріант 22)")
 fi
 fi
