@@ -1463,6 +1463,143 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
   done
 fi
 
+# Інваріант 22 — запис і читання вмісту в теках agent ідуть від agent, а не від root.
+#
+# ЧОМУ. Root-задача в теці користувача йшла за симлінком; від власника ОС не пустить
+# далі його власних прав (hart-inbox #35, 05.12). `copy`/`template`/`unarchive`/`script`
+# від непривілейованого користувача на A8 (ssh від sudo-користувача, без ACL) падають —
+# виміряно, тож у теки agent їх немає зовсім: файл пише сам agent (stdin → install).
+# Що ловимо (усі файли задач і хендлерів ролі з підтеками, *.yml і *.yaml):
+#   • file/lineinfile/blockinfile/replace/ini_file/authorized_key/get_url/slurp/fetch/
+#     assemble/acl і запуск /usr/local/bin/a8-(orch-)trust, що згадують теку agent
+#     (змінні тек agent будь-де в задачі, `a8_agent_home` не сам по собі, /home/agent/,
+#     ~agent, `user:` агента), — не від root: від agent (чи іншого непривілейованого
+#     користувача, як orchestrator у V27) і без `become: false` (будь-які лапки й регістр);
+#     `file` не з `state: absent` — ще й з `follow: false`;
+#   • copy/template/unarchive/synchronize у теку agent — порушення будь-від-кого;
+#   • copy/template/unarchive/script з непривілейованим become_user — порушення будь-куди;
+#   • вкладений `block:` — порушення (become вкладених блоків тут не розбираємо);
+#   • `stat` у теці agent — від agent або з `get_checksum: false`; `find` — лише від agent;
+#   • `command`/`shell`/`raw`, що згадують теку agent, — від agent або з явним
+#     `sudo -n -u {{ a8_agent_user }}` / `runuser -u {{ a8_agent_user }}` у самій команді;
+#   • become/become_user задачі з блоком ПІСЛЯ підзадач — порушення (Ansible застосовує
+#     їх до підзадач незалежно від порядку, а ми — ні);
+#   • play a8.yml без `environment: PYTHONNOUSERSITE: "1"` — порушення: модулі від agent
+#     інакше виконують ~agent/.local/…/usercustomize.py (виміряно 08.12).
+# Задача верхнього рівня — рядок `- ` у першій колонці; підзадача — `- name:`/`- block:`
+# з відступом. become/become_user підзадачі перекривають батьківські; батьківські
+# зараховуються, лише якщо стоять ПЕРЕД підзадачами. Безіменних задач тут не шукаємо —
+# їх не пускає ansible-lint у CI (`name[missing]`). Межа: перевірка текстова — форма,
+# якої вона не знає (чужа колекція, flow-стиль `file: {path: …}`, шлях через set_fact чи
+# змінні play), пройде.
+# Вмикається на справжній ролі (defaults має a8_agent_home), як інваріант 20: синтетичні
+# дерева інших інваріантів не несуть ні play з environment, ні справжніх задач.
+if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_agent_home:' "$DEFAULTS_Y"; then
+AGENT_VARS_RE='a8_(repo_dir|worktrees_dir|logs_dir|queue_dir|container_home|agy_config_dir|claude_token_file|kill_switch_path)'
+while IFS= read -r -d '' tf; do
+  while IFS= read -r v; do
+    [[ -n "$v" ]] && violations+=("${tf#"$ROLE"/}:$v")
+  done < <(strip_comments "$tf" | awk -F'\t' -v vars="$AGENT_VARS_RE" '
+    function is_false(x) { x = tolower(x); return x ~ /become:[ \t]*["\047]?(false|no)["\047]?[ \t]*$/ }
+    function is_true(x) { x = tolower(x); return x ~ /become:[ \t]*["\047]?(true|yes)["\047]?[ \t]*$/ }
+    function eff_set() { return cset ? 1 : pset }
+    function eff_agent() { return cset ? cagent : pagent }
+    function eff_nonroot() { return cset ? cnonroot : pnonroot }
+    function eff_false() { return cbset ? cbfalse : pbfalse }
+    # Судимо саме root: задача від іншого непривілейованого користувача (orchestrator)
+    # за симлінком агента не дістане більше, ніж має сама.
+    function eff_root() { return !(eff_set() && eff_nonroot()) || eff_false() }
+    function flush(   w) {
+      if (!start) return
+      w = start ": «" name "» — "
+      if ((mod == "copy" || mod == "template" || mod == "unarchive" || mod == "script") && eff_set() && eff_nonroot())
+        print w mod " з непривілейованим become_user — на A8 без ACL Ansible файл не передасть (інваріант 22)"
+      if (refs) {
+        if (mod == "copy" || mod == "template" || mod == "unarchive" || mod == "synchronize")
+          print w mod " у теку agent — файл має писати сам agent (інваріант 22)"
+        else if ((must[mod] || trust) && eff_root())
+          print w mod (trust ? " (помічник довіри)" : "") " у теці agent не від agent (become_user a8_agent_user) — інваріант 22"
+        else if (mod == "file" && !stateabsent && !nofollow)
+          print w "file у теці agent не з state: absent і без follow: false — інваріант 22"
+        else if (mod == "stat" && eff_root() && !nochecksum)
+          print w "stat у теці agent від root з контрольною сумою — від agent або get_checksum: false (інваріант 22)"
+        else if (cmdmod && !trust && eff_root() && !sudoagent)
+          print w cmdmod " у теці agent не від agent і без sudo -u агента в команді — інваріант 22"
+      }
+      start = 0; refs = 0; mod = ""; trust = 0; cset = 0; cagent = 0; cnonroot = 0
+      cbset = 0; cbfalse = 0; stateabsent = 0; nofollow = 0; name = ""; nochecksum = 0; cmdmod = ""; sudoagent = 0
+      argst = 0
+    }
+    function setuser(l, child,   agent, nonroot) {
+      agent = (l ~ /become_user:[ \t]*["\047]?(\{\{-? ?a8_agent_user ?-?\}\}|agent)["\047]?[ \t]*$/)
+      nonroot = (l !~ /become_user:[ \t]*["\047]?root["\047]?[ \t]*$/)
+      if (child) { cset = 1; cagent = agent; cnonroot = nonroot }
+      else { pset = 1; pagent = agent; pnonroot = nonroot }
+    }
+    function scan_refs(l,   t) {
+      if (l ~ vars || l ~ /\/home\/agent\// || l ~ /~agent/) refs = 1
+      if (l ~ /a8_agent_home/) {
+        t = l; gsub(/\{\{-? ?a8_agent_home ?-?\}\}["\047]?[ \t]*$/, "", t)
+        if (t ~ /a8_agent_home/) refs = 1
+      }
+      if (l ~ /^[ \t]+user:[ \t]*["\047]?(\{\{-? ?a8_agent_user ?-?\}\}|agent)["\047]?[ \t]*$/) refs = 1
+    }
+    BEGIN {
+      split("file lineinfile blockinfile replace ini_file authorized_key get_url slurp fetch assemble acl find", a, " ")
+      for (k in a) must[a[k]] = 1
+    }
+    { l = $2 }
+    l ~ /^    +block:[ \t]*$/ || l ~ /^[ \t]+- block:/ { print $1 ": «" name "» — вкладений block: — become вкладених блоків інваріант 22 не розбирає"; }
+    l ~ /^- / {
+      flush(); pset = 0; pagent = 0; pnonroot = 0; pbfalse = 0; top = 1; hadkids = 0; latewarned = 0; inblock = 0; start = $1
+      name = l; sub(/^- (name:[ \t]*)?/, "", name); pname = name; next
+    }
+    l ~ /^  (block|rescue|always):[ \t]*$/ { inblock = 1 }
+    inblock && l ~ /^    - (name|block):/ {
+      flush(); top = 0; hadkids = 1; start = $1; name = l; sub(/^[ \t]+- (name:[ \t]*)?/, "", name); next
+    }
+    # Ключ задачі верхнього рівня ПІСЛЯ підзадач: підзадачі вже скінчились — закриваємо
+    # останню, і цей ключ на них не діє (безпечний бік).
+    !top && l ~ /^  [A-Za-z_]/ { flush(); top = 1 }
+    hadkids && !latewarned && l ~ /^  become(_user)?:/ { latewarned = 1; print $1 ": «" pname "» — become/become_user задачі з блоком після підзадач — перенесіть перед block: (інваріант 22)" }
+    l ~ /^  become_user:/ { setuser(l, 0); next }
+    l ~ /^  become:/ { if (is_false(l)) pbfalse = 1; next }
+    !start { next }
+    l ~ /^    +become_user:/ { setuser(l, 1) }
+    l ~ /^    +become:/ { cbset = 1; cbfalse = is_false(l) }
+    l ~ /^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?(file|copy|template|lineinfile|blockinfile|replace|ini_file|authorized_key|get_url|slurp|fetch|assemble|acl|unarchive|script|synchronize|stat|find):[ \t]*([a-z_]+=.*)?$/ {
+      m = l; sub(/^[ \t]+((ansible\.(builtin|posix)|community\.general)\.)?/, "", m); sub(/:.*/, "", m); mod = m }
+    l ~ /^[ \t]+(ansible\.builtin\.)?(command|shell|raw):/ { cmdmod = l; sub(/^[ \t]+(ansible\.builtin\.)?/, "", cmdmod); sub(/:.*/, "", cmdmod) }
+    # sudo/runuser -u агента — лише ПЕРШИМ словом команди і без розділювачів оболонки
+    # (`a && sudo -u agent b` інакше виправдав би root-`a`), рецензія Hydrogen на daa2810.
+    l ~ /^[ \t]+((ansible\.builtin\.)?(command|shell|raw)|cmd):[ \t]*[">|-]*[ \t]*["\047]?(sudo|runuser)([ \t]+-[a-zA-Z]+)*[ \t]+-u[ \t]+["\047]?(\{\{ ?a8_agent_user ?\}\}|agent)["\047]?([ \t]|$)/ && l !~ /(;|&&|\|\||\||`|\$\()/ { sudoagent = 1 }
+    l ~ /^[ \t]+argv:[ \t]*\[[ \t]*["\047]?(sudo|runuser)["\047]?[ \t]*,([ \t]*["\047]?-[a-zA-Z]+["\047]?[ \t]*,)*[ \t]*["\047]?-u["\047]?[ \t]*,[ \t]*["\047]?(\{\{ ?a8_agent_user ?\}\}|agent)["\047]?[ \t]*[,\]]/ { sudoagent = 1 }
+    # argv списком: ПЕРШИЙ елемент — sudo/runuser, далі лише прапорці, далі -u, далі агент.
+    l ~ /^[ \t]+argv:[ \t]*$/ { argst = 1; next }
+    argst && l ~ /^[ \t]+- / {
+      it = l; sub(/^[ \t]+- [ \t]*/, "", it); gsub(/^["\047]|["\047][ \t]*$/, "", it)
+      if (argst == 1) argst = (it == "sudo" || it == "runuser") ? 2 : -1
+      else if (argst == 2) argst = (it == "-u") ? 3 : (it ~ /^-[a-zA-Z]+$/ ? 2 : -1)
+      else if (argst == 3) { if (it ~ /^\{\{ ?a8_agent_user ?\}\}$/ || it == "agent") sudoagent = 1; argst = -1 }
+    }
+    tolower(l) ~ /get_checksum=["\047]?(false|no)["\047]?([ \t]|$)/ { nochecksum = 1 }
+    tolower(l) ~ /^[ \t]+get_checksum:[ \t]*["\047]?(false|no)["\047]?[ \t]*$/ { nochecksum = 1 }
+    l ~ /\/usr\/local\/bin\/a8-(orch-)?trust/ && l !~ /^[ \t]+dest:/ { trust = 1 }
+    { scan_refs(l) }
+    l ~ /^[ \t]+state:[ \t]*["\047]?absent["\047]?[ \t]*$/ { stateabsent = 1 }
+    tolower(l) ~ /^[ \t]+follow:[ \t]*["\047]?(false|no)["\047]?[ \t]*$/ { nofollow = 1 }
+    END { flush() }')
+done < <(find "$ROLE/tasks" "$ROLE/handlers" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null | sort -z)
+# PYTHONNOUSERSITE — саме в `environment:` на рівні play (2 пробіли), будь-які лапки.
+if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! strip_comments "$ROOT/infra/ansible/a8.yml" | cut -f2- | awk '
+    /^  environment:[ \t]*$/ { env = 1; next }
+    env && /^    PYTHONNOUSERSITE:[ \t]*["\047]?1["\047]?[ \t]*$/ { ok = 1 }
+    /^  [^ ]/ || /^- / { env = 0 }
+    END { exit ok ? 0 : 1 }'; then
+  violations+=("infra/ansible/a8.yml: play без environment PYTHONNOUSERSITE: \"1\" — модулі від agent виконають ~agent/.local/…/usercustomize.py (інваріант 22)")
+fi
+fi
+
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "::error::Інваріанти ролі A8 порушено (${#violations[@]}):" >&2
   for v in "${violations[@]}"; do
@@ -1473,4 +1610,5 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home)"
+echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent"
+
