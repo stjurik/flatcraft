@@ -20,10 +20,13 @@ SCRIPT="${GUARD_UNDER_TEST:-$HERE/guard-destructive.sh}"
 fail=0
 # Тека тесту — поза /tmp: хук дозволяє `enqueue < /tmp/…`, і корінь /tmp перекрив би перевірки
 # ~/hart і `..` (мутанти #351 виживали саме через це).
-T="$(mktemp -d "$HOME/.guard-test.XXXXXX")"
+# Тека тесту — лише свіжа з mktemp. Без неї `T` порожнє, `cd ""` лишає тест у теці виклику, і
+# прибирання наприкінці стерло б її (так сталося 09.12 у хмарній сесії з неіснуючим HOME).
+T="$(mktemp -d "$HOME/.guard-test.XXXXXX")" || { echo "✗ не вдалося створити тимчасову теку в HOME=$HOME" >&2; exit 2; }
+[[ -n "$T" && -d "$T" && "$T" == "$HOME"/.guard-test.* ]] || { echo "✗ тимчасова тека «$T» — не з mktemp" >&2; exit 2; }
 M=""
 trap 'rm -rf "$T" ${M:+"$M"}' EXIT
-T="$(cd "$T" && pwd -P)"
+T="$(cd "$T" && pwd -P)" || exit 2
 mkdir -p "$T/hart/docs" "$T/hart-wt/tmp-x/docs" "$T/hart-wt/feat-y/docs" "$T/scratch/out"
 touch "$T/hart/x" "$T/hart-wt/tmp-x/x" "$T/hart-wt/feat-y/x"
 HART="$T/hart" TMPWT="$T/hart-wt/tmp-x" PERM="$T/hart-wt/feat-y" SCRATCH="$T/scratch"
@@ -112,11 +115,13 @@ expect блок "$TMPWT" 'git worktree remove ../feat-y'
 expect пропуск "$HART" 'git worktree remove ~/hart-wt/tmp-x'
 expect пропуск "$TMPWT" 'git worktree remove ~/hart-wt/tmp-x'
 # Форма прибирання з orchestrator-autonomy.md §6 — проходить; з перенаправленням хук бере число
-# дескриптора за шлях і блокує (хибний блок від #218, хук заморожено — hart-inbox #34). Якщо
-# розбір колись виправлять, другий рядок має стати «пропуск», а документ — оновитись.
+# дескриптора за окремий відносний аргумент (механізм #218: відносний аргумент `worktree remove` —
+# невизначена ціль) і блокує — хибний блок, хук заморожено (hart-inbox #34). Тека виклику —
+# тимчасове дерево: там `2` від теки виклику не захищене, тож блок доводить саме механізм #218.
+# Якщо розбір колись виправлять, останні два рядки мають стати «пропуск», а документ — оновитись.
 expect пропуск "$HART" 'git -C ~/hart worktree remove --force ~/hart-wt/tmp-x'
-expect пропуск "$HART" 'git -C ~/hart worktree prune'
-expect блок "$HART" 'git -C ~/hart worktree remove --force ~/hart-wt/tmp-x 2>&1'
+expect блок "$TMPWT" 'git worktree remove --force ~/hart-wt/tmp-x 2>&1'
+expect блок "$TMPWT" 'git worktree remove --force ~/hart-wt/tmp-x 2>/dev/null'
 
 # ─── 4. Ціль задано в самій команді: cwd нейтральний (scratch) ─────────────
 # Ці рядки читає й probe-profile-rules.sh: там HOME справжній, тож `~/hart` — це
@@ -466,7 +471,7 @@ mutant '\\+перенос і після парного \\ (#351, п.11)' 'CONT =
 mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
-  M="$(mktemp -d)"
+  M="$(mktemp -d)" || exit 2
   src="$(<"$SCRIPT")"
   for i in "${!mutant_names[@]}"; do
     from="${mutant_from[$i]}" m="$src"
