@@ -29,8 +29,9 @@
   ресурсу не доходять).
 - Токен — у заголовку, який curl читає з memfd (`--header @/dev/fd/N`), тіло — зі stdin:
   ні токена, ні тексту моделі в argv (`ps`). `curl -q`: ~/.curlrc не читається.
-- Пагінація: усі сторінки за `Link: rel="next"` (лише https://api.github.com/repos/stjurik/…
-  — токен на інший хост не піде); понад 1000 елементів — помилка, а не обрізання.
+- Пагінація: усі сторінки за `Link: rel="next"` (лише https://api.github.com/repos/stjurik/<той
+  самий репозиторій>/ — токен на інший хост не піде); понад 1000 елементів, понад 11 сторінок
+  чи повтор адреси — помилка, а не обрізання й не вічний цикл.
 - ready/draft — у REST їх немає, лише GraphQL: два ФІКСОВАНІ запити, модель дає тільки n.
 - Усі дочірні процеси — з чистим середовищем (PATH, LANG, HOME з passwd).
 
@@ -51,6 +52,9 @@ OWNER = "stjurik"
 API = "https://api.github.com"
 REPOS = ("flatcraft", "hart-inbox")
 MAX_ITEMS = 1000
+# Сторінок — не більше, ніж треба на MAX_ITEMS по 100, плюс одна: порожні сторінки з
+# rel="next" не крутять цикл вічно.
+MAX_PAGES = MAX_ITEMS // 100 + 1
 NUM = re.compile(r"[1-9][0-9]{0,6}\Z")
 ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -90,6 +94,21 @@ class ApiError(Exception):
     """GitHub відповів не так — код 1."""
 
 
+def printable(s: object, n: int = 200) -> str:
+    """Чужий текст у stderr — лише друковані символи (\\r, ESC не керують журналом)."""
+    return "".join(c if c.isprintable() else " " for c in str(s)[:n])
+
+
+def http_error(code: int, doc: object) -> ApiError:
+    msg = doc.get("message", "") if isinstance(doc, dict) else ""
+    return ApiError(f"HTTP {code}" + (f": {printable(msg)}" if msg else ""))
+
+
+def obj(x: object) -> dict:
+    """Поле відповіді, яке мусить бути об'єктом; інакше — порожній (далі — ApiError, не traceback)."""
+    return x if isinstance(x, dict) else {}
+
+
 def refuse(why: str) -> None:
     raise Refused(why)
 
@@ -102,13 +121,16 @@ _tokens: dict[str, str] = {}
 def token(repo: str) -> str:
     """Токен на один репозиторій; карбується на виклик дверей, не зберігається."""
     if repo not in _tokens:
-        r = subprocess.run(
-            [os.path.join(LIBEXEC, "gh-app-token.sh"), repo],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            env=CLEAN_ENV,
-            check=False,
-        )
+        try:
+            r = subprocess.run(
+                [os.path.join(LIBEXEC, "gh-app-token.sh"), repo],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                env=CLEAN_ENV,
+                check=False,
+            )
+        except OSError:
+            raise ApiError("gh-app-token.sh не запустився") from None
         t = r.stdout.decode("ascii", "replace").strip()
         if r.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", t):
             raise ApiError(f"токен App не викарбувано (код {r.returncode})")
@@ -125,7 +147,7 @@ def call(method: str, url: str, repo: str, body: object = None) -> tuple[int, ob
         os.write(hfd, f"Authorization: Bearer {token(repo)}\n".encode())
         os.lseek(hfd, 0, os.SEEK_SET)
         cmd = [
-            CURL, "-q", "-sS", "--proto", "=https", "--max-time", "60", "-X", method,
+            CURL, "-q", "-sS", "-g", "--proto", "=https", "--max-time", "60", "-X", method,
             "-H", "Accept: application/vnd.github+json",
             "-H", "X-GitHub-Api-Version: 2022-11-28",
             "--header", f"@/dev/fd/{hfd}",
@@ -157,8 +179,7 @@ def call(method: str, url: str, repo: str, body: object = None) -> tuple[int, ob
 def expect(method: str, path: str, repo: str, ok: tuple[int, ...], body: object = None) -> object:
     code, doc, _ = call(method, API + path, repo, body)
     if code not in ok:
-        msg = doc.get("message", "") if isinstance(doc, dict) else ""
-        raise ApiError(f"HTTP {code}" + (f": {str(msg)[:200]}" if msg else ""))
+        raise http_error(code, doc)
     return doc
 
 
@@ -171,14 +192,17 @@ def next_link(link: str) -> str | None:
 
 
 def paginate(path: str, repo: str, key: str | None = None) -> list:
-    """Усі сторінки; наступна — лише в межах репозиторіїв stjurik на api.github.com."""
+    """Усі сторінки; наступна — лише в межах того самого репозиторію на api.github.com."""
     items: list = []
     url: str | None = API + path
+    seen: set[str] = set()
     while url:
+        if url in seen or len(seen) >= MAX_PAGES:
+            raise ApiError("пагінація зациклилась чи понад межу сторінок")
+        seen.add(url)
         code, doc, link = call("GET", url, repo)
         if code != 200:
-            msg = doc.get("message", "") if isinstance(doc, dict) else ""
-            raise ApiError(f"HTTP {code}" + (f": {str(msg)[:200]}" if msg else ""))
+            raise http_error(code, doc)
         page = doc.get(key) if (key and isinstance(doc, dict)) else doc
         if not isinstance(page, list):
             raise ApiError("сторінка — не список")
@@ -186,8 +210,8 @@ def paginate(path: str, repo: str, key: str | None = None) -> list:
         if len(items) > MAX_ITEMS:
             raise ApiError(f"понад {MAX_ITEMS} елементів — не обрізаю мовчки")
         url = next_link(link)
-        if url is not None and not url.startswith(f"{API}/repos/{OWNER}/"):
-            raise ApiError("наступна сторінка поза api.github.com/repos/stjurik")
+        if url is not None and not url.startswith(f"{API}/repos/{OWNER}/{repo}/"):
+            raise ApiError("наступна сторінка поза цим репозиторієм на api.github.com")
     return items
 
 
@@ -240,8 +264,8 @@ def load_labels() -> dict[str, set[str]]:
                 repo, sep, name = line.partition("\t")
                 if sep and repo in allowed and name and not re.search(r"\s", name):
                     allowed[repo].add(name)
-    except OSError:
-        refuse("немає списку міток у libexec")
+    except (OSError, UnicodeDecodeError):
+        refuse("список міток у libexec не прочитано")
     return allowed
 
 
@@ -293,7 +317,7 @@ def v_update_branch(args: list[str]) -> object:
     if len(args) != 1:
         refuse("update-branch <n>")
     n = arg_num(args[0])
-    head = (get_pr(n).get("head") or {}).get("sha", "")
+    head = obj(get_pr(n).get("head")).get("sha", "")
     if not SHA.match(str(head)):
         raise ApiError("голова PR — не sha")
     # expected_head_sha: якщо голова змінилась між читанням і PUT, GitHub відмовить.
@@ -376,7 +400,7 @@ def v_pr(args: list[str]) -> object:
         refuse("pr <n>")
     n = arg_num(args[0])
     pr = get_pr(n)
-    head = str((pr.get("head") or {}).get("sha", ""))
+    head = str(obj(pr.get("head")).get("sha", ""))
     if not SHA.match(head):
         raise ApiError("голова PR — не sha")
     rp = repo_path("flatcraft")
@@ -390,7 +414,7 @@ def v_pr(args: list[str]) -> object:
         "state": pr.get("state"),
         "merged": pr.get("merged"),
         "author": login(pr.get("user")),
-        "base": (pr.get("base") or {}).get("ref"),
+        "base": obj(pr.get("base")).get("ref"),
         "statuses": [
             {"context": s.get("context"), "state": s.get("state"), "creator": login(s.get("creator"))}
             for s in statuses
@@ -398,7 +422,7 @@ def v_pr(args: list[str]) -> object:
         ],
         "checks": [
             {"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"),
-             "app": (c.get("app") or {}).get("slug")}  # fmt: skip
+             "app": obj(c.get("app")).get("slug")}  # fmt: skip
             for c in checks
             if isinstance(c, dict)
         ],
