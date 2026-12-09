@@ -21,9 +21,11 @@ export LC_ALL=C
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/gh-app-token.sh
-UNDER=${GH_APP_TOKEN_UNDER_TEST:-$SRC}
-ROOT=$(mktemp -d)
+# Шов GH_APP_DIR діє лише в копії з /tmp/ — тож і набір ганяє копію звідти.
+ROOT=$(mktemp -d /tmp/gh-app-token-test.XXXXXX)
 trap 'rm -rf "$ROOT"' EXIT
+UNDER=$ROOT/gh-app-token.sh
+cp "${GH_APP_TOKEN_UNDER_TEST:-$SRC}" "$UNDER"
 fail=0
 say() { [[ -n "${QUIET:-}" ]] || echo "$@"; }
 ok() { say "✓ $1"; }
@@ -52,6 +54,7 @@ cat >"$BIN/curl" <<'STUB'
 # Записує argv (по одному на рядок), stdin, тіло (--data-binary) і віддає
 # відповідь за STUB_MODE.
 : >"$STUB_LOG/argv"
+env >"$STUB_LOG/env"
 for a in "$@"; do printf '%s\n' "$a" >>"$STUB_LOG/argv"; done
 cat >"$STUB_LOG/stdin"
 prev=""
@@ -61,6 +64,7 @@ for a in "$@"; do
 done
 case "${STUB_MODE:-ok}" in
   ok) printf '{"token":"%s","expires_at":"2026-12-09T13:00:00Z"}\n201' "$STUB_TOKEN" ;;
+  ctrl) printf '{"message":"bad\\r\\u001b[31mred"}\n401' ;;
   denied) printf '{"message":"A JSON web token could not be decoded","secret_field":"BODYLEAK"}\n401' ;;
   notoken) printf '{"expires_at":"2026-12-09T13:00:00Z"}\n201' ;;
   token-but-500) printf '{"token":"%s","message":"oops"}\n500' "$STUB_TOKEN" ;;
@@ -140,6 +144,17 @@ if grep -qx 'https://api.github.com/app/installations/9876543/access_tokens' "$L
 else
   bad "адреса чи --proto не ті: $(tr '\n' ' ' <"$LOG/argv")"
 fi
+if grep -qx -- '-X' "$LOG/argv" && grep -qx POST "$LOG/argv" &&
+  grep -qx 'Content-Type: application/json' "$LOG/argv"; then
+  ok "POST з Content-Type: application/json"
+else
+  bad "метод чи Content-Type: $(tr '\n' ' ' <"$LOG/argv")"
+fi
+if ! grep -qF -- "$s" "$LOG/env" && ! grep -qF -- "$KEYMARK" "$LOG/env" && ! grep -q 'Bearer' "$LOG/env"; then
+  ok "JWT і ключ не в середовищі curl"
+else
+  bad "секрет у середовищі curl"
+fi
 if [[ "$(cat "$LOG/body" 2>/dev/null)" == '{"repositories":["flatcraft"]}' ]]; then
   ok "тіло запиту — токен лише на flatcraft"
 else
@@ -198,6 +213,9 @@ mv "$ROOT/real-key.pem" "$APPDIR/private-key.pem"
 ln -s "$APPDIR" "$ROOT/applink"
 refuse "тека — симлінк" 2 GH_APP_DIR="$ROOT/applink" -- flatcraft
 grep -q 'симлінк' "$ROOT/err" && ok "діагноз — «симлінк»" || bad "тека-симлінк: діагноз $(cat "$ROOT/err")"
+refuse "тека — симлінк з кінцевим /" 2 GH_APP_DIR="$ROOT/applink/" -- flatcraft
+grep -q 'симлінк' "$ROOT/err" && ok "діагноз — «симлінк» (кінцевий / не розіменовує)" || bad "applink/: діагноз $(cat "$ROOT/err")"
+refuse "тека — симлінк з //" 2 GH_APP_DIR="$ROOT/applink//" -- flatcraft
 mkdir -m 700 "$ROOT/nokey"
 refuse "ключа немає" 2 GH_APP_DIR="$ROOT/nokey" -- flatcraft
 
@@ -209,7 +227,15 @@ else
   say "· ключ чужого власника — пропущено (потрібен root для chown)"
 fi
 
+cp "$APPDIR/private-key.pem" "$ROOT/key.bak"
+printf -- '-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n' >"$APPDIR/private-key.pem"
+refuse "ключ пошкоджений" 2 -- flatcraft
+grep -q 'підпис JWT не вдався' "$ROOT/err" && ok "діагноз — «підпис JWT не вдався»" || bad "пошкоджений ключ: $(cat "$ROOT/err")"
+cp "$ROOT/key.bak" "$APPDIR/private-key.pem"
+
 cp "$APPDIR/app-id" "$ROOT/app-id.bak"
+printf '424242\n1\n' >"$APPDIR/app-id"
+refuse "app-id у два рядки" 2 -- flatcraft
 printf '42a\n' >"$APPDIR/app-id"
 refuse "app-id не число" 2 -- flatcraft
 printf '1,"x":"y\n' >"$APPDIR/app-id"
@@ -220,6 +246,24 @@ refuse "installation-id немає" 2 -- flatcraft
 printf '1/../../x\n' >"$APPDIR/installation-id"
 refuse "installation-id зі шляхом" 2 -- flatcraft
 mv "$ROOT/inst.bak" "$APPDIR/installation-id"
+
+# Поза /tmp/ шва немає: GH_APP_DIR ігнорується, береться тека з passwd.
+OUT_DIR=$(mktemp -d /var/tmp/gh-app-token-test.XXXXXX)
+cp "$UNDER" "$OUT_DIR/gh-app-token.sh"
+rm -rf "$LOG"
+mkdir "$LOG"
+rc=0
+env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" HOME="$APPDIR" \
+  bash "$OUT_DIR/gh-app-token.sh" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+rm -rf "$OUT_DIR"
+home_pw=$(getent passwd "$(id -u)" | cut -d: -f6)
+if ((rc == 2)) && ! curl_called && grep -qF "$home_pw/.config/hart-app" "$ROOT/err" && ! grep -qF "$APPDIR" "$ROOT/err"; then
+  ok "поза /tmp/ GH_APP_DIR і \$HOME ігноруються — тека з passwd"
+elif ((rc == 0)); then
+  bad "поза /tmp/ взято GH_APP_DIR (rc=0)"
+else
+  bad "поза /tmp/: rc=$rc $(cat "$ROOT/err")"
+fi
 
 # Термінал: токен у термінал не друкується.
 rm -rf "$LOG"
@@ -241,6 +285,13 @@ if ((rc == 3)) && [[ ! -s "$ROOT/out" ]] && grep -q 'HTTP 401' "$ROOT/err" &&
   ok "401 → 3, у stderr лише код і message, решта тіла — ні"
 else
   bad "401: rc=$rc err=$(cat "$ROOT/err")"
+fi
+rc=0
+run STUB_MODE=ctrl -- flatcraft || rc=$?
+if ((rc == 3)) && ! grep -q $'\r' "$ROOT/err" && ! grep -q $'\e' "$ROOT/err" && grep -q 'red' "$ROOT/err"; then
+  ok "керівні символи з message (\\r, ESC) не потрапляють у stderr"
+else
+  bad "керівні символи: rc=$rc $(od -c "$ROOT/err" | head -3)"
 fi
 rc=0
 run STUB_MODE=notoken -- flatcraft || rc=$?
@@ -290,6 +341,12 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "токен віддано і без 201" 's/\[\[ "\$code" != 201 \|\| -z "\$token" \]\]/[[ -z "\$token" ]]/'
   mutate "id без перевірки на цифри" 's/\[\[ "\$v" =~ \^\[0-9\]\{1,12\}\$ \]\]/true/'
   mutate "лише https знято" "s/--proto '=https' //"
+  mutate "шов GH_APP_DIR і поза /tmp" 's/\[\[ "\$self" == \/tmp\/\* && -n/[[ -n/'
+  mutate "кінцевий / не знято" 's/while \[\[ "\$DIR" == \*\/ && "\$DIR" != \/ \]\]; do DIR=\$\{DIR%\/\}; done\n//'
+  mutate "збій openssl — код 1" 's/ \|\|\n  die 2 "підпис JWT не вдався \(ключ пошкоджений чи не RSA\)"//'
+  mutate "без Content-Type" "s/  -H 'Content-Type: application\/json' \\\\\n//"
+  mutate "id — лише перший рядок" 's/v=\$\(head -c 64 -- "\$DIR\/\$1"\) \|\| die 2 "\$DIR\/\$1 — не читається"/IFS= read -r v <"\$DIR\/\$1" || true/'
+  mutate "керівні символи в message" 's/"".join\(c if c.isprintable\(\) else " " for c in str\(m\)\[:200\]\)/str(m)[:200].replace("\\n", " ")/'
 fi
 
 if ((fail)); then

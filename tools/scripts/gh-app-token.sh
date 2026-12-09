@@ -25,8 +25,10 @@
 #   якщо воно є (у помилках GitHub токена немає, але тіло — чужі дані).
 #
 # Налаштування (не секрети, hart-inbox #30, розділ A): у теці
-# ${GH_APP_DIR:-$HOME/.config/hart-app} лежать private-key.pem, app-id,
-# installation-id (лише цифри). $HOME береться з passwd, а не з середовища.
+# <домашня з passwd>/.config/hart-app лежать private-key.pem, app-id,
+# installation-id (лише цифри, один рядок). $HOME середовища не читається.
+# Шов GH_APP_DIR для тесту діє, лише коли скрипт лежить у /tmp/ (fail closed,
+# як у дверях orch-*: копія в libexec шва не має).
 #
 # Коди виходу: 0 — токен у stdout; 2 — використання/налаштування; 3 — GitHub
 # відмовив або відповідь без токена.
@@ -48,9 +50,13 @@ case "$1" in
 esac
 [[ -t 1 ]] && die 2 "stdout — термінал; токен віддаю лише в канал чи файл"
 
-home=$(getent passwd "$(id -u)" | cut -d: -f6)
+home=$(getent passwd "$(id -u)" | cut -d: -f6) || die 2 "немає запису в passwd"
 [[ -n "$home" ]] || die 2 "немає домашньої теки в passwd"
-DIR=${GH_APP_DIR:-$home/.config/hart-app}
+DIR=$home/.config/hart-app
+self=$(realpath -- "$0") || die 2 "не знаю, де лежу"
+[[ "$self" == /tmp/* && -n "${GH_APP_DIR:-}" ]] && DIR=$GH_APP_DIR
+# Кінцевий «/» розіменував би симлінк у перевірках нижче — знімаємо.
+while [[ "$DIR" == */ && "$DIR" != / ]]; do DIR=${DIR%/}; done
 KEY=$DIR/private-key.pem
 uid=$(id -u)
 
@@ -59,18 +65,19 @@ uid=$(id -u)
 check_private() { # check_private <шлях> <вид: -d|-f>
   [[ ! -L "$1" ]] || die 2 "$1 — симлінк"
   test "$2" "$1" || die 2 "$1 — немає або не той тип"
-  local o m
-  read -r o m < <(stat -c '%u %a' -- "$1")
+  local o m om
+  om=$(stat -c '%u %a' -- "$1") || die 2 "$1 — stat не вдався"
+  read -r o m <<<"$om"
   [[ "$o" == "$uid" ]] || die 2 "$1 — власник не я"
   (((8#$m & 8#077) == 0)) || die 2 "$1 — права $m, потрібно без групи й інших"
 }
 check_private "$DIR" -d
 check_private "$KEY" -f
 
-read_id() { # read_id <файл> — лише цифри, інакше відмова
+read_id() { # read_id <файл> — увесь файл: один рядок цифр, інакше відмова
   local v=""
   [[ -f "$DIR/$1" && ! -L "$DIR/$1" ]] || die 2 "$DIR/$1 — немає"
-  IFS= read -r v <"$DIR/$1" || true
+  v=$(head -c 64 -- "$DIR/$1") || die 2 "$DIR/$1 — не читається"
   [[ "$v" =~ ^[0-9]{1,12}$ ]] || die 2 "$DIR/$1 — не число"
   printf '%s' "$v"
 }
@@ -84,19 +91,22 @@ b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now=$(date +%s)
 header=$(printf '%s' '{"alg":"RS256","typ":"JWT"}' | b64url)
 payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' "$((now - 60))" "$((now + 540))" "$APP_ID" | b64url)
-sig=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign "$KEY" -binary | b64url)
+sig=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign "$KEY" -binary 2>/dev/null | b64url) ||
+  die 2 "підпис JWT не вдався (ключ пошкоджений чи не RSA)"
 [[ -n "$sig" ]] || die 2 "підпис JWT не вдався"
 jwt="$header.$payload.$sig"
 
 body=$(printf '{"repositories":["%s"]}' "$REPO")
 resp=$(printf 'Authorization: Bearer %s\n' "$jwt" | curl -q -sS --proto '=https' --max-time 30 \
   -X POST -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+  -H 'Content-Type: application/json' \
   --header @- --data-binary "$body" -w '\n%{http_code}' \
   "$API/app/installations/$INST_ID/access_tokens") || die 3 "curl не зміг (мережа чи TLS)"
 unset jwt sig
 
 code=${resp##*$'\n'}
 json=${resp%$'\n'*}
+unset resp
 # Розбір JSON — python3 (є на A8: ним ходить ansible), без нових залежностей.
 # -I: не читати теку скрипта, PYTHON* і user site — розбір чужих даних.
 token=$(printf '%s' "$json" | python3 -I -c '
@@ -119,7 +129,8 @@ try:
     m = json.load(sys.stdin).get("message", "")
 except Exception:
     m = ""
-print(str(m)[:200].replace("\n", " "))
+# Лише друковані символи: \r чи ESC з чужого поля не керують терміналом журналу.
+print("".join(c if c.isprintable() else " " for c in str(m)[:200]))
 ' 2>/dev/null) || msg=""
   die 3 "GitHub не видав токен (HTTP $code)${msg:+: $msg}"
 fi
