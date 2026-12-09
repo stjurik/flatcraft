@@ -98,6 +98,9 @@ assert_exit "tools/agy/executor-permissions.json (шаблон профілю в
 assert_exit "tools/agy/permissions.json (профіль рецензента) → 1" 1 "tools/agy/permissions.json"
 assert_exit "новий файл у tools/agy/ → 1" 1 "tools/agy/new-profile.json"
 assert_exit "tools/agy лише як префікс назви (tools/agyx.md) → 0" 0 "tools/agyx.md"
+assert_exit "gh-app-token.sh (карбування токена App) → 1" 1 "tools/scripts/gh-app-token.sh"
+assert_exit "gh-app-token.test.sh (його оракул) → 1" 1 "tools/scripts/gh-app-token.test.sh"
+assert_exit "gh-app-token лише як частина назви (tools/scripts/x-gh-app-token.sh) → 0" 0 "tools/scripts/x-gh-app-token.sh"
 
 if [[ "$fail" -eq 1 ]]; then
   echo "FAIL"
