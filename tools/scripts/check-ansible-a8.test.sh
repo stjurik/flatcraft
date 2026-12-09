@@ -2320,8 +2320,18 @@ add22 "script від agent" '- name: Lab script
     cmd: x.sh
   become: true
   become_user: "{{ a8_agent_user }}"' "Lab script"
-add22 "a8-orch-trust від root у теці agent" '- name: Lab orch trust
-  ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_repo_dir }}"' "Lab orch trust"
+# Тут законно спрацьовують і інваріант 21 (помічник оркестратора), і 22 — перевіряємо 22.
+python3 - "$mut/$TASKS_M" <<'PY2'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+a = "- name: Look up the agent user\n"
+assert s.count(a) == 1
+open(p, "w").write(s.replace(a, '- name: Lab orch trust\n  ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_repo_dir }}"\n\n' + a, 1))
+PY2
+assert_exit "22: a8-orch-trust від root у теці agent → 1" 1 "$mut"
+grep -qF "«Lab orch trust» —  (помічник довіри) у теці agent" "$tmproot/out" || { echo "✗ 22: a8-orch-trust — немає порушення 22"; fail=1; }
+cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
 add22 "authorized_key лише з user: agent" '- name: Lab ak user
   ansible.posix.authorized_key:
     user: "{{ a8_agent_user }}"
@@ -2466,6 +2476,19 @@ mut16 "22: PYTHONNOUSERSITE не в environment play" "infra/ansible/a8.yml" '  
 ' '  vars_extra:
     PYTHONNOUSERSITE: "1"
 ' 'play без environment PYTHONNOUSERSITE'
+add22 "vars: перевизначає a8_repo_dir для іншої теки — не згадка теки agent" '- name: Lab vars override
+  ansible.builtin.template:
+    src: x.j2
+    dest: /usr/local/bin/x
+  vars:
+    a8_agent_home: "{{ a8_orch_home }}"
+    a8_repo_dir: "{{ a8_orch_repo_dir }}"' ""
+add22 "vars: значення з теки agent — згадка" '- name: Lab vars agent value
+  ansible.builtin.template:
+    src: x.j2
+    dest: "{{ d }}/x"
+  vars:
+    d: "{{ a8_repo_dir }}"' "Lab vars agent value"
 # Хендлери ролі — теж перевіряються.
 mkdir -p "$mut/infra/ansible/roles/a8/handlers"
 cp "$mut/infra/ansible/roles/a8/handlers/main.yml" "$tmproot/handlers.bak" 2>/dev/null || : >"$tmproot/handlers.bak"

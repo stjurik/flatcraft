@@ -1536,10 +1536,13 @@ while IFS= read -r -d '' tf; do
       if (child) { cset = 1; cagent = agent; cnonroot = nonroot }
       else { pset = 1; pagent = agent; pnonroot = nonroot }
     }
-    function scan_refs(l,   t) {
-      if (l ~ vars || l ~ /\/home\/agent\// || l ~ /~agent/) refs = 1
-      if (l ~ /a8_agent_home/) {
-        t = l; gsub(/\{\{-? ?a8_agent_home ?-?\}\}["\047]?[ \t]*$/, "", t)
+    function scan_refs(l,   t, v) {
+      # Судимо ЗНАЧЕННЯ: ключ рядка (`a8_repo_dir: …` у vars:, що перевизначає змінну для
+      # іншої теки, як у шаблоні помічника для orchestrator) — не згадка теки agent.
+      v = l; sub(/^[ \t]+(- )?[A-Za-z_][A-Za-z0-9_]*:[ \t]*/, "", v)
+      if (v ~ vars || v ~ /\/home\/agent\// || v ~ /~agent/) refs = 1
+      if (v ~ /a8_agent_home/) {
+        t = v; gsub(/\{\{-? ?a8_agent_home ?-?\}\}["\047]?[ \t]*$/, "", t)
         if (t ~ /a8_agent_home/) refs = 1
       }
       if (l ~ /^[ \t]+user:[ \t]*["\047]?(\{\{-? ?a8_agent_user ?-?\}\}|agent)["\047]?[ \t]*$/) refs = 1
