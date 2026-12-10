@@ -297,6 +297,29 @@ else
   bad "поза /tmp/: rc=$rc $(cat "$ROOT/err")"
 fi
 
+# Код з libexec, запущений через `bash -c` з $0 у /tmp/, швів не вмикає.
+: >"$ROOT/fake-zero.sh" # існує — інакше realpath $0 і так нічого не дав би
+rm -rf "$LOG"
+mkdir "$LOG"
+rc=0
+env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" GH_APP_CURL="$BIN/curl" \
+  bash -c "$(cat "$UNDER")" "$ROOT/fake-zero.sh" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+if ((rc == 2)) && ! curl_called && ! grep -qF "$APPDIR" "$ROOT/err"; then
+  ok "bash -c з \$0 у /tmp/ — шви вимкнено (GH_APP_DIR, GH_APP_CURL проігноровано)"
+else
+  bad "bash -c: rc=$rc $(cat "$ROOT/err")"
+fi
+
+# Вороже середовище: BASH_ENV, функція-двійник curl, SSL_CERT_FILE — не діють.
+printf 'echo BASH_ENV-RAN >>"%s/bash-env"\n' "$ROOT" >"$ROOT/bash-env.sh"
+rc=0
+run BASH_ENV="$ROOT/bash-env.sh" SSL_CERT_FILE="$ROOT/evil.pem" OPENSSL_CONF="$ROOT/evil.cnf" -- flatcraft || rc=$?
+if ((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$TOKEN" ]] && ! grep -qE '^(SSL_CERT_FILE|OPENSSL_CONF)=' "$LOG/env"; then
+  ok "SSL_CERT_FILE і OPENSSL_CONF викликача до curl не доходять"
+else
+  bad "вороже середовище: rc=$rc $(grep -E '^(SSL_CERT_FILE|OPENSSL_CONF)=' "$LOG/env")"
+fi
+
 # Термінал: токен у термінал не друкується.
 rm -rf "$LOG"
 mkdir "$LOG"
@@ -372,6 +395,8 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "шви GH_APP_* і поза /tmp" 's/if \[\[ "\$self" == \/tmp\/\* \]\]; then/if true; then/'
   mutate "кінцевий / не знято" 's/while \[\[ "\$DIR" == \*\/ && "\$DIR" != \/ \]\]; do DIR=\$\{DIR%\/\}; done\n//'
   mutate "без Content-Type" "s/  -H 'Content-Type: application\/json' \\\\\n//"
+  mutate "шов за \$0" 's/src=\$\{BASH_SOURCE\[0\]:-\}/src=\$0/'
+  mutate "SSL_CERT_FILE викликача" 's/unset CURL_CA_BUNDLE SSL_CERT_FILE /unset CURL_CA_BUNDLE /'
   mutate "PATH викликача" 's/export PATH=\/usr\/bin:\/bin\n//'
   mutate "CURL_CA_BUNDLE викликача" 's/unset CURL_CA_BUNDLE /unset /'
   mutate "кінцеві \\n і NUL у id не звіряються" 's/  \(\(size == \$\{#v\} \|\| size == \$\{#v\} \+ 1\)\) \|\| die 2 "\$DIR\/\$1 — зайве після числа"\n//'

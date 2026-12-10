@@ -58,7 +58,11 @@ esac
 home=$(getent passwd "$(id -u)" | cut -d: -f6) || die 2 "немає запису в passwd"
 [[ -n "$home" ]] || die 2 "немає домашньої теки в passwd"
 DIR=$home/.config/hart-app
-self=$(realpath -- "$0") || die 2 "не знаю, де лежу"
+# Де лежить скрипт — з BASH_SOURCE, а не з $0: `bash -c "$(cat …)" /tmp/x` дає
+# $0=/tmp/x, але порожній BASH_SOURCE — і швів тоді немає (fail closed).
+src=${BASH_SOURCE[0]:-}
+self=/nonexistent
+[[ -n "$src" && -f "$src" ]] && { self=$(realpath -- "$src") || die 2 "не знаю, де лежу"; }
 CURL=/usr/bin/curl
 if [[ "$self" == /tmp/* ]]; then
   [[ -n "${GH_APP_DIR:-}" ]] && DIR=$GH_APP_DIR
