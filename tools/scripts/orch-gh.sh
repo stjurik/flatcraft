@@ -99,6 +99,12 @@ def printable(s: object, n: int = 200) -> str:
     return "".join(c if c.isprintable() else " " for c in str(s)[:n])
 
 
+def relay_stderr(raw: bytes) -> None:
+    """stderr дочірнього процесу — моделі лише друкованими символами, по рядку, не більше 20."""
+    for line in raw.decode("utf-8", "replace").splitlines()[:20]:
+        print(f"  {printable(line, 300)}", file=sys.stderr)
+
+
 def http_error(code: int, doc: object) -> ApiError:
     msg = doc.get("message", "") if isinstance(doc, dict) else ""
     return ApiError(f"HTTP {code}" + (f": {printable(msg)}" if msg else ""))
@@ -126,12 +132,14 @@ def token(repo: str) -> str:
                 [os.path.join(LIBEXEC, "gh-app-token.sh"), repo],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 env=CLEAN_ENV,
                 check=False,
             )
         except OSError:
             raise ApiError("gh-app-token.sh не запустився") from None
         t = r.stdout.decode("ascii", "replace").strip()
+        relay_stderr(r.stderr)
         if r.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", t):
             raise ApiError(f"токен App не викарбувано (код {r.returncode})")
         _tokens[repo] = t
@@ -160,12 +168,14 @@ def call(method: str, url: str, repo: str, body: object = None) -> tuple[int, ob
         cmd.append(url)
         try:
             r = subprocess.run(
-                cmd, input=data, stdout=subprocess.PIPE, env=CLEAN_ENV, pass_fds=(hfd,), check=False
-            )
+                cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=CLEAN_ENV,
+                pass_fds=(hfd,), check=False,
+            )  # fmt: skip
         except OSError:
             raise ApiError("curl не запустився") from None
     finally:
         os.close(hfd)
+    relay_stderr(r.stderr)
     if r.returncode != 0:
         raise ApiError(f"curl не зміг (код {r.returncode})")
     raw, sep, tail = r.stdout.rpartition(MARK)

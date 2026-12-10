@@ -62,8 +62,11 @@ log = os.environ["STUB_LOG"]
 # інакше заглушка «ламає мережу» — і сценарій червоніє.
 W = "\n@@ORCH@@%{http_code} %header{link}"
 if not ("-g" in a and ["--proto", "=https"] == a[a.index("--proto"):a.index("--proto") + 2]
-        and "-w" in a and a[a.index("-w") + 1] == W):
+        and "-w" in a and a[a.index("-w") + 1] == W and "--max-time" in a
+        and not {"-L", "--location", "--location-trusted"} & set(a)):
     sys.exit(2)
+if "/issues/42" in url:  # запис 42 — проба stderr curl з керівними символами
+    sys.stderr.write("curl: warn\r\x1b[2Jline\n")
 with open(os.path.join(log, "calls.jsonl"), "a") as f:
     f.write(json.dumps({"method": method, "url": url, "auth": auth, "body": body,
                         "argv": a, "env": sorted(os.environ)}, ensure_ascii=False) + "\n")
@@ -417,6 +420,13 @@ env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/no-cu
 ((rc == 1)) && grep -q 'curl не запустився' "$ROOT/err" && ! grep -q Traceback "$ROOT/err" &&
   ok "curl не запустився → 1 без traceback" || bad "без curl: rc=$rc $(head -c 300 "$ROOT/err")"
 
+# stderr curl доходить до моделі лише друкованими символами.
+fix GET "$R/hart-inbox/issues/42" 200 "" '{"number":42}'
+fix GET "$R/hart-inbox/issues/42/comments?per_page=100" 200 "" '[]'
+run issue hart-inbox 42
+((rc == 0)) && grep -q 'curl: warn' "$ROOT/err" && ! grep -q $'\r' "$ROOT/err" && ! grep -q $'\e' "$ROOT/err" &&
+  ok "stderr curl — лише друковані символи" || bad "stderr curl: rc=$rc $(od -c "$ROOT/err" | head -3)"
+
 # --- inbox-list і pr -----------------------------------------------------------------
 L=$R/hart-inbox/issues
 fix GET "$L?state=open&per_page=100" 200 "" '[{"number":1,"title":"a","labels":[{"name":"спринт"}],"updated_at":"t1"},{"number":2,"title":"pr","pull_request":{},"labels":[]},{"number":3,"title":"b","labels":null,"updated_at":"t3"}]'
@@ -483,6 +493,11 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "issue з не-об\x27єктом — успіх" 's/    if not isinstance\(doc, dict\):\n        raise ApiError\("запис — не об\x27єкт"\)\n    d = doc/    d = doc if isinstance(doc, dict) else {}/'
   mutate "labels: null — TypeError" 's/    return x if isinstance\(x, list\) else \[\]/    return x/'
   mutate "читач outbox без try" 's/    except OSError:\n        refuse\("читач outbox не запустився"\)\n//'
+  mutate "curl без --proto =https" 's/"-g", "--proto", "=https", /"-g", /'
+  mutate "curl без --max-time" 's/"--max-time", "60", //'
+  mutate "curl з -L (за редиректами)" 's/CURL, "-q", "-sS", "-g"/CURL, "-q", "-sS", "-g", "-L"/'
+  mutate "білий список міток знято" 's/        if name not in allowed:\n            refuse\([^\n]*\n//'
+  mutate "stderr curl без printable" 's/print\(f"  \{printable\(line, 300\)\}", file=sys.stderr\)/print(f"  {line}", file=sys.stderr)/'
   mutate "GraphQL errors проігноровано" 's/ or doc.get\("errors"\)//'
   mutate "токен в argv" 's/"--header", f"\@\/dev\/fd\/\{hfd\}",/"-H", f"Authorization: Bearer {token(repo)}",/'
   mutate "curl без -q" 's/CURL, "-q", "-sS"/CURL, "-sS"/'
@@ -490,7 +505,7 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "n — будь-що" 's/NUM = re.compile\(r"\[1-9\]\[0-9\]\{0,6\}\\Z"\)/NUM = re.compile(r".+\\Z")/'
   mutate "--since без перевірки" 's/        if not ISO.match\(args\[3\]\):\n            refuse\([^\n]*\n//'
   mutate "update-branch без expected_head_sha" 's/\{"expected_head_sha": head\}/{}/'
-  mutate "середовище викликача в curl" 's/env=CLEAN_ENV, pass_fds/env=dict(os.environ, **CLEAN_ENV), pass_fds/'
+  mutate "середовище викликача в curl" 's/stderr=subprocess.PIPE, env=CLEAN_ENV,\n/stderr=subprocess.PIPE, env=dict(os.environ, **CLEAN_ENV),\n/'
   mutate "токен на все встановлення" 's/\[os.path.join\(LIBEXEC, "gh-app-token.sh"\), repo\]/[os.path.join(LIBEXEC, "gh-app-token.sh"), "flatcraft"]/'
   mutate "ready без перевірки стану" 's/    if bool\(pr.get\("draft"\)\) == want_draft:\n        return[^\n]*\n//'
   mutate "файл не з outbox-читача" 's/\[os.path.join\(LIBEXEC, "orch-outbox-read.py"\), name\]/["\/bin\/cat", name]/'
