@@ -68,6 +68,8 @@ if [[ "$self" == /tmp/* ]]; then
   [[ -n "${GH_APP_DIR:-}" ]] && DIR=$GH_APP_DIR
   [[ -n "${GH_APP_CURL:-}" ]] && CURL=$GH_APP_CURL
 fi
+# Перевірка curl — до ключа: збій видно одразу, і тест бачить, який curl обрано.
+[[ "$CURL" == /* && -x "$CURL" ]] || die 2 "curl не знайдено: $CURL"
 # Кінцевий «/» розіменував би симлінк у перевірках нижче — знімаємо.
 while [[ "$DIR" == */ && "$DIR" != / ]]; do DIR=${DIR%/}; done
 KEY=$DIR/private-key.pem
