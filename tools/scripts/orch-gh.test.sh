@@ -221,7 +221,8 @@ run label hart-inbox 40 +в-роботі
   ok "список міток не в UTF-8 → 126, без traceback" || bad "не-UTF-8 список: rc=$rc $(head -c 300 "$ROOT/err")"
 mv "$ROOT/labels.bak" "$LX/orch-labels.tsv"
 refused "label: одна погана серед добрих — нічого не йде" label hart-inbox 40 +в-роботі +ai-approved
-printf 'hart-inbox\tai-approved\nhart-inbox\tспринт\n' >>"$LX/orch-labels.tsv"
+printf 'hart-inbox\tai-approved\nhart-inbox\tспринт\nhart-inbox\tSTOP\n' >>"$LX/orch-labels.tsv"
+refused "STOP у списку libexec — однаково відмова" label hart-inbox 40 -STOP
 refused "ai-approved у списку libexec — однаково відмова (вшито)" label hart-inbox 40 +ai-approved
 refused "спринт у списку libexec — однаково відмова" label hart-inbox 40 +спринт
 cp "$HERE/orch-labels.tsv" "$LX/orch-labels.tsv"
@@ -247,6 +248,7 @@ run draft 7
 ((rc == 0)) && [[ "$(calls)" == 1 ]] && grep -q '"changed": false' "$ROOT/out" &&
   ok "draft 7 (уже чернетка) → лише GET, мутації немає" || bad "draft noop: rc=$rc calls=$(calls)"
 fix GET "$R/flatcraft/pulls/8" 200 "" '{"number":8,"draft":false,"node_id":"PR_node8","head":{"sha":"'"$HEAD_SHA"'"}}'
+fix POST "$API/graphql" 200 "" '{"data":{"x":{"pullRequest":{"number":8,"isDraft":true}}}}'
 run draft 8
 ((rc == 0)) && q '
 import json,sys
@@ -272,7 +274,7 @@ fix GET "$R/flatcraft/pulls/10" 200 "" '{"number":10,"draft":true,"node_id":"PR_
 run ready 10
 fix POST "$API/graphql" 200 "" '{"errors":[{"message":"Resource not accessible by integration"}]}'
 run ready 10
-((rc == 1)) && grep -q 'GraphQL' "$ROOT/err" && ok "GraphQL з errors → 1" || bad "GraphQL errors: rc=$rc $(cat "$ROOT/err")"
+((rc == 1)) && grep -q 'GraphQL повернув помилку' "$ROOT/err" && ok "GraphQL з errors → 1" || bad "GraphQL errors: rc=$rc $(cat "$ROOT/err")"
 fix POST "$API/graphql" 200 "" '{"data":{"x":{"pullRequest":{"number":7,"isDraft":false}}}}'
 run update-branch 10
 ((rc == 1)) && grep -q 'ПОМИЛКА' "$ROOT/err" && ! grep -q Traceback "$ROOT/err" &&
@@ -355,6 +357,31 @@ fix GET "$E?per_page=100" 200 "<$R/flatcraft/issues/1/comments?page=2>; rel=\"ne
 run issue hart-inbox 37
 ((rc == 1)) && [[ "$(calls)" == 2 ]] && ok "Link на інший репозиторій stjurik → 1" || bad "інший репо stjurik: rc=$rc calls=$(calls)"
 
+# Link з `..` чи закодованим `%2e%2e` — вихід за межі репозиторію; next у незнайомій формі.
+for bad_link in "<$R/hart-inbox/issues/37/comments/../../../../flatcraft/pulls?page=2>; rel=\"next\"" \
+  "<$R/hart-inbox/%2e%2e/flatcraft/pulls?page=2>; rel=\"next\"" \
+  "<$R/hart-inbox/issues/37/comments?page=2>; rel=next"; do
+  fix GET "$E?per_page=100" 200 "$bad_link" "$(gen 0 1)"
+  run issue hart-inbox 37
+  ((rc == 1)) && [[ "$(calls)" == 2 ]] && ok "Link «${bad_link:${#R}:40}…» → 1, далі не йде" ||
+    bad "Link $bad_link: rc=$rc calls=$(calls)"
+done
+
+# Відповіді не тієї форми — помилка 1 без traceback, а не «успіх» з порожніми полями.
+fix GET "$R/hart-inbox/issues/41" 200 "" '["not","an","object"]'
+fix GET "$R/hart-inbox/issues/41/comments?per_page=100" 200 "" '[]'
+run issue hart-inbox 41
+((rc == 1)) && [[ ! -s "$ROOT/out" ]] && ! grep -q Traceback "$ROOT/err" &&
+  ok "issue: 200 з не-об'єктом → 1" || bad "issue не-об'єкт: rc=$rc $(head -c 200 "$ROOT/out")"
+fix POST "$API/graphql" 200 "" '{"data":null}'
+run ready 7
+((rc == 1)) && grep -q 'не підтвердив' "$ROOT/err" && ok "ready: GraphQL 200 без нового стану → 1, не «changed»" ||
+  bad "ready data null: rc=$rc $(cat "$ROOT/out" "$ROOT/err")"
+fix POST "$API/graphql" 200 "" '{"data":{"x":{"pullRequest":{"number":7,"isDraft":true}}}}'
+run ready 7
+((rc == 1)) && ok "ready: GitHub лишив чернетку → 1" || bad "ready isDraft true: rc=$rc"
+fix POST "$API/graphql" 200 "" '{"data":{"x":{"pullRequest":{"number":7,"isDraft":false}}}}'
+
 # Збій карбування токена — 1, curl не викликано.
 cp "$LX/gh-app-token.sh" "$ROOT/tok.bak"
 printf '#!/bin/bash\nexit 3\n' >"$LX/gh-app-token.sh"
@@ -379,13 +406,24 @@ else
   bad "поза /tmp/: rc=$rc calls=$(calls)"
 fi
 
+# Читач outbox чи curl не запустились — 126 / 1 без traceback.
+mv "$LX/orch-outbox-read.py" "$ROOT/reader.bak"
+refused "читача outbox немає" comment hart-inbox 35 note.md
+mv "$ROOT/reader.bak" "$LX/orch-outbox-read.py"
+rm -f "$ROOT/log/"*
+rc=0
+env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/no-curl" STUB_LOG="$ROOT/log" \
+  "$LX/orch-gh.sh" inbox-list >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+((rc == 1)) && grep -q 'curl не запустився' "$ROOT/err" && ! grep -q Traceback "$ROOT/err" &&
+  ok "curl не запустився → 1 без traceback" || bad "без curl: rc=$rc $(head -c 300 "$ROOT/err")"
+
 # --- inbox-list і pr -----------------------------------------------------------------
 L=$R/hart-inbox/issues
-fix GET "$L?state=open&per_page=100" 200 "" '[{"number":1,"title":"a","labels":[{"name":"спринт"}],"updated_at":"t1"},{"number":2,"title":"pr","pull_request":{},"labels":[]}]'
+fix GET "$L?state=open&per_page=100" 200 "" '[{"number":1,"title":"a","labels":[{"name":"спринт"}],"updated_at":"t1"},{"number":2,"title":"pr","pull_request":{},"labels":[]},{"number":3,"title":"b","labels":null,"updated_at":"t3"}]'
 run inbox-list
 ((rc == 0)) && q '
 import json,sys
-assert json.load(open(sys.argv[2]))==[{"number":1,"title":"a","labels":["спринт"],"updated_at":"t1"}]
+assert json.load(open(sys.argv[2]))==[{"number":1,"title":"a","labels":["спринт"],"updated_at":"t1"},{"number":3,"title":"b","labels":[],"updated_at":"t3"}]
 ' && ok "inbox-list: відкриті записи без PR, поля номер/заголовок/мітки/час" || bad "inbox-list: rc=$rc $(cat "$ROOT/out")"
 refused "inbox-list з аргументом" inbox-list flatcraft
 C=$R/flatcraft/commits/$HEAD_SHA
@@ -430,7 +468,7 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "мітка в DELETE не кодується" "s/urllib.parse.quote\(name, safe=''\)/name/"
   mutate "пагінація — лише перша сторінка" 's/        url = next_link\(link\)\n/        url = None\n/'
   mutate "межу 1000 знято" 's/if len\(items\) > MAX_ITEMS:/if False:/'
-  mutate "Link на будь-який хост" 's/if url is not None and not url.startswith\(f"\{API\}\/repos\/\{OWNER\}\/\{repo\}\/"\):/if False:/'
+  mutate "Link на будь-який хост" 's/        if url is not None and not safe_next\(url, repo\):/        if False:/'
   mutate "Link на будь-який репозиторій stjurik" 's/url.startswith\(f"\{API\}\/repos\/\{OWNER\}\/\{repo\}\/"\)/url.startswith(f"{API}\/repos\/{OWNER}\/")/'
   mutate "без захисту від циклу пагінації" 's/if url in seen or len\(seen\) >= MAX_PAGES:/if False:/'
   mutate "curl без -g" 's/"-sS", "-g", "--proto"/"-sS", "--proto"/'
@@ -438,6 +476,13 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "зіпсований список міток — traceback" 's/except \(OSError, UnicodeDecodeError\):/except OSError:/'
   mutate "керівні символи в message" 's/return "".join\(c if c.isprintable\(\) else " " for c in str\(s\)\[:n\]\)/return str(s)[:n]/'
   mutate "head не об\x27єкт — traceback" 's/    return x if isinstance\(x, dict\) else \{\}/    return x/'
+  mutate "лише STOP знято з вшитих" 's/low in \("stop", "спринт"\)/low in ("спринт",)/'
+  mutate "Link з .. прийнято" 's/return not any\(seg in/return True or any(seg in/'
+  mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
+  mutate "ready без перевірки нового стану" 's/    if obj\(pr_after\).get\("isDraft"\) is not want_draft:/    if False:/'
+  mutate "issue з не-об\x27єктом — успіх" 's/    if not isinstance\(doc, dict\):\n        raise ApiError\("запис — не об\x27єкт"\)\n    d = doc/    d = doc if isinstance(doc, dict) else {}/'
+  mutate "labels: null — TypeError" 's/    return x if isinstance\(x, list\) else \[\]/    return x/'
+  mutate "читач outbox без try" 's/    except OSError:\n        refuse\("читач outbox не запустився"\)\n//'
   mutate "GraphQL errors проігноровано" 's/ or doc.get\("errors"\)//'
   mutate "токен в argv" 's/"--header", f"\@\/dev\/fd\/\{hfd\}",/"-H", f"Authorization: Bearer {token(repo)}",/'
   mutate "curl без -q" 's/CURL, "-q", "-sS"/CURL, "-sS"/'

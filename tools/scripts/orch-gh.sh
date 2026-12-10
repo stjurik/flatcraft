@@ -158,9 +158,12 @@ def call(method: str, url: str, repo: str, body: object = None) -> tuple[int, ob
             cmd += ["-H", "Content-Type: application/json", "--data-binary", "@-"]
             data = json.dumps(body, ensure_ascii=False).encode()
         cmd.append(url)
-        r = subprocess.run(
-            cmd, input=data, stdout=subprocess.PIPE, env=CLEAN_ENV, pass_fds=(hfd,), check=False
-        )
+        try:
+            r = subprocess.run(
+                cmd, input=data, stdout=subprocess.PIPE, env=CLEAN_ENV, pass_fds=(hfd,), check=False
+            )
+        except OSError:
+            raise ApiError("curl не запустився") from None
     finally:
         os.close(hfd)
     if r.returncode != 0:
@@ -188,7 +191,23 @@ def next_link(link: str) -> str | None:
         m = re.fullmatch(r'\s*<([^>]*)>\s*;\s*rel="next"\s*', part)
         if m:
             return m.group(1)
+        # «next» у формі, якої шаблон не знає, — відмова, а не мовчазна перша сторінка.
+        if re.search(r"rel\s*=\s*\"?[^,]*\bnext\b", part, re.IGNORECASE):
+            raise ApiError("заголовок Link з next у незнайомій формі")
     return None
+
+
+def safe_next(url: str, repo: str) -> bool:
+    """Наступна сторінка — https://api.github.com/repos/stjurik/<repo>/… без `.`/`..` у шляху.
+
+    curl без --path-as-is згортає `..` (і закодоване `%2e%2e` GitHub міг би розкодувати),
+    тож рядковий префікс сам по собі не тримає межі репозиторію.
+    """
+    if not url.startswith(f"{API}/repos/{OWNER}/{repo}/"):
+        return False
+    path = urllib.parse.urlsplit(url).path
+    segs = urllib.parse.unquote(path).split("/")
+    return not any(seg in (".", "..") for seg in segs) and "\\" not in path
 
 
 def paginate(path: str, repo: str, key: str | None = None) -> list:
@@ -210,9 +229,14 @@ def paginate(path: str, repo: str, key: str | None = None) -> list:
         if len(items) > MAX_ITEMS:
             raise ApiError(f"понад {MAX_ITEMS} елементів — не обрізаю мовчки")
         url = next_link(link)
-        if url is not None and not url.startswith(f"{API}/repos/{OWNER}/{repo}/"):
+        if url is not None and not safe_next(url, repo):
             raise ApiError("наступна сторінка поза цим репозиторієм на api.github.com")
     return items
+
+
+def lst(x: object) -> list:
+    """Поле-список відповіді; null чи інше — порожній список, не TypeError."""
+    return x if isinstance(x, list) else []
 
 
 def login(u: object) -> str | None:
@@ -235,13 +259,16 @@ def arg_num(s: str) -> str:
 
 
 def read_outbox(name: str) -> str:
-    r = subprocess.run(
-        [os.path.join(LIBEXEC, "orch-outbox-read.py"), name],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        env=CLEAN_ENV,
-        check=False,
-    )
+    try:
+        r = subprocess.run(
+            [os.path.join(LIBEXEC, "orch-outbox-read.py"), name],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            env=CLEAN_ENV,
+            check=False,
+        )
+    except OSError:
+        refuse("читач outbox не запустився")
     if r.returncode != 0:
         refuse("файл не пройшов перевірки outbox")
     try:
@@ -310,6 +337,10 @@ def v_ready_draft(args: list[str], want_draft: bool) -> object:
     doc = expect("POST", "/graphql", "flatcraft", (200,), {"query": q, "variables": {"id": pr.get("node_id")}})
     if not isinstance(doc, dict) or doc.get("errors"):
         raise ApiError("GraphQL повернув помилку")
+    # «changed: true» — лише коли GitHub підтвердив новий стан, а не за самим кодом 200.
+    pr_after = obj(next(iter(obj(doc.get("data")).values()), None)).get("pullRequest")
+    if obj(pr_after).get("isDraft") is not want_draft:
+        raise ApiError("GraphQL не підтвердив новий стан чернетки")
     return {"number": int(n), "draft": want_draft, "changed": True}
 
 
@@ -359,7 +390,7 @@ def v_inbox_list(args: list[str]) -> object:
         {
             "number": i.get("number"),
             "title": i.get("title"),
-            "labels": [lb.get("name") for lb in i.get("labels", []) if isinstance(lb, dict)],
+            "labels": [lb.get("name") for lb in lst(i.get("labels")) if isinstance(lb, dict)],
             "updated_at": i.get("updated_at"),
         }
         for i in items
@@ -377,7 +408,9 @@ def v_issue(args: list[str]) -> object:
         refuse("issue <repo> <n> [--since <ISO-час>]")
     repo, n = arg_repo(args[0]), arg_num(args[1])
     doc = expect("GET", f"{repo_path(repo)}/issues/{n}", repo, (200,))
-    d = doc if isinstance(doc, dict) else {}
+    if not isinstance(doc, dict):
+        raise ApiError("запис — не об'єкт")
+    d = doc
     q = "per_page=100" + (f"&since={since}" if since else "")
     comments = paginate(f"{repo_path(repo)}/issues/{n}/comments?{q}", repo)
     return {
@@ -385,7 +418,7 @@ def v_issue(args: list[str]) -> object:
         "title": d.get("title"),
         "state": d.get("state"),
         "author": login(d.get("user")),
-        "labels": [lb.get("name") for lb in d.get("labels", []) if isinstance(lb, dict)],
+        "labels": [lb.get("name") for lb in lst(d.get("labels")) if isinstance(lb, dict)],
         "body": d.get("body"),
         "comments": [
             {"author": login(c.get("user")), "created_at": c.get("created_at"), "body": c.get("body")}
