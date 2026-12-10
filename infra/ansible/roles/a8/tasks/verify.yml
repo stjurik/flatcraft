@@ -798,6 +798,7 @@
 - name: V27c — stat the homes, the a8-ctl directory and its files
   ansible.builtin.stat:
     path: "{{ item.path }}"
+    follow: false
   loop: &a8_v_orch_files
     # Батьківська тека теж (рецензії #354/#355): file state=directory створює відсутніх
     # батьків з власником і режимом дитини — виміряно в лабораторії 05.12.
@@ -900,16 +901,29 @@
     - "{{ a8_orch_repo_dir }}/.git"
   register: a8_v_orch_clone
 
-- name: V27h2 — read the clone's git config (origin)
-  ansible.builtin.slurp:
-    src: "{{ a8_orch_repo_dir }}/.git/config"
-  register: a8_v_orch_gitcfg
-
-- name: V27h3 — the origin section pattern
-  ansible.builtin.set_fact:
-    a8_v_origin_re: >-
-      {{ '(?m)^\[remote "origin"\]\n(?:[ \t]+[^\n]*\n)*?[ \t]+url = '
-         ~ (a8_orch_repo_url | regex_escape) ~ '[ \t]*$' }}
+- name: V27h2 — as orchestrator — every url of remote origin, as git itself reads them
+  # Питаємо сам git, а не вираз над текстом .git/config (рецензії #354, #357: три кола
+  # латок — регістр ключа, дві секції origin, url до чи після правильного). `--get-all`
+  # бере всі значення з усіх секцій і включень; порівнюємо ВЕСЬ список з одним url.
+  # git від orchestrator, без хуків і fsmonitor (інваріант 16b: become orchestrator, без
+  # тек агента).
+  ansible.builtin.command:
+    argv:
+      - git
+      - -c
+      - core.hooksPath=/dev/null
+      - -c
+      - core.fsmonitor=false
+      - -C
+      - "{{ a8_orch_repo_dir }}"
+      - config
+      - --get-all
+      - remote.origin.url
+  register: a8_v_orch_origin
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
 
 - name: V27i — orchestrator clone belongs to orchestrator and comes from the public repository
   # Не симлінк ні тека, ні .git; origin — a8_orch_repo_url, а не, скажімо, клон агента
@@ -920,11 +934,12 @@
       - a8_v_orch_clone.results | map(attribute='stat.isdir') | min
       - not (a8_v_orch_clone.results | map(attribute='stat.islnk') | max)
       - a8_v_orch_clone.results | map(attribute='stat.pw_name') | unique == [a8_orch_user]
-      # url — саме в секції [remote "origin"] (рецензія дельти #354, п.5).
-      - a8_v_orch_gitcfg.content | b64decode is search(a8_v_origin_re)
+      # Рівно один url origin, і це a8_orch_repo_url (рецензії #354, #357).
+      - a8_v_orch_origin.rc == 0
+      - a8_v_orch_origin.stdout_lines == [a8_orch_repo_url]
     fail_msg: >-
       {{ a8_v_orch_clone.results | map(attribute='item') | zip(a8_v_orch_clone.results | map(attribute='stat')) | list }};
-      origin з a8_orch_repo_url={{ a8_v_orch_gitcfg.content | b64decode is search(a8_orch_repo_url | regex_escape) }}
+      remote.origin.url (усі значення, rc={{ a8_v_orch_origin.rc }})={{ a8_v_orch_origin.stdout_lines | default([]) }}
     success_msg: "клон {{ a8_orch_repo_dir }} — власний, orchestrator, origin {{ a8_orch_repo_url }}"
     quiet: true
 
@@ -1045,6 +1060,148 @@
       orchestrator: bwrap стартує, unshare -Urm — відмова,
       apparmor_restrict_unprivileged_userns = 1, socat є, outbox 0700, .claude.json 0600, домашня {{ a8_v_admin }} закрита,
       клон довірений, {{ a8_v_orch_check.stdout_lines | first }}
+    quiet: true
+
+# ─── V29. Двері й інструменти оркестратора в libexec (S3b′) ─────────────────
+# Копії = репозиторію (доведені в CI: orch-queue.test.sh), власник root, і orchestrator
+# справді не пише ні в теку, ні в жоден файл — перевірка від нього самого, а не з прав.
+- name: V29a — checksums of the libexec copies
+  ansible.builtin.stat:
+    path: "/usr/local/libexec/a8-orch/{{ item }}"
+    checksum_algorithm: sha256
+    follow: false
+  loop: &a8_orch_libexec
+    - orch-queue.sh
+    - orch-outbox-read.py
+    - check-agy-scope.sh
+  register: a8_v_lx
+
+- name: V29b — checksums of the same scripts in the repository
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../tools/scripts/{{ item }}"
+    checksum_algorithm: sha256
+  loop: *a8_orch_libexec
+  delegate_to: localhost
+  become: false
+  register: a8_v_lx_repo
+
+- name: V29c — as orchestrator — can it write the libexec directory or any file in it
+  ansible.builtin.command:
+    argv: [test, -w, "{{ item }}"]
+  loop: "{{ ['/usr/local/libexec/a8-orch'] + (a8_v_lx.results | map(attribute='item') | map('regex_replace', '^', '/usr/local/libexec/a8-orch/') | list) }}"
+  register: a8_v_lx_w
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29a2 — stat the libexec directory and its parents
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: [/usr/local/libexec/a8-orch, /usr/local/libexec, /usr/local]
+  register: a8_v_lx_dirs
+
+- name: V29a3 — the libexec chain is real root directories, 0755
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists and item.stat.isdir and not item.stat.islnk
+      - item.stat.pw_name == 'root' and item.stat.mode == '0755'
+    fail_msg: >-
+      {{ item.item }}: isdir={{ item.stat.isdir | default('—') }} islnk={{ item.stat.islnk | default('—') }}
+      {{ item.stat.pw_name | default('—') }} {{ item.stat.mode | default('—') }}
+    quiet: true
+  loop: "{{ a8_v_lx_dirs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: V29d — libexec copies equal the repository, owned by root, not writable by orchestrator
+  ansible.builtin.assert:
+    that:
+      - item.0.stat.exists
+      - item.0.stat.isreg and not item.0.stat.islnk
+      - item.0.stat.mode == '0755'
+      - item.0.stat.checksum == item.1.stat.checksum
+      - item.0.stat.pw_name == 'root'
+      - not item.0.stat.wgrp and not item.0.stat.woth
+    fail_msg: >-
+      /usr/local/libexec/a8-orch/{{ item.0.item }}: exists={{ item.0.stat.exists }},
+      sha256 A8={{ item.0.stat.checksum | default('—') }} repo={{ item.1.stat.checksum }},
+      власник={{ item.0.stat.pw_name | default('—') }}
+    quiet: true
+  loop: "{{ a8_v_lx.results | zip(a8_v_lx_repo.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item }}"
+
+- name: V29e — orchestrator writes nothing in libexec
+  ansible.builtin.assert:
+    that:
+      # Рівно 1 — «не пише»; 2 (помилка test) чи збій become доказом не є (рецензія #357, п.3).
+      - a8_v_lx_w.results | map(attribute='rc') | reject('equalto', 1) | list | length == 0
+    fail_msg: >-
+      не «не пише» (rc ≠ 1): {{ a8_v_lx_w.results | rejectattr('rc', 'equalto', 1) | map(attribute='item') | list }}
+    success_msg: "libexec: копії = репозиторію, root, orchestrator не пише ні в теку, ні в файли"
+    quiet: true
+
+- name: V29f — as orchestrator — the queue door from libexec answers status
+  # Двері запускаються бодай раз — тим шляхом, яким їх кличе крок (напряму, за шебангом).
+  ansible.builtin.command:
+    argv: [/usr/local/libexec/a8-orch/orch-queue.sh, status]
+    chdir: /
+  register: a8_v_door
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+# Читач outbox теж запускається бодай раз (рецензія #357 на bc3fd80, п.3): пробний файл
+# від orchestrator у outbox, читач віддає його байт у байт; шлях з `..` — відмова без
+# повтору аргументу. Пробний файл прибирається одразу.
+- name: V29f2 — put a probe file owned by orchestrator in the outbox
+  # Від root з власником orchestrator: `copy` від непривілейованого користувача на A8
+  # (ssh від sudo-користувача) падає без ACL — виміряно в лабораторії 06.12. Outbox — справжня
+  # тека 0700 orchestrator (V28), а `copy` за симлінком замінює посилання, не ціль.
+  ansible.builtin.copy:
+    content: '{"v29":"probe"}'
+    dest: "{{ a8_orch_home }}/outbox/v29-probe.json"
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0600"
+  changed_when: false
+
+- name: V29f3 — as orchestrator — the outbox reader from libexec
+  ansible.builtin.command:
+    argv: [/usr/local/libexec/a8-orch/orch-outbox-read.py, "{{ item }}"]
+    chdir: /
+  loop:
+    - v29-probe.json
+    - ../outbox/v29-probe.json
+  register: a8_v_reader
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29f4 — remove the probe file
+  ansible.builtin.file:
+    path: "{{ a8_orch_home }}/outbox/v29-probe.json"
+    state: absent
+  changed_when: false
+
+- name: V29g — the door and the reader work
+  ansible.builtin.assert:
+    that:
+      - a8_v_door.rc == 0
+      - "'черга:' in a8_v_door.stdout"
+      - a8_v_reader.results[0].rc == 0
+      - a8_v_reader.results[0].stdout == '{"v29":"probe"}'
+      - a8_v_reader.results[1].rc == 1
+      - "'v29' not in a8_v_reader.results[1].stderr"
+    fail_msg: >-
+      orch-queue.sh status від orchestrator: rc={{ a8_v_door.rc }} {{ a8_v_door.stderr | default('') }};
+      читач v29-probe.json rc={{ a8_v_reader.results[0].rc }} {{ a8_v_reader.results[0].stderr | default('') }};
+      читач ../outbox/… rc={{ a8_v_reader.results[1].rc }} (мусить бути 1, без повтору аргументу)
+    success_msg: "двері orch-queue.sh status і читач outbox від orchestrator — працюють"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────

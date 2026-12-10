@@ -706,7 +706,7 @@ a8_refuses "41: autoAllowBashIfSandboxed true — відмова" '.sandbox.auto
 a8_refuses "41: пісочниця вимкнена — відмова" '.sandbox.enabled = false' "пісочниця профілю A8"
 a8_refuses "41: без блоку sandbox — відмова" 'del(.sandbox)' "пісочниця профілю A8"
 a8_refuses "42: зайва команда поза пісочницею — відмова" '.sandbox.excludedCommands += ["git *"]' "пісочниця профілю A8"
-a8_refuses "42: двері з * без пробілу — відмова" '.sandbox.excludedCommands[0] = "/usr/local/libexec/a8-orch/orch-gh.sh*"' "пісочниця профілю A8"
+a8_refuses "42: двері з * без пробілу — відмова" '.sandbox.excludedCommands[0] = "/usr/local/libexec/a8-orch/orch-queue.sh*"' "пісочниця профілю A8"
 a8_refuses "43: без Read(//proc/**) — відмова" '.permissions.deny -= ["Read(//proc/**)"]' "Read(//proc/**)"
 a8_refuses "43: /proc відносним шляхом замість // — відмова" '.permissions.deny = (.permissions.deny - ["Read(//proc/**)"] + ["Read(/proc/**)"])' "Read(//proc/**)"
 a8_refuses "44: без Read ключа App — відмова" '.permissions.deny -= ["Read(//home/orchestrator/.config/hart-app/**)"]' "Read(//home/orchestrator/.config/hart-app/**)"
@@ -727,6 +727,34 @@ rm "$(A8O)"
 run --host a8 >/dev/null
 [[ $? == 2 && ! -f "$LOCAL" ]] && ok "46: немає накладки A8 — відмова з кодом 2" || bad "46: без накладки A8 щось встановлено"
 teardown
+
+# ─── 47–48. A8: скрипти лише з libexec, правила T470 — геть (S3b′) ────────────
+setup
+run --host a8 >/dev/null
+A8_ALLOW="$(jq -r '.permissions.allow[]' "$LOCAL")"
+if ! grep -qE 'tools/scripts/|^Bash\(ssh |^Bash\(agy -p|^Bash\(ansible-playbook|^Bash\(git (add|commit|push|switch|worktree add) |^Bash\(gh pr create ' <<<"$A8_ALLOW" &&
+  [[ "$(grep -c '^Bash(/usr/local/libexec/a8-orch/' <<<"$A8_ALLOW")" == 1 ]] &&
+  grep -qxF 'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)' <<<"$A8_ALLOW"; then
+  ok "47: allow A8 — без tools/scripts, ssh a8-ctl, agy -p, ansible і запису git; з libexec — лише check-agy-scope (двері — після S3b′-3)"
+else
+  bad "47: allow A8 не такий: $(grep -E 'tools/|ssh|agy|ansible|libexec' <<<"$A8_ALLOW" | paste -sd' ')"
+fi
+teardown
+setup
+run >/dev/null
+jq -e '.permissions.allow | index("Bash(ssh a8-ctl status)") and index("Bash(bash tools/scripts/check-agy-scope.sh *)")' "$LOCAL" >/dev/null &&
+  ok "47: профіль T470 без --host — як був (ssh a8-ctl, tools/scripts)" || bad "47: --host a8 зачепив профіль T470"
+teardown
+a8_refuses "48: allow дверей з * до правила «цілим рядком» (S3b′-3) — відмова" '.permissions.allow += ["Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)"]' "небезпечні дозволи"
+a8_refuses "48: allow «sh tools/scripts/…» не переписується — відмова" '.permissions.allow += ["Bash(sh tools/scripts/x.sh)"]' "поза libexec"
+p="$(mktemp)"
+jq '.permissions.allow += ["Bash(tools/scripts/review-class.sh)"]' "$REAL_PROFILE" >"$p"
+setup "$p"
+run --host a8 >/dev/null
+jq -e '.permissions.allow | index("Bash(/usr/local/libexec/a8-orch/review-class.sh)") and (index("Bash(tools/scripts/review-class.sh)") | not)' "$LOCAL" >/dev/null &&
+  ok "48: tools/scripts/X без bash теж переписується на libexec" || bad "48: tools/scripts/X не переписано"
+teardown
+rm -f "$p"
 
 # ─── 49–51. root-файл --settings на A8 (рішення Архітектора 04.12, ADR-044 п.4) ──
 setup
@@ -784,7 +812,8 @@ for f in '.permissions.defaultMode = "bypassPermissions"' '.disableAllHooks = tr
   jq "$f" "$T/local.ok" >"$LOCAL"
   run --check --host a8 >/dev/null
   [[ $? == 1 ]] && ok "52: локально «$f» — --check --host a8 не OK" || bad "52: --check OK при «$f»"
-  run --host a8 >/dev/null
+  out="$(run --host a8)"
+  [[ "$out" != *"Додано:"* && "$out" == *"Замінено:"* ]] || bad "52: підсумок на A8 — не «Замінено»: $out"
   cmp -s <(jq -S . "$LOCAL") <(jq -S . "$T/local.ok") && ok "52: повторне встановлення прибрало «$f»" || bad "52: «$f» лишилось після встановлення"
 done
 jq -e '.permissions | has("additionalDirectories") | not' "$LOCAL" >/dev/null &&
@@ -871,7 +900,12 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'A8: failIfUnavailable не вимагається' ' and $s.failIfUnavailable == true' ''
   mutant 'A8: allowUnsandboxedCommands не вимагається' 'and $s.allowUnsandboxedCommands == false and' 'and'
   mutant 'A8: autoAllowBashIfSandboxed не вимагається' ' and $s.autoAllowBashIfSandboxed == false' ''
+  mutant 'A8: підсумок «Додано -N»' '  if [[ "$MODE" == --replace || "$HOST" == a8 ]]; then' '  if [[ "$MODE" == --replace ]]; then'
   mutant 'A8: excludedCommands будь-які' $'\n      and (($s.excludedCommands // []) | sort) == ($ARGS.positional | map(. + " *") | sort)' ''
+  mutant 'A8: правила T470 не прибираються' 'map(select(test("^Bash\\((ssh a8-ctl|bash tools/scripts/a8-report\\.sh|ansible-playbook |agy -p |git (add|commit|push|switch|worktree add) |gh pr create )") | not)' 'map(select(true)'
+  mutant 'A8: tools/scripts не переписуються' '| sub("^Bash\\((bash )?tools/scripts/"; "Bash(/usr/local/libexec/a8-orch/")' ''
+  mutant 'A8: залишок tools/scripts не відмова' '  if [[ -n "$left" ]]; then' '  if false; then'
+  mutant 'A8: злиття з початкових дозволів' 'as $k ((.permissions // {});' 'as $k (($b.permissions // {});'
   mutant 'A8: локальний файл зливається з наявним' "if [[ \"\$HOST\" == a8 ]]; then current_for_merge='{}'; else" 'if false; then current_for_merge=x; else'
   mutant 'A8: шаблон у мережі дозволено' '      and all(($s.network.allowedDomains // [])[]; test("^[a-z0-9-]+(\\.[a-z0-9-]+)+$"))' ''
   mutant 'A8: зайві ключі sandbox дозволено' '    | (($s | keys) - ["enabled", "failIfUnavailable", "allowUnsandboxedCommands", "autoAllowBashIfSandboxed", "excludedCommands", "network"]) == []

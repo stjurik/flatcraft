@@ -208,7 +208,9 @@ for _v in cat head tail less; do
   for _f in hart-app .claude .gemini orchestrator-ctl /proc/; do REQUIRED_DENY_A8+=("Bash($_v *$_f*)"); done
 done
 # Двері S3b′, яким потрібні секрети: лише вони йдуть поза пісочницею — рівно цей набір.
-A8_DOORS=(/usr/local/libexec/a8-orch/orch-gh.sh /usr/local/libexec/a8-orch/orch-queue.sh /usr/local/libexec/a8-orch/agy-call.sh)
+# Лише ті, що вже лежать у libexec (рецензія #357 на bc3fd80, п.2): orch-gh.sh додасть
+# S3b′-2, agy-call.sh — свій крок; кожен разом із копією в ролі.
+A8_DOORS=(/usr/local/libexec/a8-orch/orch-queue.sh)
 
 # Правила з `*` — лише ПЕРЕВІРЕНІ форми. Шаблон ловить відомі небезпечні форми,
 # але перелік обходів нескінченний: після DANGER_RE рецензія #141 знайшла ще
@@ -247,6 +249,10 @@ WILDCARD_OK=(
   'Bash(tools/scripts/check-agy-scope.sh *)'
   'Bash(bash ~/.flatcraft/hooks/log-permission-request.sh --count *)'
   'Edit(//home/orchestrator/outbox/**)' # A8: єдина тека, куди пише модель кроку (S3b)
+  # A8, S3b′: інструменти — лише копії root у libexec. Двері (поза пісочницею) з `*`
+  # сюди не входять, доки хук не тримає їх «цілим рядком» (S3b′-3, рецензія #357, п.2):
+  # allow з `*` бачить лише початок рядка.
+  'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)'
 )
 
 # Порівняння в самому bash, без `printf … | grep -q`: grep -q виходить на першому
@@ -276,13 +282,26 @@ if [[ "$HOST" == a8 ]]; then
   jq -e 'type == "object"' "$OVERLAY" >/dev/null 2>&1 || { echo "відмова: немає чи не JSON-об'єкт $OVERLAY" >&2; exit 2; }
   # Списки дозволів — об'єднання; sandbox — лише з накладки. additionalDirectories
   # профілю T470 (~/hart-wt) на A8 не переходять: модель пише лише в ~/outbox
-  # (рецензія #355, п.6).
+  # (рецензія #355, п.6). Allow T470 на A8 (S3b′): правила лише для T470 (ssh a8-ctl —
+  # тепер двері orch-queue.sh; a8-report, ansible, agy напряму — логін agy поза
+  # пісочницею лише через agy-call.sh; запис git і PR — модель у клон не пише,
+  # рецензія #355 Neon F3) прибираються; `bash tools/scripts/X` і `tools/scripts/X` →
+  # копія root у libexec. Скрипт у клоні модель могла б змінити й виконати — у libexec
+  # вона не пише.
   jq -s '.[0] as $b | .[1] as $o | $b
     | del(.permissions.additionalDirectories)
+    | .permissions.allow |= (map(select(test("^Bash\\((ssh a8-ctl|bash tools/scripts/a8-report\\.sh|ansible-playbook |agy -p |git (add|commit|push|switch|worktree add) |gh pr create )") | not)
+        | sub("^Bash\\((bash )?tools/scripts/"; "Bash(/usr/local/libexec/a8-orch/")))
     | .permissions = reduce ((($o.permissions // {}) | keys)[]) as $k ((.permissions // {});
         .[$k] = ((.[$k] // []) + $o.permissions[$k] | unique))
     | .sandbox = $o.sandbox' "$PROFILE" "$OVERLAY" >"$WORK_DIR/profile.a8.json"
   PROFILE="$WORK_DIR/profile.a8.json"
+  left="$(jq -r '.permissions.allow // [] | .[] | select(contains("tools/scripts/"))' "$PROFILE")"
+  if [[ -n "$left" ]]; then
+    echo "відмова: у профілі A8 allow на скрипт поза libexec — модель могла б його змінити й виконати:" >&2
+    printf '  ✗ %s\n' "$left" >&2
+    exit 1
+  fi
 fi
 
 bad="$(danger_in "$PROFILE")"
@@ -551,7 +570,8 @@ else
   printf '%s\n' "$merged" >"$LOCAL.tmp" && mv "$LOCAL.tmp" "$LOCAL"
   added_a=$(($(jq '.permissions.allow | length' <<<"$merged") - $(jq '.permissions.allow // [] | length' <<<"$current")))
   added_d=$(($(jq '.permissions.deny | length' <<<"$merged") - $(jq '.permissions.deny // [] | length' <<<"$current")))
-  if [[ "$MODE" == --replace ]]; then
+  # На A8 локальний файл — рівно профіль: «додано -N» там не має сенсу (рецензія #357, п.6).
+  if [[ "$MODE" == --replace || "$HOST" == a8 ]]; then
     echo "Замінено: дозволи — рівно профіль ($(jq '.permissions.allow | length' <<<"$merged") allow, $(jq '.permissions.deny | length' <<<"$merged") deny) → $LOCAL"
   else
     echo "Додано: дозволів $added_a, заборон $added_d → $LOCAL"
