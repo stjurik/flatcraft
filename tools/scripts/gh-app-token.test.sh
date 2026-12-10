@@ -276,25 +276,29 @@ printf '1/../../x\n' >"$APPDIR/installation-id"
 refuse "installation-id зі шляхом" 2 -- flatcraft
 mv "$ROOT/inst.bak" "$APPDIR/installation-id"
 
-# Поза /tmp/ шва немає: GH_APP_DIR ігнорується, береться тека з passwd.
-OUT_DIR=$(mktemp -d /var/tmp/gh-app-token-test.XXXXXX)
-cp "$UNDER" "$OUT_DIR/gh-app-token.sh"
-rm -rf "$LOG"
-mkdir "$LOG"
-rc=0
-env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" HOME="$APPDIR" \
-  bash "$OUT_DIR/gh-app-token.sh" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
-rm -rf "$OUT_DIR"
+# Поза /tmp/ швів немає: GH_APP_DIR, GH_APP_CURL і $HOME ігноруються — тека з passwd,
+# curl — /usr/bin/curl. На машині з налаштованим ключем App копію НЕ запускаємо зовсім:
+# вона взяла б справжній ключ і пішла б у живий GitHub.
 home_pw=$(getent passwd "$(id -u)" | cut -d: -f6)
 if [[ -e "$home_pw/.config/hart-app" ]]; then
-  # На налаштованій машині копія поза /tmp/ взяла б справжній ключ — тест не для неї.
-  say "· поза /tmp/ — пропущено: $home_pw/.config/hart-app існує"
-elif ((rc == 2)) && ! curl_called && grep -qF "$home_pw/.config/hart-app" "$ROOT/err" && ! grep -qF "$APPDIR" "$ROOT/err"; then
-  ok "поза /tmp/ GH_APP_DIR і \$HOME ігноруються — тека з passwd"
-elif ((rc == 0)); then
-  bad "поза /tmp/ взято GH_APP_DIR (rc=0)"
+  say "· поза /tmp/ — не запускалось: $home_pw/.config/hart-app існує"
+elif [[ ! -x /usr/bin/curl ]]; then
+  say "· поза /tmp/ — не запускалось: немає /usr/bin/curl"
 else
-  bad "поза /tmp/: rc=$rc $(cat "$ROOT/err")"
+  OUT_DIR=$(mktemp -d /var/tmp/gh-app-token-test.XXXXXX)
+  cp "$UNDER" "$OUT_DIR/gh-app-token.sh"
+  rm -rf "$LOG"
+  mkdir "$LOG"
+  rc=0
+  env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" HOME="$APPDIR" \
+    GH_APP_CURL="$ROOT/no-such-curl" bash "$OUT_DIR/gh-app-token.sh" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+  rm -rf "$OUT_DIR"
+  if ((rc == 2)) && ! curl_called && grep -qF "$home_pw/.config/hart-app" "$ROOT/err" &&
+    ! grep -qF "$APPDIR" "$ROOT/err" && ! grep -q 'curl не знайдено' "$ROOT/err"; then
+    ok "поза /tmp/ GH_APP_DIR, GH_APP_CURL і \$HOME ігноруються — тека з passwd, /usr/bin/curl"
+  else
+    bad "поза /tmp/: rc=$rc $(cat "$ROOT/err")"
+  fi
 fi
 
 # Код з libexec, запущений через `bash -c` з $0 у /tmp/, швів не вмикає.
@@ -310,14 +314,15 @@ else
   bad "bash -c: rc=$rc $(cat "$ROOT/err")"
 fi
 
-# Вороже середовище: BASH_ENV, функція-двійник curl, SSL_CERT_FILE — не діють.
-printf 'echo BASH_ENV-RAN >>"%s/bash-env"\n' "$ROOT" >"$ROOT/bash-env.sh"
+# Змінні довіри TLS викликача до curl не доходять. (BASH_ENV bash виконує ще до
+# скрипта — від нього захищає лише чисте середовище дверей, orch-gh.sh, тут не перевіряється.)
 rc=0
-run BASH_ENV="$ROOT/bash-env.sh" SSL_CERT_FILE="$ROOT/evil.pem" OPENSSL_CONF="$ROOT/evil.cnf" -- flatcraft || rc=$?
-if ((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$TOKEN" ]] && ! grep -qE '^(SSL_CERT_FILE|OPENSSL_CONF)=' "$LOG/env"; then
-  ok "SSL_CERT_FILE і OPENSSL_CONF викликача до curl не доходять"
+run SSL_CERT_FILE="$ROOT/evil.pem" SSL_CERT_DIR="$ROOT" CURL_HOME="$ROOT" OPENSSL_CONF="$ROOT/evil.cnf" -- flatcraft || rc=$?
+if ((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$TOKEN" ]] &&
+  ! grep -qE '^(SSL_CERT_FILE|SSL_CERT_DIR|CURL_HOME|OPENSSL_CONF)=' "$LOG/env"; then
+  ok "SSL_CERT_FILE, SSL_CERT_DIR, CURL_HOME, OPENSSL_CONF викликача до curl не доходять"
 else
-  bad "вороже середовище: rc=$rc $(grep -E '^(SSL_CERT_FILE|OPENSSL_CONF)=' "$LOG/env")"
+  bad "вороже середовище: rc=$rc $(grep -E '^(SSL_CERT_|CURL_HOME|OPENSSL_CONF)' "$LOG/env")"
 fi
 
 # Термінал: токен у термінал не друкується.
@@ -397,6 +402,8 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "без Content-Type" "s/  -H 'Content-Type: application\/json' \\\\\n//"
   mutate "шов за \$0" 's/src=\$\{BASH_SOURCE\[0\]:-\}/src=\$0/'
   mutate "SSL_CERT_FILE викликача" 's/unset CURL_CA_BUNDLE SSL_CERT_FILE /unset CURL_CA_BUNDLE /'
+  mutate "шов GH_APP_CURL і поза /tmp" 's/  \[\[ -n "\$\{GH_APP_CURL:-\}" \]\] && CURL=\$GH_APP_CURL\n//; s/(if \[\[ "\$self" == \/tmp\/\* \]\]; then\n)/[[ -n "\$\{GH_APP_CURL:-\}" ]] \&\& CURL=\$GH_APP_CURL\n$1/'
+  mutate "SSL_CERT_DIR і CURL_HOME викликача" 's/ SSL_CERT_DIR CURL_HOME / /'
   mutate "PATH викликача" 's/export PATH=\/usr\/bin:\/bin\n//'
   mutate "CURL_CA_BUNDLE викликача" 's/unset CURL_CA_BUNDLE /unset /'
   mutate "кінцеві \\n і NUL у id не звіряються" 's/  \(\(size == \$\{#v\} \|\| size == \$\{#v\} \+ 1\)\) \|\| die 2 "\$DIR\/\$1 — зайве після числа"\n//'
