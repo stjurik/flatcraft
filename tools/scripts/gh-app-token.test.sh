@@ -276,15 +276,21 @@ printf '1/../../x\n' >"$APPDIR/installation-id"
 refuse "installation-id зі шляхом" 2 -- flatcraft
 mv "$ROOT/inst.bak" "$APPDIR/installation-id"
 
-# Поза /tmp/ швів немає: GH_APP_DIR, GH_APP_CURL і $HOME ігноруються — тека з passwd,
-# curl — /usr/bin/curl. На машині з налаштованим ключем App копію НЕ запускаємо зовсім:
-# вона взяла б справжній ключ і пішла б у живий GitHub.
+# Два сценарії нижче запускають скрипт БЕЗ швів: тека — з passwd, curl — /usr/bin/curl.
+# На машині з налаштованим ключем App вони взяли б справжній ключ і пішли б у живий
+# GitHub — тому одна спільна перевірка, і без неї жоден із них не запускається.
 home_pw=$(getent passwd "$(id -u)" | cut -d: -f6)
+no_seams_ok=0
 if [[ -e "$home_pw/.config/hart-app" ]]; then
-  say "· поза /tmp/ — не запускалось: $home_pw/.config/hart-app існує"
+  say "· без швів (поза /tmp/, bash -c) — не запускалось: $home_pw/.config/hart-app існує"
 elif [[ ! -x /usr/bin/curl ]]; then
-  say "· поза /tmp/ — не запускалось: немає /usr/bin/curl"
+  say "· без швів (поза /tmp/, bash -c) — не запускалось: немає /usr/bin/curl"
 else
+  no_seams_ok=1
+fi
+
+# Поза /tmp/ швів немає: GH_APP_DIR, GH_APP_CURL і $HOME ігноруються.
+if ((no_seams_ok)); then
   OUT_DIR=$(mktemp -d /var/tmp/gh-app-token-test.XXXXXX)
   cp "$UNDER" "$OUT_DIR/gh-app-token.sh"
   rm -rf "$LOG"
@@ -302,17 +308,25 @@ else
 fi
 
 # Код з libexec, запущений через `bash -c` з $0 у /tmp/, швів не вмикає.
-: >"$ROOT/fake-zero.sh" # існує — інакше realpath $0 і так нічого не дав би
-rm -rf "$LOG"
-mkdir "$LOG"
-rc=0
-env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" GH_APP_CURL="$BIN/curl" \
-  bash -c "$(cat "$UNDER")" "$ROOT/fake-zero.sh" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
-if ((rc == 2)) && ! curl_called && ! grep -qF "$APPDIR" "$ROOT/err"; then
-  ok "bash -c з \$0 у /tmp/ — шви вимкнено (GH_APP_DIR, GH_APP_CURL проігноровано)"
-else
-  bad "bash -c: rc=$rc $(cat "$ROOT/err")"
+if ((no_seams_ok)); then
+  : >"$ROOT/fake-zero.sh" # існує — інакше realpath $0 і так нічого не дав би
+  rm -rf "$LOG"
+  mkdir "$LOG"
+  rc=0
+  env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" GH_APP_CURL="$BIN/curl" \
+    bash -c "$(cat "$UNDER")" "$ROOT/fake-zero.sh" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+  if ((rc == 2)) && ! curl_called && ! grep -qF "$APPDIR" "$ROOT/err"; then
+    ok "bash -c з \$0 у /tmp/ — шви вимкнено (GH_APP_DIR, GH_APP_CURL проігноровано)"
+  else
+    bad "bash -c: rc=$rc $(cat "$ROOT/err")"
+  fi
 fi
+
+# Шов GH_APP_CURL у /tmp-копії: неіснуючий curl чи тека — код 2 і діагноз до ключа.
+refuse "GH_APP_CURL неіснуючий" 2 GH_APP_CURL="$ROOT/no-such-curl" -- flatcraft
+grep -q 'curl не знайдено' "$ROOT/err" && ok "діагноз — «curl не знайдено»" || bad "неіснуючий curl: $(cat "$ROOT/err")"
+refuse "GH_APP_CURL — тека" 2 GH_APP_CURL="$ROOT" -- flatcraft
+refuse "GH_APP_CURL відносний" 2 GH_APP_CURL=curl -- flatcraft
 
 # Змінні довіри TLS викликача до curl не доходять. (BASH_ENV bash виконує ще до
 # скрипта — від нього захищає лише чисте середовище дверей, orch-gh.sh, тут не перевіряється.)
@@ -397,12 +411,18 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "токен віддано і без 201" 's/\[\[ "\$code" != 201 \|\| -z "\$token" \]\]/[[ -z "\$token" ]]/'
   mutate "id без перевірки на цифри" 's/\[\[ "\$v" =~ \^\[0-9\]\{1,12\}\$ \]\]/true/'
   mutate "лише https знято" "s/--proto '=https' //"
-  mutate "шви GH_APP_* і поза /tmp" 's/if \[\[ "\$self" == \/tmp\/\* \]\]; then/if true; then/'
   mutate "кінцевий / не знято" 's/while \[\[ "\$DIR" == \*\/ && "\$DIR" != \/ \]\]; do DIR=\$\{DIR%\/\}; done\n//'
   mutate "без Content-Type" "s/  -H 'Content-Type: application\/json' \\\\\n//"
-  mutate "шов за \$0" 's/src=\$\{BASH_SOURCE\[0\]:-\}/src=\$0/'
   mutate "SSL_CERT_FILE викликача" 's/unset CURL_CA_BUNDLE SSL_CERT_FILE /unset CURL_CA_BUNDLE /'
-  mutate "шов GH_APP_CURL і поза /tmp" 's/  \[\[ -n "\$\{GH_APP_CURL:-\}" \]\] && CURL=\$GH_APP_CURL\n//; s/(if \[\[ "\$self" == \/tmp\/\* \]\]; then\n)/[[ -n "\$\{GH_APP_CURL:-\}" ]] \&\& CURL=\$GH_APP_CURL\n$1/'
+  mutate "curl не перевіряється до ключа" 's/^\[\[ "\$CURL" == \/\* && -f "\$CURL" && -x "\$CURL" \]\] \|\| die 2 "curl не знайдено: \$CURL"\n//m'
+  # Мутанти швів убивають лише сценарії без швів — на налаштованій машині їх не ганяємо.
+  if ((no_seams_ok)); then
+    mutate "шви GH_APP_* і поза /tmp" 's/if \[\[ "\$self" == \/tmp\/\* \]\]; then/if true; then/'
+    mutate "шов за \$0" 's/src=\$\{BASH_SOURCE\[0\]:-\}/src=\$0/'
+    mutate "шов GH_APP_CURL і поза /tmp" 's/  \[\[ -n "\$\{GH_APP_CURL:-\}" \]\] && CURL=\$GH_APP_CURL\n//; s/(if \[\[ "\$self" == \/tmp\/\* \]\]; then\n)/[[ -n "\$\{GH_APP_CURL:-\}" ]] \&\& CURL=\$GH_APP_CURL\n$1/'
+  else
+    say "· мутації швів — не запускались (сценарії без швів пропущено)"
+  fi
   mutate "SSL_CERT_DIR і CURL_HOME викликача" 's/ SSL_CERT_DIR CURL_HOME / /'
   mutate "PATH викликача" 's/export PATH=\/usr\/bin:\/bin\n//'
   mutate "CURL_CA_BUNDLE викликача" 's/unset CURL_CA_BUNDLE /unset /'
