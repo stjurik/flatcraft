@@ -1437,6 +1437,22 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
   if [[ -z "$vimp" || -z "$vj" ]] || ((vimp > vj)); then
     violations+=("verify.yml: import orchestrator-key.yml (${vimp:-—}) не перед V22j (${vj:-—}) — \`--tags verify\` звірить authorized_keys без ключа оркестратора (контрприклад E)")
   fi
+  # Інваріант 21 — помічник довіри оркестратора виконується від orchestrator, не від
+  # root (hart-inbox #35, 05.12): root-задача в теці користувача йшла за симлінком; від
+  # власника ОС не пустить далі його власних прав. Кожна задача, що ЗАПУСКАЄ
+  # a8-orch-trust (не встановлює — з dest:), мусить мати become_user a8_orch_user і не
+  # мати `become: false` (рецензія дельти #355 44f200e..b11560e, п.1). Коментарі —
+  # без впливу (strip_comments).
+  while IFS= read -r bad_trust; do
+    [[ -n "$bad_trust" ]] && violations+=("tasks/main.yml:$bad_trust: a8-orch-trust запускається не від orchestrator (інваріант 21)")
+  done < <(strip_comments "$TASKS/main.yml" | awk -F'\t' '
+    function flush() { if (run && !dest && (!bu || bfalse)) print start; run = 0; bu = 0; bfalse = 0; dest = 0 }
+    $2 ~ /^- / { flush(); start = $1 }
+    $2 ~ /^[[:space:]]+dest:/ { dest = 1 }
+    $2 ~ /a8-orch-trust/ { run = 1 }
+    $2 ~ /^[[:space:]]+become_user:[[:space:]]*"\{\{ a8_orch_user \}\}"[[:space:]]*$/ { bu = 1 }
+    $2 ~ /^[[:space:]]+become:[[:space:]]*(false|no|False)[[:space:]]*$/ { bfalse = 1 }
+    END { flush() }')
   for f in "$ROOT"/infra/ansible/group_vars/*.yml; do
     [[ -f "$f" ]] || continue
     while IFS= read -r hit; do
@@ -1520,10 +1536,13 @@ while IFS= read -r -d '' tf; do
       if (child) { cset = 1; cagent = agent; cnonroot = nonroot }
       else { pset = 1; pagent = agent; pnonroot = nonroot }
     }
-    function scan_refs(l,   t) {
-      if (l ~ vars || l ~ /\/home\/agent\// || l ~ /~agent/) refs = 1
-      if (l ~ /a8_agent_home/) {
-        t = l; gsub(/\{\{-? ?a8_agent_home ?-?\}\}["\047]?[ \t]*$/, "", t)
+    function scan_refs(l,   t, v) {
+      # Судимо ЗНАЧЕННЯ: ключ рядка (`a8_repo_dir: …` у vars:, що перевизначає змінну для
+      # іншої теки, як у шаблоні помічника для orchestrator) — не згадка теки agent.
+      v = l; sub(/^[ \t]+(- )?[A-Za-z_][A-Za-z0-9_]*:[ \t]*/, "", v)
+      if (v ~ vars || v ~ /\/home\/agent\// || v ~ /~agent/) refs = 1
+      if (v ~ /a8_agent_home/) {
+        t = v; gsub(/\{\{-? ?a8_agent_home ?-?\}\}["\047]?[ \t]*$/, "", t)
         if (t ~ /a8_agent_home/) refs = 1
       }
       if (l ~ /^[ \t]+user:[ \t]*["\047]?(\{\{-? ?a8_agent_user ?-?\}\}|agent)["\047]?[ \t]*$/) refs = 1

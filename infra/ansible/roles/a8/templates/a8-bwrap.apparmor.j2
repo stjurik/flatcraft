@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+# Профіль AppArmor лише для /usr/bin/bwrap (рішення Архітектора 05.12, hart-inbox #35;
+# S3b, ADR-044). ЧОМУ: на A8 kernel.apparmor_restrict_unprivileged_userns=1 (вимір
+# S3-0, M8) — Ubuntu 24.04 забирає привілеї в непривілейованому просторі імен, а bwrap
+# вони потрібні для монтувань пісочниці Claude Code. Загальне обмеження не чіпаємо (воно
+# захищає хост від усіх інших програм) — дозволяємо userns лише цьому бінарнику, як
+# Ubuntu пропонує застосункам під цим обмеженням. Текст — з документації Claude Code
+# (sandboxing, Linux), ім'я профілю своє, щоб не зіткнутися з профілями пакетів.
+# Залишковий ризик — README ролі §7-ter.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile a8-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/a8-bwrap>
+}
