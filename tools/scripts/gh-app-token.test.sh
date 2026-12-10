@@ -83,7 +83,8 @@ run() { # run [VAR=…]… -- <аргументи скрипта>; stdout → $R
   shift
   rm -rf "$LOG"
   mkdir "$LOG"
-  env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" "${envs[@]}" \
+  env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" GH_APP_CURL="$BIN/curl" \
+    CURL_CA_BUNDLE="$ROOT/evil-ca.pem" "${envs[@]}" \
     bash "$UNDER" "$@" >"$ROOT/out" 2>"$ROOT/err" </dev/null
 }
 curl_called() { [[ -e "$LOG/argv" ]]; }
@@ -155,6 +156,11 @@ if ! grep -qF -- "$s" "$LOG/env" && ! grep -qF -- "$KEYMARK" "$LOG/env" && ! gre
 else
   bad "секрет у середовищі curl"
 fi
+if grep -qx 'PATH=/usr/bin:/bin' "$LOG/env" && ! grep -q '^CURL_CA_BUNDLE=' "$LOG/env"; then
+  ok "curl — зі своїм PATH і без CURL_CA_BUNDLE викликача"
+else
+  bad "середовище curl: $(grep -E '^(PATH|CURL_CA_BUNDLE)=' "$LOG/env")"
+fi
 if [[ "$(cat "$LOG/body" 2>/dev/null)" == '{"repositories":["flatcraft"]}' ]]; then
   ok "тіло запиту — токен лише на flatcraft"
 else
@@ -222,20 +228,43 @@ refuse "ключа немає" 2 GH_APP_DIR="$ROOT/nokey" -- flatcraft
 if [[ "$(id -u)" == 0 ]]; then
   chown nobody "$APPDIR/private-key.pem"
   refuse "ключ чужого власника" 2 -- flatcraft
+  grep -q 'власник не я' "$ROOT/err" && ok "діагноз — «власник не я»" || bad "чужий власник: $(cat "$ROOT/err")"
   chown 0 "$APPDIR/private-key.pem"
 else
-  say "· ключ чужого власника — пропущено (потрібен root для chown)"
+  # Без root чужий файл не створити, але тека «/» належить root — і власника
+  # перевіряють раніше за права, тож діагноз саме «власник не я».
+  refuse "тека чужого власника (/)" 2 GH_APP_DIR=/ -- flatcraft
+  grep -q 'власник не я' "$ROOT/err" && ok "діагноз — «власник не я»" || bad "чужий власник: $(cat "$ROOT/err")"
 fi
 
 cp "$APPDIR/private-key.pem" "$ROOT/key.bak"
 printf -- '-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n' >"$APPDIR/private-key.pem"
 refuse "ключ пошкоджений" 2 -- flatcraft
-grep -q 'підпис JWT не вдався' "$ROOT/err" && ok "діагноз — «підпис JWT не вдався»" || bad "пошкоджений ключ: $(cat "$ROOT/err")"
+grep -q 'ключ не RSA' "$ROOT/err" && ok "діагноз — «ключ не RSA, з паролем чи пошкоджений»" || bad "пошкоджений ключ: $(cat "$ROOT/err")"
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$APPDIR/private-key.pem" 2>/dev/null
+chmod 600 "$APPDIR/private-key.pem"
+refuse "ключ ECDSA (не RS256)" 2 -- flatcraft
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -aes256 -pass pass:secret \
+  -out "$APPDIR/private-key.pem" 2>/dev/null
+chmod 600 "$APPDIR/private-key.pem"
+rc=0
+script -qec "env PATH='$BIN:$PATH' STUB_LOG='$LOG' GH_APP_DIR='$APPDIR' GH_APP_CURL='$BIN/curl' timeout 20 bash '$UNDER' flatcraft | cat" /dev/null \
+  >"$ROOT/tty-out" 2>&1 </dev/null || rc=$?
+grep -q 'ключ не RSA, з паролем' "$ROOT/tty-out" && ok "ключ з паролем → відмова, пароля з термінала не чекає" ||
+  bad "ключ з паролем: rc=$rc $(head -c 300 "$ROOT/tty-out")"
 cp "$ROOT/key.bak" "$APPDIR/private-key.pem"
 
 cp "$APPDIR/app-id" "$ROOT/app-id.bak"
 printf '424242\n1\n' >"$APPDIR/app-id"
 refuse "app-id у два рядки" 2 -- flatcraft
+printf '424242\n\n\n' >"$APPDIR/app-id"
+refuse "app-id з кількома кінцевими \\n" 2 -- flatcraft
+printf '4242\00042\n' >"$APPDIR/app-id"
+refuse "app-id з NUL" 2 -- flatcraft
+printf '424242' >"$APPDIR/app-id"
+rc=0
+run -- flatcraft || rc=$?
+((rc == 0)) && ok "app-id без кінцевого \\n — приймається" || bad "app-id без \\n: rc=$rc $(cat "$ROOT/err")"
 printf '42a\n' >"$APPDIR/app-id"
 refuse "app-id не число" 2 -- flatcraft
 printf '1,"x":"y\n' >"$APPDIR/app-id"
@@ -257,7 +286,10 @@ env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" H
   bash "$OUT_DIR/gh-app-token.sh" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
 rm -rf "$OUT_DIR"
 home_pw=$(getent passwd "$(id -u)" | cut -d: -f6)
-if ((rc == 2)) && ! curl_called && grep -qF "$home_pw/.config/hart-app" "$ROOT/err" && ! grep -qF "$APPDIR" "$ROOT/err"; then
+if [[ -e "$home_pw/.config/hart-app" ]]; then
+  # На налаштованій машині копія поза /tmp/ взяла б справжній ключ — тест не для неї.
+  say "· поза /tmp/ — пропущено: $home_pw/.config/hart-app існує"
+elif ((rc == 2)) && ! curl_called && grep -qF "$home_pw/.config/hart-app" "$ROOT/err" && ! grep -qF "$APPDIR" "$ROOT/err"; then
   ok "поза /tmp/ GH_APP_DIR і \$HOME ігноруються — тека з passwd"
 elif ((rc == 0)); then
   bad "поза /tmp/ взято GH_APP_DIR (rc=0)"
@@ -269,7 +301,7 @@ fi
 rm -rf "$LOG"
 mkdir "$LOG"
 rc=0
-script -qec "env PATH='$BIN:$PATH' STUB_LOG='$LOG' STUB_TOKEN='$TOKEN' GH_APP_DIR='$APPDIR' bash '$UNDER' flatcraft" /dev/null \
+script -qec "env PATH='$BIN:$PATH' STUB_LOG='$LOG' STUB_TOKEN='$TOKEN' GH_APP_DIR='$APPDIR' GH_APP_CURL='$BIN/curl' bash '$UNDER' flatcraft" /dev/null \
   >"$ROOT/tty-out" 2>&1 </dev/null || rc=$?
 if ((rc == 2)) && ! curl_called && ! grep -qF "$TOKEN" "$ROOT/tty-out"; then
   ok "stdout — термінал → 2, токен не карбується"
@@ -321,16 +353,12 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
       ok "мутація «$1» убита"
     fi
   }
-  mutate "curl читає ~/.curlrc (без -q)" 's/curl -q -sS/curl -sS/'
+  mutate "curl читає ~/.curlrc (без -q)" 's/"\$CURL" -q -sS/"\$CURL" -sS/'
   mutate "JWT в argv" 's/  --header \@- /  -H "Authorization: Bearer \$jwt" /'
   mutate "права ключа не перевіряються" 's/\(\(\(8#\$m & 8#077\) == 0\)\)/true/'
   mutate "симлінк прийнято" 's/  \[\[ ! -L "\$1" \]\] \|\| die 2 "\$1 — симлінк"\n//'
-  # Чужого власника створити може лише root (chown); у CI набір іде не від root.
-  if [[ "$(id -u)" == 0 ]]; then
-    mutate "власник не перевіряється" 's/\[\[ "\$o" == "\$uid" \]\]/true/'
-  else
-    say "· мутація «власник не перевіряється» — пропущено (потрібен root)"
-  fi
+  # Від root — chown ключа, без root — тека «/»: перевірку власника доводить кожен прогін.
+  mutate "власник не перевіряється" 's/\[\[ "\$o" == "\$uid" \]\]/true/'
   mutate "білий список репозиторіїв знято" 's/  flatcraft \| hart-inbox\) REPO=\$1 ;;/  *) REPO=\$1 ;;/'
   mutate "друк у термінал дозволено" 's/\[\[ -t 1 \]\] && die 2/[[ -t 9 ]] \&\& die 2/'
   mutate "exp = 1 год" 's/now \+ 540/now + 3540/'
@@ -341,11 +369,13 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "токен віддано і без 201" 's/\[\[ "\$code" != 201 \|\| -z "\$token" \]\]/[[ -z "\$token" ]]/'
   mutate "id без перевірки на цифри" 's/\[\[ "\$v" =~ \^\[0-9\]\{1,12\}\$ \]\]/true/'
   mutate "лише https знято" "s/--proto '=https' //"
-  mutate "шов GH_APP_DIR і поза /tmp" 's/\[\[ "\$self" == \/tmp\/\* && -n/[[ -n/'
+  mutate "шви GH_APP_* і поза /tmp" 's/if \[\[ "\$self" == \/tmp\/\* \]\]; then/if true; then/'
   mutate "кінцевий / не знято" 's/while \[\[ "\$DIR" == \*\/ && "\$DIR" != \/ \]\]; do DIR=\$\{DIR%\/\}; done\n//'
-  mutate "збій openssl — код 1" 's/ \|\|\n  die 2 "підпис JWT не вдався \(ключ пошкоджений чи не RSA\)"//'
   mutate "без Content-Type" "s/  -H 'Content-Type: application\/json' \\\\\n//"
-  mutate "id — лише перший рядок" 's/v=\$\(head -c 64 -- "\$DIR\/\$1"\) \|\| die 2 "\$DIR\/\$1 — не читається"/IFS= read -r v <"\$DIR\/\$1" || true/'
+  mutate "PATH викликача" 's/export PATH=\/usr\/bin:\/bin\n//'
+  mutate "CURL_CA_BUNDLE викликача" 's/unset CURL_CA_BUNDLE /unset /'
+  mutate "кінцеві \\n і NUL у id не звіряються" 's/  \(\(size == \$\{#v\} \|\| size == \$\{#v\} \+ 1\)\) \|\| die 2 "\$DIR\/\$1 — зайве після числа"\n//'
+  mutate "тип ключа не перевіряється" 's/openssl rsa -in "\$KEY" -passin pass: -check -noout >\/dev\/null 2>&1 <\/dev\/null \|\|/true ||/'
   mutate "керівні символи в message" 's/"".join\(c if c.isprintable\(\) else " " for c in str\(m\)\[:200\]\)/str(m)[:200].replace("\\n", " ")/'
 fi
 

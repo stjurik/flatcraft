@@ -35,6 +35,11 @@
 set -euo pipefail
 export LC_ALL=C
 umask 077
+# Свій PATH і без змінних, що міняють довіру TLS curl/openssl: підставний curl
+# чи чужий CA-бандл від викликача отримали б JWT. Проксі-змінні лишаються:
+# через HTTPS-проксі йде лише CONNECT, заголовок — усередині TLS.
+export PATH=/usr/bin:/bin
+unset CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR CURL_HOME OPENSSL_CONF
 
 API=https://api.github.com
 
@@ -54,7 +59,11 @@ home=$(getent passwd "$(id -u)" | cut -d: -f6) || die 2 "немає запису
 [[ -n "$home" ]] || die 2 "немає домашньої теки в passwd"
 DIR=$home/.config/hart-app
 self=$(realpath -- "$0") || die 2 "не знаю, де лежу"
-[[ "$self" == /tmp/* && -n "${GH_APP_DIR:-}" ]] && DIR=$GH_APP_DIR
+CURL=/usr/bin/curl
+if [[ "$self" == /tmp/* ]]; then
+  [[ -n "${GH_APP_DIR:-}" ]] && DIR=$GH_APP_DIR
+  [[ -n "${GH_APP_CURL:-}" ]] && CURL=$GH_APP_CURL
+fi
 # Кінцевий «/» розіменував би симлінк у перевірках нижче — знімаємо.
 while [[ "$DIR" == */ && "$DIR" != / ]]; do DIR=${DIR%/}; done
 KEY=$DIR/private-key.pem
@@ -74,15 +83,23 @@ check_private() { # check_private <шлях> <вид: -d|-f>
 check_private "$DIR" -d
 check_private "$KEY" -f
 
-read_id() { # read_id <файл> — увесь файл: один рядок цифр, інакше відмова
-  local v=""
+read_id() { # read_id <файл> — увесь файл: цифри і щонайбільше один кінцевий \n
+  local v="" size
   [[ -f "$DIR/$1" && ! -L "$DIR/$1" ]] || die 2 "$DIR/$1 — немає"
+  size=$(stat -c %s -- "$DIR/$1") || die 2 "$DIR/$1 — stat не вдався"
   v=$(head -c 64 -- "$DIR/$1") || die 2 "$DIR/$1 — не читається"
   [[ "$v" =~ ^[0-9]{1,12}$ ]] || die 2 "$DIR/$1 — не число"
+  # $(…) зрізає всі кінцеві \n і NUL — тож звіряємо розмір файла з прочитаним.
+  ((size == ${#v} || size == ${#v} + 1)) || die 2 "$DIR/$1 — зайве після числа"
   printf '%s' "$v"
 }
 APP_ID=$(read_id app-id)
 INST_ID=$(read_id installation-id)
+
+# Ключ — RSA без пароля: інакше підпис був би не RS256 (GitHub відмовить — код 3
+# замість 2) чи openssl чекав би пароля з термінала.
+openssl rsa -in "$KEY" -passin pass: -check -noout >/dev/null 2>&1 </dev/null ||
+  die 2 "ключ не RSA, з паролем чи пошкоджений"
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
@@ -91,13 +108,13 @@ b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now=$(date +%s)
 header=$(printf '%s' '{"alg":"RS256","typ":"JWT"}' | b64url)
 payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' "$((now - 60))" "$((now + 540))" "$APP_ID" | b64url)
-sig=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign "$KEY" -binary 2>/dev/null | b64url) ||
+sig=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign "$KEY" -passin pass: -binary 2>/dev/null | b64url) ||
   die 2 "підпис JWT не вдався (ключ пошкоджений чи не RSA)"
 [[ -n "$sig" ]] || die 2 "підпис JWT не вдався"
 jwt="$header.$payload.$sig"
 
 body=$(printf '{"repositories":["%s"]}' "$REPO")
-resp=$(printf 'Authorization: Bearer %s\n' "$jwt" | curl -q -sS --proto '=https' --max-time 30 \
+resp=$(printf 'Authorization: Bearer %s\n' "$jwt" | "$CURL" -q -sS --proto '=https' --max-time 30 \
   -X POST -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
   -H 'Content-Type: application/json' \
   --header @- --data-binary "$body" -w '\n%{http_code}' \
