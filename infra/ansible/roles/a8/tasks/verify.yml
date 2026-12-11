@@ -1077,6 +1077,7 @@
     - orch-gh.sh
     - orch-labels.tsv
     - gh-app-token.sh
+    - orch-step-gh.sh
   register: a8_v_lx
 
 - name: V29b — checksums of the same scripts in the repository
