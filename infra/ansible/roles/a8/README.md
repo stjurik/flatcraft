@@ -518,10 +518,11 @@ restrict,command="/usr/local/bin/a8-ctl" ssh-ed25519 AAAA… a8-ctl@t470
 - **`orch-queue.sh status | enqueue <файл> | requeue <id>…`** — на A8 через `ssh -F /etc/a8/orchestrator-ctl/ssh_config a8-local` (ключ S3a); тека є, а конфігу немає — відмова; на T470 (теки немає) — `ssh a8-ctl`. Інших дієслів немає; відмова — код 126 до будь-якого запиту, без повтору аргументів моделі.
 - **`orch-outbox-read.py`** — єдиний спосіб, яким двері беруть файл: ім'я прямо в `~orchestrator/outbox`, тека й файл з `O_NOFOLLOW`, на дескрипторі — звичайний файл, власник — той, хто запускає, `st_nlink == 1`, ≤ 64 КіБ; двері передають його в ssh байт у байт (через тимчасовий файл), порожній — відмова.
 - Двері — `bash -p`, свій `PATH`, ssh і читач — з `env -i`; читач — `python3 -I`. Шви `ORCH_*` для тестів діють лише в копії з `/tmp/` (fail closed). Кожне з цього тримає динамічний сценарій і мутант у `orch-queue.test.sh`.
-- `orch-*` і `check-agy-scope.sh` — у backstop заборонених шляхів агента (інваріант 18).
-- **V29**: `/usr/local`, `/usr/local/libexec`, `/usr/local/libexec/a8-orch` — справжні теки root 0755; копії = репозиторію, звичайні файли 0755 root; `test -w` від `orchestrator` — рівно 1 на теку й кожен файл; `orch-queue.sh status` від `orchestrator` — 0; читач outbox від `orchestrator` віддає пробний файл байт у байт, а на `../outbox/…` відмовляє без повтору аргументу (V29f2–g).
+- **`orch-gh.sh`** (S3b′-2) — GitHub: `comment <repo> <n> <файл з outbox>`, `ready|draft|update-branch <n>`, `label <repo> <n> <±мітка>…`, `inbox-list`, `issue <repo> <n> [--since <ISO>]`, `pr <n>`; `repo` — лише flatcraft і hart-inbox. Токен на один репозиторій карбує **`gh-app-token.sh`** (S3d) на кожен виклик, з ключа `~orchestrator/.config/hart-app/`; токен — у заголовку з memfd, не в argv. Мітки — `orch-labels.tsv` з libexec; `ai-*`, `STOP`, `спринт` — відмова, вшита в скрипт. Пагінація до кінця, понад 1000 — помилка. `review-status` і двері кроку `orch-step-gh.sh` — S3b′-2b. Тримає `orch-gh.test.sh`.
+- `orch-*`, `gh-app-token.sh` і `check-agy-scope.sh` — у backstop заборонених шляхів агента (інваріант 18).
+- **V29**: `/usr/local`, `/usr/local/libexec`, `/usr/local/libexec/a8-orch` — справжні теки root 0755; копії = репозиторію, звичайні файли root 0755 (список міток `.tsv` — 0644); `test -w` від `orchestrator` — рівно 1 на теку й кожен файл; `orch-queue.sh status` від `orchestrator` — 0; читач outbox від `orchestrator` віддає пробний файл байт у байт, а на `../outbox/…` відмовляє без повтору аргументу; `orch-gh.sh` без дієслова — 126 (V29f2–g).
 
-Далі: `orch-gh.sh` (S3b′-2) і правило «цілим рядком» у хуку разом з allow дверей (S3b′-3). `agy-call.sh` у libexec ще не встановлено.
+Далі: `review-status` і `orch-step-gh.sh` (S3b′-2b), правило «цілим рядком» у хуку разом з allow дверей (S3b′-3). `agy-call.sh` у libexec ще не встановлено.
 
 ## 8. Змінні
 

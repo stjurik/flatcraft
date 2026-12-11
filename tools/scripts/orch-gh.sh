@@ -1,0 +1,510 @@
+#!/usr/bin/python3 -I
+"""orch-gh.sh — двері оркестратора до GitHub з фіксованими дієсловами (S3b′, ADR-044 п.4, п.6).
+
+Мова — Python, назва `.sh` — з контракту S3 (allow профілю A8 називає саме цей шлях).
+
+ЧОМУ. Модель кроку працює в пісочниці й токена App не має (S3b). Пише в GitHub і читає
+приватний hart-inbox вона лише цими дверима: вони йдуть поза пісочницею
+(excludedCommands), лежать у libexec (root, модель файл не змінить), токен карбують самі
+на кожен виклик (gh-app-token.sh, S3d) і нікуди його не передають. Модель бачить дієслова,
+а не `gh api`: довільного шляху API тут немає.
+
+  orch-gh.sh comment <repo> <n> <файл з outbox>
+  orch-gh.sh ready <n> | draft <n> | update-branch <n>          # PR у flatcraft
+  orch-gh.sh label <repo> <n> <+мітка|-мітка>…
+  orch-gh.sh inbox-list
+  orch-gh.sh issue <repo> <n> [--since <ISO-час>]
+  orch-gh.sh pr <n>
+
+`repo` — лише flatcraft або hart-inbox; `n` — число; `--since` — YYYY-MM-DDTHH:MM:SSZ.
+`review-status` — наступним етапом (S3b′-2b), тут його немає.
+
+МЕЖІ.
+- Відмова — код 126 ДО будь-якого запиту (і до карбування токена); повідомлення не
+  повторює аргументів моделі. Помилка GitHub — код 1, лише HTTP-код і `message`.
+- `<файл>` читає orch-outbox-read.py з libexec (лише ~/outbox, O_NOFOLLOW, власник,
+  st_nlink == 1, ≤ 64 КіБ — S3b′-1).
+- Мітки: `ai-*`, `STOP`, `спринт` — відмова, вшита тут; решта — точний збіг з
+  orch-labels.tsv з libexec. У шляху DELETE мітка лише закодована (`/`, `..`, `%` до
+  ресурсу не доходять).
+- Токен — у заголовку, який curl читає з memfd (`--header @/dev/fd/N`), тіло — зі stdin:
+  ні токена, ні тексту моделі в argv (`ps`). `curl -q`: ~/.curlrc не читається.
+- Пагінація: усі сторінки за `Link: rel="next"` (лише https://api.github.com/repos/stjurik/<той
+  самий репозиторій>/ — токен на інший хост не піде); понад 1000 елементів, понад 11 сторінок
+  чи повтор адреси — помилка, а не обрізання й не вічний цикл.
+- ready/draft — у REST їх немає, лише GraphQL: два ФІКСОВАНІ запити, модель дає тільки n.
+- Усі дочірні процеси — з чистим середовищем (PATH, LANG, HOME з passwd).
+
+Шви для тестів (ORCH_LIBEXEC, ORCH_CURL) діють, лише коли скрипт лежить у /tmp/
+(fail closed, як orch-queue.sh). `-I`: python не бере PYTHON* і не додає теку скрипта
+й cwd у sys.path.
+"""
+
+import json
+import os
+import pwd
+import re
+import subprocess
+import sys
+import urllib.parse
+
+OWNER = "stjurik"
+API = "https://api.github.com"
+REPOS = ("flatcraft", "hart-inbox")
+MAX_ITEMS = 1000
+# Сторінок — не більше, ніж треба на MAX_ITEMS по 100, плюс одна: порожні сторінки з
+# rel="next" не крутять цикл вічно.
+MAX_PAGES = MAX_ITEMS // 100 + 1
+NUM = re.compile(r"[1-9][0-9]{0,6}\Z")
+ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+MARK = b"\n@@ORCH@@"
+
+SEAMS = os.path.realpath(__file__).startswith("/tmp/")
+
+
+def seam(name: str, default: str) -> str:
+    return (os.environ.get(name) or default) if SEAMS else default
+
+
+LIBEXEC = seam("ORCH_LIBEXEC", "/usr/local/libexec/a8-orch")
+CURL = seam("ORCH_CURL", "/usr/bin/curl")
+HOME = pwd.getpwuid(os.geteuid()).pw_dir
+CLEAN_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": HOME}
+if SEAMS:
+    for k in ("STUB_LOG", "STUB_FIX", "ORCH_OUTBOX", "ORCH_OWNER_UID"):
+        if k in os.environ:
+            CLEAN_ENV[k] = os.environ[k]
+
+GQL_READY = (
+    "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})"
+    "{pullRequest{number isDraft}}}"
+)
+GQL_DRAFT = (
+    "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id})"
+    "{pullRequest{number isDraft}}}"
+)
+
+
+class Refused(Exception):
+    """Відмова до запиту — код 126."""
+
+
+class ApiError(Exception):
+    """GitHub відповів не так — код 1."""
+
+
+def printable(s: object, n: int = 200) -> str:
+    """Чужий текст у stderr — лише друковані символи (\\r, ESC не керують журналом)."""
+    return "".join(c if c.isprintable() else " " for c in str(s)[:n])
+
+
+def relay_stderr(raw: bytes) -> None:
+    """stderr дочірнього процесу — моделі лише друкованими символами, по рядку, не більше 20."""
+    for line in raw.decode("utf-8", "replace").splitlines()[:20]:
+        print(f"  {printable(line, 300)}", file=sys.stderr)
+
+
+def http_error(code: int, doc: object) -> ApiError:
+    msg = doc.get("message", "") if isinstance(doc, dict) else ""
+    return ApiError(f"HTTP {code}" + (f": {printable(msg)}" if msg else ""))
+
+
+def obj(x: object) -> dict:
+    """Поле відповіді, яке мусить бути об'єктом; інакше — порожній (далі — ApiError, не traceback)."""
+    return x if isinstance(x, dict) else {}
+
+
+def refuse(why: str) -> None:
+    raise Refused(why)
+
+
+# --- токен і транспорт -------------------------------------------------------------
+
+_tokens: dict[str, str] = {}
+
+
+def token(repo: str) -> str:
+    """Токен на один репозиторій; карбується на виклик дверей, не зберігається."""
+    if repo not in _tokens:
+        try:
+            r = subprocess.run(
+                [os.path.join(LIBEXEC, "gh-app-token.sh"), repo],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=CLEAN_ENV,
+                check=False,
+            )
+        except OSError:
+            raise ApiError("gh-app-token.sh не запустився") from None
+        t = r.stdout.decode("ascii", "replace").strip()
+        relay_stderr(r.stderr)
+        if r.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", t):
+            raise ApiError(f"токен App не викарбувано (код {r.returncode})")
+        _tokens[repo] = t
+    return _tokens[repo]
+
+
+def call(method: str, url: str, repo: str, body: object = None) -> tuple[int, object, str]:
+    """Один запит. Повертає (HTTP-код, JSON або None, заголовок Link)."""
+    if not url.startswith(API + "/"):
+        raise ApiError("адреса поза api.github.com")
+    hfd = os.memfd_create("orch-gh-hdr")
+    try:
+        os.write(hfd, f"Authorization: Bearer {token(repo)}\n".encode())
+        os.lseek(hfd, 0, os.SEEK_SET)
+        cmd = [
+            CURL, "-q", "-sS", "-g", "--proto", "=https", "--max-time", "60", "-X", method,
+            "-H", "Accept: application/vnd.github+json",
+            "-H", "X-GitHub-Api-Version: 2022-11-28",
+            "--header", f"@/dev/fd/{hfd}",
+            "-w", "\n@@ORCH@@%{http_code} %header{link}",
+        ]  # fmt: skip
+        data = b""
+        if body is not None:
+            cmd += ["-H", "Content-Type: application/json", "--data-binary", "@-"]
+            data = json.dumps(body, ensure_ascii=False).encode()
+        cmd.append(url)
+        try:
+            r = subprocess.run(
+                cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=CLEAN_ENV,
+                pass_fds=(hfd,), check=False,
+            )  # fmt: skip
+        except OSError:
+            raise ApiError("curl не запустився") from None
+    finally:
+        os.close(hfd)
+    relay_stderr(r.stderr)
+    if r.returncode != 0:
+        raise ApiError(f"curl не зміг (код {r.returncode})")
+    raw, sep, tail = r.stdout.rpartition(MARK)
+    if not sep:
+        raise ApiError("відповідь без коду")
+    code_s, _, link = tail.decode("ascii", "replace").partition(" ")
+    try:
+        doc = json.loads(raw) if raw.strip() else None
+    except ValueError:
+        doc = None
+    return int(code_s) if code_s.isdigit() else 0, doc, link.strip()
+
+
+def expect(method: str, path: str, repo: str, ok: tuple[int, ...], body: object = None) -> object:
+    code, doc, _ = call(method, API + path, repo, body)
+    if code not in ok:
+        raise http_error(code, doc)
+    return doc
+
+
+def next_link(link: str) -> str | None:
+    for part in link.split(","):
+        m = re.fullmatch(r'\s*<([^>]*)>\s*;\s*rel="next"\s*', part)
+        if m:
+            return m.group(1)
+        # «next» у формі, якої шаблон не знає, — відмова, а не мовчазна перша сторінка.
+        if re.search(r"rel\s*=\s*\"?[^,]*\bnext\b", part, re.IGNORECASE):
+            raise ApiError("заголовок Link з next у незнайомій формі")
+    return None
+
+
+def safe_next(url: str, repo: str) -> bool:
+    """Наступна сторінка — https://api.github.com/repos/stjurik/<repo>/… без `.`/`..` у шляху.
+
+    curl без --path-as-is згортає `..` (і закодоване `%2e%2e` GitHub міг би розкодувати),
+    тож рядковий префікс сам по собі не тримає межі репозиторію.
+    """
+    if not url.startswith(f"{API}/repos/{OWNER}/{repo}/"):
+        return False
+    path = urllib.parse.urlsplit(url).path
+    segs = urllib.parse.unquote(path).split("/")
+    return not any(seg in (".", "..") for seg in segs) and "\\" not in path
+
+
+def paginate(path: str, repo: str, key: str | None = None) -> list:
+    """Усі сторінки; наступна — лише в межах того самого репозиторію на api.github.com."""
+    items: list = []
+    url: str | None = API + path
+    seen: set[str] = set()
+    while url:
+        if url in seen or len(seen) >= MAX_PAGES:
+            raise ApiError("пагінація зациклилась чи понад межу сторінок")
+        seen.add(url)
+        code, doc, link = call("GET", url, repo)
+        if code != 200:
+            raise http_error(code, doc)
+        page = doc.get(key) if (key and isinstance(doc, dict)) else doc
+        if not isinstance(page, list):
+            raise ApiError("сторінка — не список")
+        items += page
+        if len(items) > MAX_ITEMS:
+            raise ApiError(f"понад {MAX_ITEMS} елементів — не обрізаю мовчки")
+        url = next_link(link)
+        if url is not None and not safe_next(url, repo):
+            raise ApiError("наступна сторінка поза цим репозиторієм на api.github.com")
+    return items
+
+
+def lst(x: object) -> list:
+    """Поле-список відповіді; null чи інше — порожній список, не TypeError."""
+    return x if isinstance(x, list) else []
+
+
+def login(u: object) -> str | None:
+    return u.get("login") if isinstance(u, dict) else None
+
+
+# --- перевірки аргументів (усі — до запиту) -----------------------------------------
+
+
+def arg_repo(s: str) -> str:
+    if s not in REPOS:
+        refuse("репозиторій — лише flatcraft або hart-inbox")
+    return s
+
+
+def arg_num(s: str) -> str:
+    if not NUM.match(s):
+        refuse("номер — лише число")
+    return s
+
+
+def read_outbox(name: str) -> str:
+    try:
+        r = subprocess.run(
+            [os.path.join(LIBEXEC, "orch-outbox-read.py"), name],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            env=CLEAN_ENV,
+            check=False,
+        )
+    except OSError:
+        refuse("читач outbox не запустився")
+    if r.returncode != 0:
+        refuse("файл не пройшов перевірки outbox")
+    try:
+        text = r.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        refuse("файл не в UTF-8")
+    if not text.strip():
+        refuse("файл порожній")
+    return text
+
+
+def load_labels() -> dict[str, set[str]]:
+    allowed: dict[str, set[str]] = {r: set() for r in REPOS}
+    try:
+        with open(os.path.join(LIBEXEC, "orch-labels.tsv"), encoding="utf-8") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                repo, sep, name = line.partition("\t")
+                if sep and repo in allowed and name and not re.search(r"\s", name):
+                    allowed[repo].add(name)
+    except (OSError, UnicodeDecodeError):
+        refuse("список міток у libexec не прочитано")
+    return allowed
+
+
+def hard_denied(name: str) -> bool:
+    """Мітки, які двері не чіпають ніколи — незалежно від файла списку."""
+    low = name.casefold()
+    return low.startswith("ai-") or low in ("stop", "спринт")
+
+
+# --- дієслова -----------------------------------------------------------------------
+
+
+def repo_path(repo: str) -> str:
+    return f"/repos/{OWNER}/{repo}"
+
+
+def v_comment(args: list[str]) -> object:
+    if len(args) != 3:
+        refuse("comment <repo> <n> <файл з outbox>")
+    repo, n = arg_repo(args[0]), arg_num(args[1])
+    text = read_outbox(args[2])
+    doc = expect("POST", f"{repo_path(repo)}/issues/{n}/comments", repo, (201,), {"body": text})
+    d = doc if isinstance(doc, dict) else {}
+    return {"id": d.get("id"), "html_url": d.get("html_url")}
+
+
+def get_pr(n: str) -> dict:
+    doc = expect("GET", f"{repo_path('flatcraft')}/pulls/{n}", "flatcraft", (200,))
+    if not isinstance(doc, dict):
+        raise ApiError("PR — не об'єкт")
+    return doc
+
+
+def v_ready_draft(args: list[str], want_draft: bool) -> object:
+    if len(args) != 1:
+        refuse("ready|draft <n>")
+    n = arg_num(args[0])
+    pr = get_pr(n)
+    if bool(pr.get("draft")) == want_draft:
+        return {"number": int(n), "draft": want_draft, "changed": False}
+    q = GQL_DRAFT if want_draft else GQL_READY
+    doc = expect("POST", "/graphql", "flatcraft", (200,), {"query": q, "variables": {"id": pr.get("node_id")}})
+    if not isinstance(doc, dict) or doc.get("errors"):
+        raise ApiError("GraphQL повернув помилку")
+    # «changed: true» — лише коли GitHub підтвердив новий стан, а не за самим кодом 200.
+    pr_after = obj(next(iter(obj(doc.get("data")).values()), None)).get("pullRequest")
+    if obj(pr_after).get("isDraft") is not want_draft:
+        raise ApiError("GraphQL не підтвердив новий стан чернетки")
+    return {"number": int(n), "draft": want_draft, "changed": True}
+
+
+def v_update_branch(args: list[str]) -> object:
+    if len(args) != 1:
+        refuse("update-branch <n>")
+    n = arg_num(args[0])
+    head = obj(get_pr(n).get("head")).get("sha", "")
+    if not SHA.match(str(head)):
+        raise ApiError("голова PR — не sha")
+    # expected_head_sha: якщо голова змінилась між читанням і PUT, GitHub відмовить.
+    expect("PUT", f"{repo_path('flatcraft')}/pulls/{n}/update-branch", "flatcraft", (202,),
+           {"expected_head_sha": head})  # fmt: skip
+    return {"number": int(n), "update_branch": "queued", "from_head": head}
+
+
+def v_label(args: list[str]) -> object:
+    if len(args) < 3:
+        refuse("label <repo> <n> <+мітка|-мітка>…")
+    repo, n = arg_repo(args[0]), arg_num(args[1])
+    allowed = load_labels()[repo]
+    add: list[str] = []
+    rm: list[str] = []
+    for op in args[2:]:
+        sign, name = op[:1], op[1:]
+        if sign not in ("+", "-") or not name:
+            refuse("мітка — лише +назва або -назва")
+        if hard_denied(name):
+            refuse("ai-*, STOP і спринт двері не чіпають")
+        if name not in allowed:
+            refuse("мітки немає в білому списку цього репозиторію")
+        (add if sign == "+" else rm).append(name)
+    base = f"{repo_path(repo)}/issues/{n}/labels"
+    if add:
+        expect("POST", base, repo, (200,), {"labels": add})
+    for name in rm:
+        # 404 — мітки на записі вже немає; результат той самий.
+        expect("DELETE", f"{base}/{urllib.parse.quote(name, safe='')}", repo, (200, 404))
+    return {"number": int(n), "added": add, "removed": rm}
+
+
+def v_inbox_list(args: list[str]) -> object:
+    if args:
+        refuse("inbox-list без аргументів")
+    items = paginate(f"{repo_path('hart-inbox')}/issues?state=open&per_page=100", "hart-inbox")
+    return [
+        {
+            "number": i.get("number"),
+            "title": i.get("title"),
+            "labels": [lb.get("name") for lb in lst(i.get("labels")) if isinstance(lb, dict)],
+            "updated_at": i.get("updated_at"),
+        }
+        for i in items
+        if isinstance(i, dict) and "pull_request" not in i
+    ]
+
+
+def v_issue(args: list[str]) -> object:
+    since = None
+    if len(args) == 4 and args[2] == "--since":
+        if not ISO.match(args[3]):
+            refuse("--since — лише YYYY-MM-DDTHH:MM:SSZ")
+        since = args[3]
+    elif len(args) != 2:
+        refuse("issue <repo> <n> [--since <ISO-час>]")
+    repo, n = arg_repo(args[0]), arg_num(args[1])
+    doc = expect("GET", f"{repo_path(repo)}/issues/{n}", repo, (200,))
+    if not isinstance(doc, dict):
+        raise ApiError("запис — не об'єкт")
+    d = doc
+    q = "per_page=100" + (f"&since={since}" if since else "")
+    comments = paginate(f"{repo_path(repo)}/issues/{n}/comments?{q}", repo)
+    return {
+        "number": d.get("number"),
+        "title": d.get("title"),
+        "state": d.get("state"),
+        "author": login(d.get("user")),
+        "labels": [lb.get("name") for lb in lst(d.get("labels")) if isinstance(lb, dict)],
+        "body": d.get("body"),
+        "comments": [
+            {"author": login(c.get("user")), "created_at": c.get("created_at"), "body": c.get("body")}
+            for c in comments
+            if isinstance(c, dict)
+        ],
+    }
+
+
+def v_pr(args: list[str]) -> object:
+    if len(args) != 1:
+        refuse("pr <n>")
+    n = arg_num(args[0])
+    pr = get_pr(n)
+    head = str(obj(pr.get("head")).get("sha", ""))
+    if not SHA.match(head):
+        raise ApiError("голова PR — не sha")
+    rp = repo_path("flatcraft")
+    statuses = paginate(f"{rp}/commits/{head}/statuses?per_page=100", "flatcraft")
+    checks = paginate(f"{rp}/commits/{head}/check-runs?per_page=100", "flatcraft", "check_runs")
+    reviews = paginate(f"{rp}/pulls/{n}/reviews?per_page=100", "flatcraft")
+    return {
+        "number": pr.get("number"),
+        "head": head,
+        "draft": pr.get("draft"),
+        "state": pr.get("state"),
+        "merged": pr.get("merged"),
+        "author": login(pr.get("user")),
+        "base": obj(pr.get("base")).get("ref"),
+        "statuses": [
+            {"context": s.get("context"), "state": s.get("state"), "creator": login(s.get("creator"))}
+            for s in statuses
+            if isinstance(s, dict)
+        ],
+        "checks": [
+            {"name": c.get("name"), "status": c.get("status"), "conclusion": c.get("conclusion"),
+             "app": obj(c.get("app")).get("slug")}  # fmt: skip
+            for c in checks
+            if isinstance(c, dict)
+        ],
+        "reviews": [
+            {"author": login(r.get("user")), "state": r.get("state"), "commit_id": r.get("commit_id"),
+             "submitted_at": r.get("submitted_at")}  # fmt: skip
+            for r in reviews
+            if isinstance(r, dict)
+        ],
+    }
+
+
+VERBS = {
+    "comment": v_comment,
+    "ready": lambda a: v_ready_draft(a, False),
+    "draft": lambda a: v_ready_draft(a, True),
+    "update-branch": v_update_branch,
+    "label": v_label,
+    "inbox-list": v_inbox_list,
+    "issue": v_issue,
+    "pr": v_pr,
+}
+
+
+def main(argv: list[str]) -> int:
+    try:
+        if len(argv) < 2 or argv[1] not in VERBS:
+            refuse("дієслово — лише " + ", ".join(VERBS))
+        out = VERBS[argv[1]](argv[2:])
+    except Refused as e:
+        print(f"orch-gh: ВІДХИЛЕНО — {e}", file=sys.stderr)
+        return 126
+    except ApiError as e:
+        print(f"orch-gh: ПОМИЛКА — {e}", file=sys.stderr)
+        return 1
+    json.dump(out, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

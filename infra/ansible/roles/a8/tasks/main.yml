@@ -467,11 +467,15 @@
     dest: "/usr/local/libexec/a8-orch/{{ item }}"
     owner: root
     group: root
-    mode: "0755"
+    # Дані (список міток) — без біта виконання; скрипти — 0755.
+    mode: "{{ '0644' if item.endswith('.tsv') else '0755' }}"
   loop:
     - orch-queue.sh
     - orch-outbox-read.py
     - check-agy-scope.sh
+    - orch-gh.sh
+    - orch-labels.tsv
+    - gh-app-token.sh
 
 - name: Print the A8 orchestrator profile on the controller
   # Рішення Архітектора 04.12 (hart-inbox #35; ADR-044 п.4, редакція 5 у #338):

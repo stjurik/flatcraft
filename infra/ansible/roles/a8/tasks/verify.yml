@@ -1074,6 +1074,9 @@
     - orch-queue.sh
     - orch-outbox-read.py
     - check-agy-scope.sh
+    - orch-gh.sh
+    - orch-labels.tsv
+    - gh-app-token.sh
   register: a8_v_lx
 
 - name: V29b — checksums of the same scripts in the repository
@@ -1120,7 +1123,7 @@
     that:
       - item.0.stat.exists
       - item.0.stat.isreg and not item.0.stat.islnk
-      - item.0.stat.mode == '0755'
+      - item.0.stat.mode == ('0644' if item.0.item.endswith('.tsv') else '0755')
       - item.0.stat.checksum == item.1.stat.checksum
       - item.0.stat.pw_name == 'root'
       - not item.0.stat.wgrp and not item.0.stat.woth
@@ -1182,6 +1185,18 @@
   become: true
   become_user: "{{ a8_orch_user }}"
 
+- name: V29f5 — as orchestrator — orch-gh.sh from libexec refuses an empty call
+  # Двері GitHub запускаються бодай раз: без дієслова — відмова 126 до будь-якого запиту
+  # і без карбування токена (ключа App на A8 ще може не бути — S3d, руки #30).
+  ansible.builtin.command:
+    argv: [/usr/local/libexec/a8-orch/orch-gh.sh]
+    chdir: /
+  register: a8_v_gh_door
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
 - name: V29f4 — remove the probe file
   ansible.builtin.file:
     path: "{{ a8_orch_home }}/outbox/v29-probe.json"
@@ -1197,11 +1212,14 @@
       - a8_v_reader.results[0].stdout == '{"v29":"probe"}'
       - a8_v_reader.results[1].rc == 1
       - "'v29' not in a8_v_reader.results[1].stderr"
+      - a8_v_gh_door.rc == 126
+      - "'ВІДХИЛЕНО' in a8_v_gh_door.stderr"
     fail_msg: >-
       orch-queue.sh status від orchestrator: rc={{ a8_v_door.rc }} {{ a8_v_door.stderr | default('') }};
       читач v29-probe.json rc={{ a8_v_reader.results[0].rc }} {{ a8_v_reader.results[0].stderr | default('') }};
-      читач ../outbox/… rc={{ a8_v_reader.results[1].rc }} (мусить бути 1, без повтору аргументу)
-    success_msg: "двері orch-queue.sh status і читач outbox від orchestrator — працюють"
+      читач ../outbox/… rc={{ a8_v_reader.results[1].rc }} (мусить бути 1, без повтору аргументу);
+      orch-gh.sh без дієслова rc={{ a8_v_gh_door.rc }} (мусить бути 126)
+    success_msg: "двері orch-queue.sh status, читач outbox і відмова orch-gh.sh від orchestrator — працюють"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────
