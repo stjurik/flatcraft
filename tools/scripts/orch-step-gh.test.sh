@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# orch-step-gh.test.sh — оракул дверей кроку orch-step-gh.sh (S3b′, Б11).
+#
+# Як і orch-gh.test.sh: curl і gh-app-token.sh — заглушки, двері, orch-gh.sh і читач
+# скопійовано в /tmp (шви діють лише там). Заглушка curl пише кожен виклик і відповідає
+# фікстурами «МЕТОД адреса».
+#
+# Що доводить: state — STOP-мітка на будь-якому записі, STOP-файл без мережі й токена, один
+# запис «спринт» → номер, два чи нуль → null, серцебиття — найновіше за `at` від App чи
+# людини з дозволеним host, чужі автори й зіпсовані поля відкинуто; без ключа App — код 3 і
+# токен не карбується; heartbeat — строгий файл (4 рядки, host/at/result/ok_at), текст
+# складають двері, своє попереднє серцебиття оновлюється PATCH, перше — POST; без спринту —
+# помилка без запису. Чого НЕ доводить: справжній логін App (App ще немає), що GitHub
+# відповідає саме так.
+#
+# Мутації: ORCH_STEP_UNDER_TEST=<копія>.
+set -euo pipefail
+export LC_ALL=C.UTF-8
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+SRC=$HERE/orch-step-gh.sh
+UNDER=${ORCH_STEP_UNDER_TEST:-$SRC}
+ROOT=$(mktemp -d /tmp/orch-step-gh-test.XXXXXX)
+trap 'rm -rf "$ROOT"' EXIT
+fail=0
+say() { [[ -n "${QUIET:-}" ]] || echo "$@"; }
+ok() { say "✓ $1"; }
+bad() {
+  echo "✗ $1"
+  fail=1
+}
+TOKEN=ghs_STUBTOKEN0123456789abcdefghijklmnop
+
+LX=$ROOT/libexec
+mkdir -p "$LX" "$ROOT/fix" "$ROOT/log" "$ROOT/app"
+cp "$UNDER" "$LX/orch-step-gh.sh"
+cp "$HERE/orch-gh.sh" "$HERE/orch-outbox-read.py" "$HERE/orch-labels.tsv" "$LX/"
+chmod 755 "$LX/orch-step-gh.sh" "$LX/orch-gh.sh" "$LX/orch-outbox-read.py"
+: >"$ROOT/app/private-key.pem"
+cat >"$LX/gh-app-token.sh" <<EOF
+#!/bin/bash
+printf '%s\n' "\$1" >>"\$STUB_LOG/tokens"
+printf '%s\n' "$TOKEN"
+EOF
+chmod 755 "$LX/gh-app-token.sh"
+
+cat >"$ROOT/curl" <<'STUB'
+#!/usr/bin/python3 -I
+import json, os, sys, urllib.parse
+a = sys.argv[1:]
+method, url, body = "GET", a[-1], None
+for i, x in enumerate(a):
+    if x == "-X":
+        method = a[i + 1]
+    if x == "--data-binary" and a[i + 1] == "@-":
+        body = sys.stdin.read()
+with open(os.path.join(os.environ["STUB_LOG"], "calls.jsonl"), "a") as f:
+    f.write(json.dumps({"method": method, "url": url, "body": body}, ensure_ascii=False) + "\n")
+p = os.path.join(os.environ["STUB_FIX"], urllib.parse.quote(f"{method} {url}", safe=""))
+if os.path.exists(p):
+    with open(p, "rb") as f:
+        head, _, rest = f.read().partition(b"\n")
+    code, _, link = head.decode().partition(" ")
+else:
+    code, link, rest = "404", "", b'{"message":"Not Found"}'
+sys.stdout.buffer.write(rest + b"\n@@ORCH@@" + code.encode() + b" " + link.encode())
+STUB
+chmod 755 "$ROOT/curl"
+
+R=https://api.github.com/repos/stjurik/hart-inbox
+fix() { # fix <МЕТОД> <адреса> <код> <тіло>
+  local name
+  name=$(python3 -I -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1 $2")
+  printf '%s \n%s' "$3" "$4" >"$ROOT/fix/$name"
+}
+run() {
+  rm -f "$ROOT/log/"*
+  rc=0
+  env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
+    ORCH_APP_DIR="${APP_DIR:-$ROOT/app}" ORCH_STOP_FILE="$ROOT/STOP" \
+    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" \
+    "$LX/orch-step-gh.sh" "$@" >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+}
+calls() { [[ -f "$ROOT/log/calls.jsonl" ]] && wc -l <"$ROOT/log/calls.jsonl" || echo 0; }
+out_is() { python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))==json.loads(sys.argv[2]), open(sys.argv[1]).read()' "$ROOT/out" "$1"; }
+q() { python3 -I -c "$1" "$ROOT/log/calls.jsonl" "$ROOT/out"; }
+
+ISSUES="$R/issues?state=open&per_page=100"
+hb() { # hb <host> <at> [ok_at] — текст коментаря-серцебиття
+  printf '## Серцебиття оркестратора\\n\\nhost: %s\\nat: %s\\nresult: ok\\nok_at: %s\\n' "$1" "$2" "${3:-—}"
+}
+APP='{"login":"hart-orchestrator[bot]"}'
+YU='{"login":"stjurik"}'
+
+# Коментар App створено першим (своє серцебиття App оновлює PATCH), людини — пізніше зі
+# старшим `at`: обирати треба за `at`, а не за порядком створення.
+# --- state -----------------------------------------------------------------------------
+fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]},{"number":9,"labels":[{"name":"STOP"}]},{"number":10,"pull_request":{},"labels":[{"name":"спринт"}]}]'
+fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hb A8 2026-12-10T12:00:00Z 2026-12-10T11:30:00Z)\"},{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-10T10:00:00Z)\"},{\"id\":3,\"user\":{\"login\":\"stranger\"},\"body\":\"$(hb A8 2026-12-11T00:00:00Z)\"},{\"id\":4,\"user\":$APP,\"body\":\"$(hb MARS 2026-12-12T00:00:00Z)\"}]"
+run state
+((rc == 0)) && out_is '{"stop":true,"sprint":5,"heartbeat":{"at":"2026-12-10T12:00:00Z","ok_at":"2026-12-10T11:30:00Z","host":"A8"}}' &&
+  ok "state: STOP на іншому записі → stop; PR з «спринт» не рахується; серцебиття — найновіше від App/людини, чужий автор і чужий host відкинуто" ||
+  bad "state: rc=$rc $(cat "$ROOT/out" "$ROOT/err")"
+[[ "$(cat "$ROOT/log/tokens")" == hart-inbox ]] && ok "токен — лише на hart-inbox" || bad "токен на: $(cat "$ROOT/log/tokens" 2>/dev/null)"
+q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+assert all(c["method"]=="GET" for c in cs), cs
+' && ok "state — лише GET" || bad "state пише"
+
+fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]},{"number":6,"labels":[{"name":"спринт"}]}]'
+run state
+((rc == 0)) && out_is '{"stop":false,"sprint":null,"heartbeat":null}' &&
+  ok "два записи «спринт» → sprint: null, серцебиття не читається" || bad "два спринти: rc=$rc $(cat "$ROOT/out")"
+fix GET "$ISSUES" 200 '[{"number":5,"labels":null}]'
+run state
+((rc == 0)) && out_is '{"stop":false,"sprint":null,"heartbeat":null}' && ok "жодного «спринт» → sprint: null" || bad "нуль спринтів: rc=$rc"
+
+: >"$ROOT/STOP"
+APP_DIR=$ROOT/no-app run state
+((rc == 0)) && [[ "$(calls)" == 0 && ! -e "$ROOT/log/tokens" ]] && out_is '{"stop":true,"sprint":null,"heartbeat":null}' &&
+  ok "файл ~/STOP → stop без мережі й токена (навіть без ключа App)" || bad "STOP-файл: rc=$rc calls=$(calls)"
+rm "$ROOT/STOP"
+APP_DIR=$ROOT/no-app run state
+((rc == 3)) && [[ "$(calls)" == 0 && ! -e "$ROOT/log/tokens" ]] && grep -q 'немає ключа App' "$ROOT/err" &&
+  ok "без ключа App → 3, токен не карбується" || bad "без ключа: rc=$rc"
+run state extra
+((rc == 126)) && [[ "$(calls)" == 0 ]] && ok "state з аргументом → 126" || bad "state extra: rc=$rc"
+run
+((rc == 126)) && ok "без дієслова → 126" || bad "без дієслова: rc=$rc"
+run comment hart-inbox 1 x
+((rc == 126)) && [[ "$(calls)" == 0 ]] && ok "дієслова orch-gh тут немає → 126" || bad "чуже дієслово: rc=$rc"
+
+# --- heartbeat --------------------------------------------------------------------------
+fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]}]'
+printf 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: 2026-12-11T09:00:00Z\n' >"$ROOT/hb"
+fix PATCH "$R/issues/comments/2" 200 '{"id":2}'
+run heartbeat "$ROOT/hb"
+((rc == 0)) && q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+w=[c for c in cs if c["method"]!="GET"]
+assert len(w)==1 and w[0]["method"]=="PATCH" and w[0]["url"].endswith("/issues/comments/2"), w
+assert json.loads(w[0]["body"])["body"]=="## Серцебиття оркестратора\n\nhost: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: 2026-12-11T09:00:00Z\n"
+' && ok "heartbeat: своє серцебиття App оновлено PATCH, текст складено дверима" || bad "heartbeat PATCH: rc=$rc $(cat "$ROOT/err")"
+
+fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-10T10:00:00Z)\"}]"
+fix POST "$R/issues/5/comments" 201 '{"id":77}'
+printf 'host: A8\nat: 2026-12-11T09:30:00Z\nresult: failed\nok_at: —\n' >"$ROOT/hb"
+run heartbeat "$ROOT/hb"
+((rc == 0)) && q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+w=[c for c in cs if c["method"]!="GET"]
+assert len(w)==1 and w[0]["method"]=="POST", w
+assert "result: failed\nok_at: —\n" in json.loads(w[0]["body"])["body"]
+' && ok "heartbeat: свого серцебиття немає (лише людини) → POST, не PATCH чужого" || bad "heartbeat POST: rc=$rc $(cat "$ROOT/err")"
+
+hb_refused() { # hb_refused <назва> <вміст файла>
+  printf '%b' "$2" >"$ROOT/hb"
+  run heartbeat "$ROOT/hb"
+  ((rc == 126)) && [[ "$(calls)" == 0 ]] && ok "heartbeat: $1 → 126 без запиту" || bad "heartbeat $1: rc=$rc calls=$(calls)"
+}
+hb_refused "чужий host" 'host: MARS\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\n'
+hb_refused "at не ISO" 'host: A8\nat: вчора\nresult: ok\nok_at: —\n'
+hb_refused "ok_at не ISO" 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: now\n'
+hb_refused "зайвий рядок" 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\nnote: x\n'
+hb_refused "повтор host" 'host: A8\nhost: T470\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\n'
+hb_refused "бракує result" 'host: A8\nat: 2026-12-11T09:00:00Z\nok_at: —\n'
+hb_refused "result з пробілом" 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok now\nok_at: —\n'
+hb_refused "result з великих літер" 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: OK\nok_at: —\n'
+ln -sf "$ROOT/hb" "$ROOT/hb-link"
+printf 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\n' >"$ROOT/hb"
+run heartbeat "$ROOT/hb-link"
+((rc == 126)) && [[ "$(calls)" == 0 ]] && ok "heartbeat: файл-симлінк → 126" || bad "симлінк: rc=$rc"
+head -c 5000 /dev/zero | tr '\0' 'x' >"$ROOT/big"
+run heartbeat "$ROOT/big"
+((rc == 126)) && ok "heartbeat: файл > 4 КіБ → 126" || bad "великий: rc=$rc"
+run heartbeat "$ROOT/nope"
+((rc == 126)) && ok "heartbeat: файла немає → 126" || bad "немає файла: rc=$rc"
+run heartbeat
+((rc == 126)) && ok "heartbeat без файла → 126" || bad "без аргументу: rc=$rc"
+
+fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]},{"number":6,"labels":[{"name":"спринт"}]}]'
+run heartbeat "$ROOT/hb"
+((rc == 1)) && q '
+import json,sys
+assert all(json.loads(l)["method"]=="GET" for l in open(sys.argv[1]))
+' && ok "heartbeat: немає єдиного спринту → 1, нічого не записано" || bad "heartbeat без спринту: rc=$rc"
+APP_DIR=$ROOT/no-app run heartbeat "$ROOT/hb"
+((rc == 3)) && [[ "$(calls)" == 0 ]] && ok "heartbeat без ключа App → 3 без запиту" || bad "heartbeat без ключа: rc=$rc"
+
+# --- мутації ---------------------------------------------------------------------------
+if [[ -z "${ORCH_STEP_UNDER_TEST:-}" && "$fail" -ne 0 ]]; then
+  echo "✗ мутації НЕ ганялись: базовий набір червоний."
+elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
+  mutate() {
+    local m=$ROOT/mutant.py
+    perl -0pe "$2" "$SRC" >"$m"
+    if cmp -s "$m" "$SRC"; then
+      bad "мутація «$1» нічого не змінила — вираз застарів"
+      return
+    fi
+    if QUIET=1 ORCH_STEP_UNDER_TEST="$m" bash "$0" >/dev/null 2>&1; then
+      bad "мутація «$1» ВИЖИЛА"
+    else
+      ok "мутація «$1» убита"
+    fi
+  }
+  mutate "перший спринт замість єдиного" 's/if len\(found\) == 1 and/if len(found) >= 1 and/'
+  mutate "STOP лише на записі спринту" 's/stop = any\("STOP" in labels\(i\) for i in issues\)/stop = False/'
+  mutate "серцебиття від будь-кого" 's/ not in \(APP_LOGIN, HUMAN_LOGIN\):/ is None:/'
+  mutate "host не перевіряється при читанні" 's/if host not in HOSTS or at is None/if at is None/'
+  mutate "останнє за створенням, не за at" 's/hb = max\(\(h for _, h in found\), key=lambda h: h\["at"\]\)/hb = found[-1][1]/'
+  mutate "STOP-файл не дивимось" 's/    if os.path.lexists\(STOP_FILE\):\n/    if False:\n/'
+  mutate "ключ App не перевіряється" 's/    if not os.path.isfile\(os.path.join\(APP_DIR, "private-key.pem"\)\):\n        raise NoAppKey\(\)\n/    return\n/'
+  mutate "host файла не перевіряється" 's/if fields\["host"\] not in HOSTS or not gh.ISO.match/if not gh.ISO.match/'
+  mutate "result без формату" 's/    if not RESULT.match\(fields\["result"\]\):\n        gh.refuse\([^\n]*\n//'
+  mutate "зайві рядки дозволено" 's/        if not m or m.group\(1\) in fields:\n            gh.refuse\([^\n]*\n/        if not m:\n            continue\n/'
+  mutate "PATCH чужого серцебиття" 's/mine = \[c for c, _ in heartbeats\(sprint\) if gh.login\(c.get\("user"\)\) == APP_LOGIN\]/mine = [c for c, _ in heartbeats(sprint)]/'
+  mutate "файл-симлінк прийнято" 's/os.O_RDONLY \| os.O_NOFOLLOW \| os.O_NONBLOCK/os.O_RDONLY | os.O_NONBLOCK/'
+fi
+
+if ((fail)); then
+  echo "FAIL"
+  exit 1
+fi
+say "Усі тести пройдено."
+exit 0

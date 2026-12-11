@@ -3,7 +3,10 @@
 
 Мова — Python, назва `.sh` — з контракту S3 (allow профілю A8 називає саме цей шлях).
 
-ЧОМУ. Модель кроку працює в пісочниці й токена App не має (S3b). Пише в GitHub і читає
+ЧОМУ. Модель кроку працює в пісочниці й токена App не має (S3b) — це властивість пісочниці
+й профілю, а не цих дверей: двері й ключ App належать тому самому uid (ADR-044 п.6), і що
+пісочниця справді не пускає до ключа, середовища дверей і /proc, ще доводять проби на A8
+до підключення дверей у профіль (S3b′-3). Пише в GitHub і читає
 приватний hart-inbox вона лише цими дверима: вони йдуть поза пісочницею
 (excludedCommands), лежать у libexec (root, модель файл не змінить), токен карбують самі
 на кожен виклик (gh-app-token.sh, S3d) і нікуди його не передають. Модель бачить дієслова,
@@ -208,16 +211,21 @@ def next_link(link: str) -> str | None:
 
 
 def safe_next(url: str, repo: str) -> bool:
-    """Наступна сторінка — https://api.github.com/repos/stjurik/<repo>/… без `.`/`..` у шляху.
+    """Наступна сторінка — https://api.github.com/repos/stjurik/<repo>/… з «простим» шляхом.
 
-    curl без --path-as-is згортає `..` (і закодоване `%2e%2e` GitHub міг би розкодувати),
-    тож рядковий префікс сам по собі не тримає межі репозиторію.
+    curl без --path-as-is згортає `..`, а закодоване (`%2e`, `%2f`, `%5c`, `%252e`) GitHub
+    міг би розкодувати — тож рядковий префікс сам по собі не тримає межі репозиторію. Шлях
+    справжніх посилань GitHub (`/repos/<власник>/<репо>/issues/35/comments`) не має ні `%`,
+    ні `//`, ні `\\`, ні сегментів `.`/`..`; усе таке — відмова. Запит (`?after=…%3D`) не
+    обмежуємо: курсор GitHub у ньому закодований.
     """
     if not url.startswith(f"{API}/repos/{OWNER}/{repo}/"):
         return False
-    path = urllib.parse.urlsplit(url).path
-    segs = urllib.parse.unquote(path).split("/")
-    return not any(seg in (".", "..") for seg in segs) and "\\" not in path
+    parts = urllib.parse.urlsplit(url)
+    path = parts.path
+    if parts.fragment or "%" in path or "\\" in path or "//" in path:
+        return False
+    return not any(seg in (".", "..") for seg in path.split("/"))
 
 
 def paginate(path: str, repo: str, key: str | None = None) -> list:
@@ -274,11 +282,13 @@ def read_outbox(name: str) -> str:
             [os.path.join(LIBEXEC, "orch-outbox-read.py"), name],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             env=CLEAN_ENV,
             check=False,
         )
     except OSError:
         refuse("читач outbox не запустився")
+    relay_stderr(r.stderr)
     if r.returncode != 0:
         refuse("файл не пройшов перевірки outbox")
     try:

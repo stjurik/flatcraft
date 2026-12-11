@@ -157,6 +157,8 @@ refused "comment: файл поза outbox (../x)" comment hart-inbox 35 ../note
 refused "comment: абсолютний шлях поза outbox" comment hart-inbox 35 /etc/passwd
 ln -s "$ROOT/outbox/note.md" "$ROOT/outbox/link.md"
 refused "comment: симлінк в outbox" comment hart-inbox 35 link.md
+grep -q 'orch-outbox-read: ВІДХИЛЕНО' "$ROOT/err" && ok "причина читача outbox доходить до stderr дверей" ||
+  bad "stderr читача: $(cat "$ROOT/err")"
 ln "$ROOT/outbox/note.md" "$ROOT/outbox/hard.md"
 refused "comment: жорстке посилання" comment hart-inbox 35 hard.md
 rm "$ROOT/outbox/hard.md"
@@ -200,6 +202,7 @@ refused "label -STOP" label hart-inbox 40 -STOP
 refused "label +спринт" label hart-inbox 40 +спринт
 refused "label -спринт" label hart-inbox 40 -спринт
 refused "label поза списком" label hart-inbox 40 +bug
+refused "label -клас-A (ставить і знімає лише людина)" label hart-inbox 40 -клас-A
 refused "label кошик: на hart-inbox (список — по репозиторію)" label hart-inbox 40 +кошик:пульт
 refused "label -кошик:../../git/refs/heads/main" label flatcraft 12 -кошик:../../git/refs/heads/main
 refused "label -кошик:%2e%2e" label flatcraft 12 -кошик:%2e%2e
@@ -363,12 +366,25 @@ run issue hart-inbox 37
 # Link з `..` чи закодованим `%2e%2e` — вихід за межі репозиторію; next у незнайомій формі.
 for bad_link in "<$R/hart-inbox/issues/37/comments/../../../../flatcraft/pulls?page=2>; rel=\"next\"" \
   "<$R/hart-inbox/%2e%2e/flatcraft/pulls?page=2>; rel=\"next\"" \
+  "<$R/hart-inbox/issues/37//comments?page=2>; rel=\"next\"" \
+  "<$R/hart-inbox/issues%2f37/comments?page=2>; rel=\"next\"" \
+  "<$R/hart-inbox/issues/37%5ccomments?page=2>; rel=\"next\"" \
+  "<$R/hart-inbox/%252e%252e/flatcraft/pulls?page=2>; rel=\"next\"" \
+  "<$API/repos/stjurik/HART-INBOX/issues/37/comments?page=2>; rel=\"next\"" \
+  "<$R/hart-inbox/issues/37/comments?page=2#frag>; rel=\"next\"" \
   "<$R/hart-inbox/issues/37/comments?page=2>; rel=next"; do
   fix GET "$E?per_page=100" 200 "$bad_link" "$(gen 0 1)"
   run issue hart-inbox 37
   ((rc == 1)) && [[ "$(calls)" == 2 ]] && ok "Link «${bad_link:${#R}:40}…» → 1, далі не йде" ||
     bad "Link $bad_link: rc=$rc calls=$(calls)"
 done
+
+# Справжній курсор GitHub у запиті (`after=…%3D`) — не відмова: обмежено лише шлях.
+fix GET "$E?per_page=100" 200 "<$E?per_page=100&after=Y3Vyc29yOnYy%3D&page=2>; rel=\"next\"" "$(gen 0 1)"
+fix GET "$E?per_page=100&after=Y3Vyc29yOnYy%3D&page=2" 200 "" "$(gen 1 2)"
+run issue hart-inbox 37
+((rc == 0)) && [[ "$(calls)" == 3 ]] && ok "Link з курсором %3D у запиті → друга сторінка прочитана" ||
+  bad "курсор у запиті: rc=$rc calls=$(calls) $(cat "$ROOT/err")"
 
 # Відповіді не тієї форми — помилка 1 без traceback, а не «успіх» з порожніми полями.
 fix GET "$R/hart-inbox/issues/41" 200 "" '["not","an","object"]'
@@ -488,6 +504,9 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "head не об\x27єкт — traceback" 's/    return x if isinstance\(x, dict\) else \{\}/    return x/'
   mutate "лише STOP знято з вшитих" 's/low in \("stop", "спринт"\)/low in ("спринт",)/'
   mutate "Link з .. прийнято" 's/return not any\(seg in/return True or any(seg in/'
+  mutate "Link з % у шляху прийнято" 's/if parts.fragment or "%" in path or /if parts.fragment or /'
+  mutate "Link з // прийнято" 's/ or "\/\/" in path:/:/'
+  mutate "stderr читача outbox не передається" 's/        refuse\("читач outbox не запустився"\)\n    relay_stderr\(r.stderr\)/        refuse("читач outbox не запустився")/'
   mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
   mutate "ready без перевірки нового стану" 's/    if obj\(pr_after\).get\("isDraft"\) is not want_draft:/    if False:/'
   mutate "issue з не-об\x27єктом — успіх" 's/    if not isinstance\(doc, dict\):\n        raise ApiError\("запис — не об\x27єкт"\)\n    d = doc/    d = doc if isinstance(doc, dict) else {}/'
