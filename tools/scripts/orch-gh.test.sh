@@ -93,7 +93,8 @@ run() { # run <аргументи дверей>; stdout → out, stderr → err,
   rm -f "$ROOT/log/"*
   rc=0
   env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
-    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" \
+    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" ORCH_GIT_TMP="$ROOT/gittmp" \
+    ${ORCH_GIT_URL:+ORCH_GIT_URL="$ORCH_GIT_URL"} \
     "$LX/orch-gh.sh" "$@" >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
 }
 calls() { [[ -f "$ROOT/log/calls.jsonl" ]] && wc -l <"$ROOT/log/calls.jsonl" || echo 0; }
@@ -186,7 +187,6 @@ refused "comment: зайвий аргумент" comment hart-inbox 35 note.md x
 # --- дієслова поза переліком ---------------------------------------------------------
 refused "без дієслова"
 refused "невідоме дієслово" api repos/stjurik/flatcraft
-refused "review-status (наступний етап)" review-status 1 "$(printf 'a%.0s' {1..40})"
 refused "merge (немає такого дієслова)" merge 1
 
 # --- label ---------------------------------------------------------------------------
@@ -485,6 +485,113 @@ run issue hart-inbox 999
   ok "404 → 1, лише код і message" || bad "404: rc=$rc $(cat "$ROOT/err")"
 no_secret && ok "токен не у виводі помилки" || bad "токен у виводі помилки"
 
+# --- review-status ---------------------------------------------------------------------
+# Справжній git: робоча копія → голий «origin» з refs/pull/<n>/head; двері тягнуть звідти
+# (шов ORCH_GIT_URL діє лише в копії з /tmp/). API — заглушки.
+G=$ROOT/gsrc
+g() { git -C "$G" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+git init -q -b main "$G"
+printf 'a\nb\nc\n' >"$G/f.txt"
+g add f.txt && g commit -q -m base
+g checkout -q -b pr
+printf 'x\n' >"$G/pr.txt" && g add pr.txt && g commit -q -m pr-work
+REV=$(g rev-parse HEAD)
+g checkout -q main
+printf 'main\n' >"$G/main.txt" && g add main.txt && g commit -q -m main-work
+MAIN=$(g rev-parse HEAD)
+g checkout -q pr && g merge -q --no-ff --no-edit main
+MERGE=$(g rev-parse HEAD)                                   # чисте злиття (REV, MAIN)
+g checkout -q --detach "$REV" && g merge -q --no-ff --no-commit main >/dev/null 2>&1 && printf 'sneak\n' >"$G/pr.txt" &&
+  g add pr.txt && g commit -q -m manual
+MANUAL=$(g rev-parse HEAD)                                  # злиття з ручною зміною
+g checkout -q --detach "$MAIN~1" && printf 'a\nB\nc\n' >"$G/f.txt" && g commit -q -am conflict-side
+CSIDE=$(g rev-parse HEAD)
+g checkout -q main && printf 'a\nM\nc\n' >"$G/f.txt" && g commit -q -am main-line
+MAIN2=$(g rev-parse HEAD)
+g checkout -q --detach "$CSIDE" && { g merge -q --no-ff --no-edit main >/dev/null 2>&1 || true; } &&
+  printf 'a\nBM\nc\n' >"$G/f.txt" && g add f.txt && g commit -q --no-edit -m resolved
+CONF=$(g rev-parse HEAD)                                    # злиття з конфліктом (розв'язаним руками)
+g checkout -q --detach "$REV" && printf 'y\n' >>"$G/pr.txt" && g commit -q -am single
+SINGLE=$(g rev-parse HEAD)                                  # не merge-коміт
+g checkout -q --detach "$REV~1" && printf 's\n' >"$G/side.txt" && g add side.txt && g commit -q -m side
+SIDE=$(g rev-parse HEAD)
+g checkout -q --detach "$REV" && g merge -q --no-ff --no-edit "$SIDE"
+NOTMAIN=$(g rev-parse HEAD)                                 # другий батько не з main
+g checkout -q --detach "$MAIN" && g merge -q --no-ff --no-edit "$REV"
+SWAP=$(g rev-parse HEAD)                                    # рецензований — другим батьком
+# Коміти, зібрані commit-tree, — щоб кожна перевірка мала свій випадок, який ловить лише вона:
+# дерево рівно як у merge-tree (з маркерами конфлікту) — ловить лише код merge-tree;
+# дерево чистого злиття REV+MAIN, але перший батько — інший коміт — ловить лише перевірка батька.
+MARK_TREE=$(git -C "$G" merge-tree --write-tree "$CSIDE" "$MAIN2" | head -n1 || true)
+MARKERS=$(g commit-tree "$MARK_TREE" -p "$CSIDE" -p "$MAIN2" -m markers)
+CLEAN_TREE=$(git -C "$G" merge-tree --write-tree "$REV" "$MAIN" | head -n1)
+WRONGP=$(g commit-tree "$CLEAN_TREE" -p "$SINGLE" -p "$MAIN" -m wrong-first-parent)
+# main тепер MAIN2 (після main-line); MERGE і MANUAL зливали MAIN — предок MAIN2.
+g update-ref refs/keep/markers "$MARKERS" && g update-ref refs/keep/wrongp "$WRONGP"
+git clone -q --mirror "$G" "$ROOT/origin.git"
+n=20
+for c in "$MERGE" "$MANUAL" "$CONF" "$SINGLE" "$NOTMAIN" "$SWAP" "$MARKERS" "$WRONGP"; do
+  git -C "$ROOT/origin.git" update-ref "refs/pull/$n/head" "$c"
+  n=$((n + 1))
+done
+ORIGIN_URL="file://$ROOT/origin.git"
+RS=$R/flatcraft
+fix GET "$RS/branches/main" 200 "" "{\"commit\":{\"sha\":\"$MAIN2\"}}"
+okstatus() { fix GET "$RS/commits/$1/statuses?per_page=100" 200 "" "[{\"context\":\"review\",\"state\":\"success\",\"creator\":{\"login\":\"hart-orchestrator[bot]\"}}]"; }
+pr_head() { fix GET "$RS/pulls/$1" 200 "" "{\"number\":$1,\"draft\":false,\"head\":{\"sha\":\"$2\"}}"; }
+okstatus "$REV"
+okstatus "$CSIDE"
+okstatus "$MAIN"
+i=20
+for c in "$MERGE" "$MANUAL" "$CONF" "$SINGLE" "$NOTMAIN" "$SWAP" "$MARKERS" "$WRONGP"; do
+  pr_head "$i" "$c"
+  fix POST "$RS/statuses/$c" 201 "" '{"state":"success"}'
+  i=$((i + 1))
+done
+posted() { q 'import json,sys
+assert [c for c in map(json.loads, open(sys.argv[1])) if c["method"]=="POST"], "POST немає"' 2>/dev/null; }
+not_posted() { ! posted; }
+
+ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
+((rc == 0)) && posted && q 'import json,sys
+c=[c for c in map(json.loads, open(sys.argv[1])) if c["method"]=="POST"][0]
+b=json.loads(c["body"]); assert b["state"]=="success" and b["context"]=="review", b' &&
+  ok "review-status --after-update: чисте злиття main → статус review = success на голові" ||
+  bad "чисте злиття: rc=$rc $(cat "$ROOT/err")"
+unmet() { # unmet <назва> <аргументи> — 4, статус не поставлено
+  local name=$1
+  shift
+  ORCH_GIT_URL=$ORIGIN_URL run "$@"
+  if ((rc == 4)) && not_posted; then ok "$name → 4, статус не поставлено"; else bad "$name: rc=$rc $(head -c 300 "$ROOT/err")"; fi
+}
+unmet "злиття з ручною зміною" review-status 21 "$MANUAL" --after-update "$REV"
+unmet "злиття з конфліктом (розв'язаним руками)" review-status 22 "$CONF" --after-update "$CSIDE"
+unmet "не merge-коміт" review-status 23 "$SINGLE" --after-update "$REV"
+unmet "другий батько не з main" review-status 24 "$NOTMAIN" --after-update "$REV"
+unmet "рецензований — другим батьком" review-status 25 "$SWAP" --after-update "$REV"
+unmet "злиття з маркерами конфлікту, дерево = merge-tree" review-status 26 "$MARKERS" --after-update "$CSIDE"
+unmet "перший батько — інший коміт, дерево як у чистого злиття" review-status 27 "$WRONGP" --after-update "$REV"
+unmet "sha — не голова PR" review-status 20 "$MANUAL" --after-update "$REV"
+unmet "без --after-update: sha — не голова PR" review-status 20 "$REV"
+fix GET "$RS/commits/$REV/statuses?per_page=100" 200 "" "[{\"context\":\"review\",\"state\":\"failure\",\"creator\":{\"login\":\"hart-orchestrator[bot]\"}},{\"context\":\"review\",\"state\":\"success\",\"creator\":{\"login\":\"hart-orchestrator[bot]\"}}]"
+unmet "останній review на рецензованому — failure (старіший success не рахується)" review-status 20 "$MERGE" --after-update "$REV"
+fix GET "$RS/commits/$REV/statuses?per_page=100" 200 "" "[{\"context\":\"ci\",\"state\":\"success\",\"creator\":{\"login\":\"hart-orchestrator[bot]\"}},{\"context\":\"review\",\"state\":\"success\",\"creator\":{\"login\":\"stranger\"}}]"
+unmet "review success не від App" review-status 20 "$MERGE" --after-update "$REV"
+okstatus "$REV"
+fix GET "$RS/branches/main" 200 "" "{\"commit\":{\"sha\":\"$MAIN\"}}"
+unmet "main з git не збігається з API" review-status 20 "$MERGE" --after-update "$REV"
+fix GET "$RS/branches/main" 200 "" "{\"commit\":{\"sha\":\"$MAIN2\"}}"
+pr_head 30 "$REV"
+fix POST "$RS/statuses/$REV" 201 "" '{"state":"success"}'
+run review-status 30 "$REV"
+((rc == 0)) && posted && ok "review-status без --after-update: голова PR → статус success" || bad "без after-update: rc=$rc $(cat "$ROOT/err")"
+refused "review-status: sha коротке" review-status 30 "${REV:0:12}"
+refused "review-status: --after-update не sha" review-status 30 "$REV" --after-update main
+refused "review-status: невідомий ключ" review-status 30 "$REV" --force "$REV"
+refused "review-status: n не число" review-status 'x' "$REV"
+[[ -d "$ROOT/gittmp" && -z "$(ls -A "$ROOT/gittmp")" ]] && [[ "$(stat -c %a "$ROOT/gittmp")" == 700 ]] &&
+  ok "тимчасовий git-репозиторій прибрано; тека 0700" || bad "gittmp: $(ls -la "$ROOT/gittmp" 2>&1 | head -3)"
+
 # --- мутації -------------------------------------------------------------------------
 if [[ -z "${ORCH_GH_UNDER_TEST:-}" && "$fail" -ne 0 ]]; then
   echo "✗ мутації НЕ ганялись: базовий набір червоний (на червоному базисі кожен мутант «вбитий»)."
@@ -523,6 +630,15 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "comment пропускає серцебиття" 's/    if looks_like_heartbeat\(text\):\n        refuse\([^\n]*\n//'
   mutate "серцебиття за керівним символом" 's/ or unicodedata.category\(text\[i\]\) in \("Cc", "Cf"\)//'
   mutate "серцебиття без NFKC" 's/head = unicodedata.normalize\("NFKC", text\[i : i \+ 64\]\).casefold\(\)/head = text[i : i + 64].casefold()/'
+  mutate "review: ручні зміни не звіряються" 's/        if tree != rev\(gdir, f"\{sha\}\^\{\{tree\}\}"\):\n            raise Unmet\([^\n]*\n//'
+  mutate "review: конфлікт merge-tree дозволено" 's/        if mt.returncode != 0:\n            raise Unmet\([^\n]*\n//'
+  mutate "review: другий батько не з main дозволено" 's/        if git\(gdir, "merge-base", "--is-ancestor", merged, main_sha, check=False\).returncode != 0:\n            raise Unmet\([^\n]*\n//'
+  mutate "review: перший батько не перевіряється" 's/ or parents\[0\] != reviewed:/:/'
+  mutate "review: голова PR не перевіряється" 's/    if head != sha:\n        raise Unmet\([^\n]*\n//'
+  mutate "review: статус не від App дозволено" 's/ or login\(st.get\("creator"\)\) != APP_LOGIN:/:/'
+  mutate "review: будь-який success, не останній" 's/        if isinstance\(st, dict\) and st.get\("context"\) == REVIEW_CONTEXT:\n            return st/        if isinstance(st, dict) and st.get("context") == REVIEW_CONTEXT and st.get("state") == "success":\n            return st/'
+  mutate "review: main з git не звіряється з API" 's/ or rev\(gdir, "refs\/orch\/main"\) != main_sha:/:/'
+  mutate "review: тимчасовий репозиторій не прибирається" 's/        shutil.rmtree\(tmp, ignore_errors=True\)/        pass/'
   mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
   mutate "ready без перевірки нового стану" 's/    if obj\(pr_after\).get\("isDraft"\) is not want_draft:/    if False:/'
   mutate "issue з не-об\x27єктом — успіх" 's/    if not isinstance\(doc, dict\):\n        raise ApiError\("запис — не об\x27єкт"\)\n    d = doc/    d = doc if isinstance(doc, dict) else {}/'
