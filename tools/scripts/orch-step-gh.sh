@@ -64,11 +64,15 @@ RESULT = re.compile(r"[a-z][a-z_]{0,19}\Z")
 MAX_FILE = 4096
 
 # Транспорт — з orch-gh.sh поряд (root, libexec): той самий токен, curl, пагінація.
-_loader = importlib.machinery.SourceFileLoader("orch_gh", os.path.join(LIBEXEC, "orch-gh.sh"))
-_spec = importlib.util.spec_from_loader("orch_gh", _loader)
-assert _spec is not None
-gh = importlib.util.module_from_spec(_spec)
-_loader.exec_module(gh)
+try:
+    _loader = importlib.machinery.SourceFileLoader("orch_gh", os.path.join(LIBEXEC, "orch-gh.sh"))
+    _spec = importlib.util.spec_from_loader("orch_gh", _loader)
+    assert _spec is not None
+    gh = importlib.util.module_from_spec(_spec)
+    _loader.exec_module(gh)
+except (OSError, SyntaxError):
+    print(f"orch-step-gh: ПОМИЛКА — orch-gh.sh у {LIBEXEC} не завантажено", file=sys.stderr)
+    sys.exit(1)
 
 
 class NoAppKey(Exception):
@@ -91,7 +95,7 @@ def open_issues() -> list[dict]:
 
 def sprint_of(issues: list[dict]) -> int | None:
     found = [i.get("number") for i in issues if "спринт" in labels(i)]
-    if len(found) == 1 and isinstance(found[0], int):
+    if len(found) == 1 and type(found[0]) is int:  # bool — не номер
         return found[0]
     return None
 
@@ -191,7 +195,7 @@ def v_heartbeat(args: list[str]) -> object:
     # Своє попереднє серцебиття (від App) оновлюємо, а не плодимо коментар щопівгодини.
     mine = [c for c, _ in heartbeats(sprint) if gh.login(c.get("user")) == APP_LOGIN]
     cid = mine[-1].get("id") if mine else None
-    if isinstance(cid, int):
+    if type(cid) is int:  # bool чи рядок — не id: створюємо новий, а не PATCH навмання
         gh.expect("PATCH", f"{gh.repo_path(REPO)}/issues/comments/{cid}", REPO, (200,), {"body": body})
         return {"sprint": sprint, "comment": cid, "updated": True}
     doc = gh.expect("POST", f"{gh.repo_path(REPO)}/issues/{sprint}/comments", REPO, (201,), {"body": body})

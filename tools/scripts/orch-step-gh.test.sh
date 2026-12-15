@@ -108,6 +108,37 @@ cs=[json.loads(l) for l in open(sys.argv[1])]
 assert all(c["method"]=="GET" for c in cs), cs
 ' && ok "state — лише GET" || bad "state пише"
 
+# Людина (T470) найновіша за `at`, у неї `ok_at: —` → null; коментар без заголовка — не серцебиття.
+fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":7,\"user\":$YU,\"body\":\"просто коментар\\nhost: A8\\nat: 2026-12-13T00:00:00Z\"},{\"id\":2,\"user\":$APP,\"body\":\"$(hb A8 2026-12-10T12:00:00Z 2026-12-10T11:30:00Z)\"},{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-11T08:00:00Z)\"}]"
+run state
+((rc == 0)) && out_is '{"stop":true,"sprint":5,"heartbeat":{"at":"2026-12-11T08:00:00Z","ok_at":null,"host":"T470"}}' &&
+  ok "state: найновіше — людини (T470), ok_at «—» → null, коментар без заголовка відкинуто" ||
+  bad "state людина найновіша: rc=$rc $(cat "$ROOT/out")"
+
+# Збій карбування токена — 1, curl не викликано.
+cp "$LX/gh-app-token.sh" "$ROOT/tok.bak"
+printf '#!/bin/bash\nexit 3\n' >"$LX/gh-app-token.sh"
+run state
+((rc == 1)) && [[ "$(calls)" == 0 ]] && ok "state: gh-app-token.sh упав → 1, запиту немає" || bad "збій токена: rc=$rc calls=$(calls)"
+cp "$ROOT/tok.bak" "$LX/gh-app-token.sh"
+
+# Поза /tmp/ швів немає: ORCH_LIBEXEC проігноровано → orch-gh.sh шукається в справжньому libexec.
+if [[ -e /usr/local/libexec/a8-orch/orch-gh.sh ]]; then
+  say "· поза /tmp/ — не запускалось: тут є справжній libexec"
+else
+  OUTSIDE=$(mktemp -d /var/tmp/orch-step-gh-test.XXXXXX)
+  cp "$LX/orch-step-gh.sh" "$OUTSIDE/"
+  rm -f "$ROOT/log/"*
+  rc=0
+  env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" ORCH_APP_DIR="$ROOT/app" \
+    ORCH_STOP_FILE="$ROOT/STOP" STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" \
+    "$OUTSIDE/orch-step-gh.sh" state >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+  rm -rf "$OUTSIDE"
+  ((rc == 1)) && [[ "$(calls)" == 0 ]] && grep -q '/usr/local/libexec/a8-orch не завантажено' "$ROOT/err" &&
+    ! grep -q Traceback "$ROOT/err" && ok "поза /tmp/ шви ORCH_* ігноруються (libexec — справжній), без traceback" ||
+    bad "поза /tmp/: rc=$rc $(head -c 300 "$ROOT/err")"
+fi
+
 fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]},{"number":6,"labels":[{"name":"спринт"}]}]'
 run state
 ((rc == 0)) && out_is '{"stop":false,"sprint":null,"heartbeat":null}' &&
@@ -142,7 +173,8 @@ cs=[json.loads(l) for l in open(sys.argv[1])]
 w=[c for c in cs if c["method"]!="GET"]
 assert len(w)==1 and w[0]["method"]=="PATCH" and w[0]["url"].endswith("/issues/comments/2"), w
 assert json.loads(w[0]["body"])["body"]=="## Серцебиття оркестратора\n\nhost: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: 2026-12-11T09:00:00Z\n"
-' && ok "heartbeat: своє серцебиття App оновлено PATCH, текст складено дверима" || bad "heartbeat PATCH: rc=$rc $(cat "$ROOT/err")"
+' && out_is '{"sprint":5,"comment":2,"updated":true}' &&
+  ok "heartbeat: своє серцебиття App оновлено PATCH, текст складено дверима; відповідь — {sprint, comment, updated}" || bad "heartbeat PATCH: rc=$rc $(cat "$ROOT/err")"
 
 fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-10T10:00:00Z)\"}]"
 fix POST "$R/issues/5/comments" 201 '{"id":77}'
@@ -154,7 +186,17 @@ cs=[json.loads(l) for l in open(sys.argv[1])]
 w=[c for c in cs if c["method"]!="GET"]
 assert len(w)==1 and w[0]["method"]=="POST", w
 assert "result: failed\nok_at: —\n" in json.loads(w[0]["body"])["body"]
-' && ok "heartbeat: свого серцебиття немає (лише людини) → POST, не PATCH чужого" || bad "heartbeat POST: rc=$rc $(cat "$ROOT/err")"
+' && out_is '{"sprint":5,"comment":77,"updated":false}' &&
+  ok "heartbeat: свого серцебиття немає (лише людини) → POST, не PATCH чужого" || bad "heartbeat POST: rc=$rc $(cat "$ROOT/err")"
+
+# id коментаря App — не ціле (bool) → новий POST, а не PATCH навмання.
+fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":true,\"user\":$APP,\"body\":\"$(hb A8 2026-12-10T12:00:00Z)\"}]"
+run heartbeat "$ROOT/hb"
+((rc == 0)) && q '
+import json,sys
+w=[json.loads(l) for l in open(sys.argv[1]) if json.loads(l)["method"]!="GET"]
+assert len(w)==1 and w[0]["method"]=="POST", w
+' && ok "heartbeat: id коментаря — bool → POST, не PATCH" || bad "bool id: rc=$rc $(cat "$ROOT/err")"
 
 hb_refused() { # hb_refused <назва> <вміст файла>
   printf '%b' "$2" >"$ROOT/hb"
@@ -176,6 +218,20 @@ run heartbeat "$ROOT/hb-link"
 head -c 5000 /dev/zero | tr '\0' 'x' >"$ROOT/big"
 run heartbeat "$ROOT/big"
 ((rc == 126)) && ok "heartbeat: файл > 4 КіБ → 126" || bad "великий: rc=$rc"
+mkdir "$ROOT/hbdir"
+run heartbeat "$ROOT/hbdir"
+((rc == 126)) && [[ "$(calls)" == 0 ]] && ok "heartbeat: тека замість файла → 126" || bad "тека: rc=$rc"
+printf 'host: A8\nat: \xff\n' >"$ROOT/hb-bin"
+run heartbeat "$ROOT/hb-bin"
+((rc == 126)) && [[ "$(calls)" == 0 ]] && ok "heartbeat: не UTF-8 → 126" || bad "не UTF-8: rc=$rc"
+if [[ "$(id -u)" == 0 ]]; then
+  printf 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\n' >"$ROOT/hb-other"
+  chown nobody "$ROOT/hb-other"
+  run heartbeat "$ROOT/hb-other"
+  ((rc == 126)) && [[ "$(calls)" == 0 ]] && ok "heartbeat: файл чужого власника → 126" || bad "чужий власник: rc=$rc"
+else
+  say "· heartbeat: чужий власник — пропущено (потрібен root для chown)"
+fi
 run heartbeat "$ROOT/nope"
 ((rc == 126)) && ok "heartbeat: файла немає → 126" || bad "немає файла: rc=$rc"
 run heartbeat
@@ -218,6 +274,9 @@ elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
   mutate "result без формату" 's/    if not RESULT.match\(fields\["result"\]\):\n        gh.refuse\([^\n]*\n//'
   mutate "зайві рядки дозволено" 's/        if not m or m.group\(1\) in fields:\n            gh.refuse\([^\n]*\n/        if not m:\n            continue\n/'
   mutate "PATCH чужого серцебиття" 's/mine = \[c for c, _ in heartbeats\(sprint\) if gh.login\(c.get\("user"\)\) == APP_LOGIN\]/mine = [c for c, _ in heartbeats(sprint)]/'
+  mutate "перше серцебиття, не найновіше" 's/hb = max\(\(h for _, h in found\), key=lambda h: h\["at"\]\)/hb = found[0][1]/'
+  mutate "bool як id коментаря" 's/    if type\(cid\) is int:/    if isinstance(cid, int):/'
+  mutate "не-UTF-8 файл — traceback" 's/    except UnicodeDecodeError:\n        gh.refuse\("файл серцебиття не в UTF-8"\)\n/    except ValueError:\n        raise\n/'
   mutate "файл-симлінк прийнято" 's/os.O_RDONLY \| os.O_NOFOLLOW \| os.O_NONBLOCK/os.O_RDONLY | os.O_NONBLOCK/'
 fi
 
