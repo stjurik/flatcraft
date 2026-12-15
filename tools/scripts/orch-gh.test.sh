@@ -602,15 +602,34 @@ unmet "база PR — не main" review-status 29 "$MERGE" --after-update "$REV
 # На голові вже review = failure (людина чи рецензент) — не перекривати.
 fix GET "$RS/commits/$MERGE/statuses?per_page=100" 200 "" "[{\"context\":\"review\",\"state\":\"failure\",\"creator\":{\"login\":\"stjurik\"}}]"
 unmet "на голові review = failure — не перекривається" review-status 20 "$MERGE" --after-update "$REV"
+fix GET "$RS/commits/$MERGE/statuses?per_page=100" 200 "" "[{\"context\":\"review\",\"state\":\"pending\",\"creator\":{\"login\":\"stjurik\"}}]"
+unmet "на голові review = pending — не перекривається" review-status 20 "$MERGE" --after-update "$REV"
 nostatus "$MERGE"
 # git завис → ApiError за тайм-аутом; тека тимчасових репозиторіїв — симлінк чи 0755 → відмова.
-printf '#!/bin/bash\nsleep 30\n' >"$ROOT/slowgit" && chmod 755 "$ROOT/slowgit"
+# Зависаючий «git» з нащадком: за тайм-аутом має зникнути вся група, не лише git.
+MARK=orch-gh-orphan-$$
+printf '#!/bin/bash\nbash -c "exec -a %s sleep 30" &\nsleep 30\n' "$MARK" >"$ROOT/slowgit" && chmod 755 "$ROOT/slowgit"
+t0=$SECONDS
 ORCH_GIT_BIN=$ROOT/slowgit ORCH_GIT_TIMEOUT=1 ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
+took=$((SECONDS - t0))
+# Нащадок, що пережив git, тримав би канал — двері чекали б його ~30 с.
+((took < 15)) && ok "тайм-аут git спрацював швидко (${took} с), канал не тримає нащадок" || bad "тайм-аут git тривав ${took} с"
 ((rc == 1)) && grep -q 'не вклався' "$ROOT/err" && not_posted && ok "git завис → 1 за тайм-аутом, статус не поставлено" ||
   bad "тайм-аут git: rc=$rc $(cat "$ROOT/err")"
+sleep 1
+if pgrep -f "$MARK" >/dev/null; then
+  bad "після тайм-ауту лишився нащадок git (група не вбита)"
+  pkill -f "$MARK" || true
+else
+  ok "після тайм-ауту нащадків git не лишилось (вбито всю групу)"
+fi
 mkdir -m 700 "$ROOT/realtmp" && ln -s "$ROOT/realtmp" "$ROOT/linktmp"
 GIT_TMP=$ROOT/linktmp ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
 ((rc == 1)) && not_posted && ok "тека тимчасових репозиторіїв — симлінк → 1" || bad "симлінк tmp: rc=$rc"
+: >"$ROOT/filetmp"
+GIT_TMP=$ROOT/filetmp ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
+((rc == 1)) && grep -q 'недоступна' "$ROOT/err" && ! grep -q Traceback "$ROOT/err" && not_posted &&
+  ok "на місці теки tmp — файл → 1 без traceback" || bad "файл замість tmp: rc=$rc $(head -c 300 "$ROOT/err")"
 mkdir -m 755 "$ROOT/opentmp"
 GIT_TMP=$ROOT/opentmp ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
 ((rc == 1)) && not_posted && ok "тека тимчасових репозиторіїв 0755 → 1" || bad "0755 tmp: rc=$rc"
@@ -675,8 +694,11 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "review: немає статусу на R — не відмова" 's/    if not st or st.get\("state"\) != "success"/    if st and st.get("state") != "success"/'
   mutate "review: закритий PR чи інша база" 's/    if pr.get\("state"\) != "open" or obj\(pr.get\("base"\)\).get\("ref"\) != "main":\n        raise Unmet\([^\n]*\n//'
   mutate "review: failure на голові перекривається" 's/    if cur is not None and cur.get\("state"\) != "success":\n        raise Unmet\([^\n]*\n//'
-  mutate "review: git без тайм-ауту" 's/, timeout=GIT_TIMEOUT\n/\n/'
-  mutate "review: тека tmp без перевірки" 's/    if stat.S_ISLNK\(st.st_mode\) or not stat.S_ISDIR\(st.st_mode\) or st.st_uid != os.geteuid\(\) or st.st_mode & 0o077:\n        raise ApiError\([^\n]*\n//'
+  mutate "review: тайм-аут убиває лише git, не групу" 's/            os.killpg\(p.pid, signal.SIGKILL\)/            p.kill()/'
+  mutate "review: pending на голові перекривається" 's/    if cur is not None and cur.get\("state"\) != "success":/    if cur is not None and cur.get("state") in ("failure", "error"):/'
+  mutate "review: тека tmp — traceback" 's/    except OSError:\n        # Файл чи битий симлінк на місці теки[^\n]*\n        raise ApiError\([^\n]*\n/    except FileNotFoundError:\n        raise\n/'
+  mutate "review: git без тайм-ауту" 's/out, err = p.communicate\(timeout=GIT_TIMEOUT\)/out, err = p.communicate()/'
+  mutate "review: тека tmp без перевірки" 's/        if bad_base:\n            raise ApiError\([^\n]*\n//'
   mutate "review: тимчасовий репозиторій не прибирається" 's/        shutil.rmtree\(tmp, ignore_errors=True\)/        pass/'
   mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
   mutate "ready без перевірки нового стану" 's/    if obj\(pr_after\).get\("isDraft"\) is not want_draft:/    if False:/'

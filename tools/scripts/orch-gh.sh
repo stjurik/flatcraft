@@ -55,6 +55,7 @@ merge-коміт з батьками (R, M); M — предок `main`; `git mer
 import json
 import os
 import shutil
+import signal
 import stat
 import tempfile
 import pwd
@@ -548,14 +549,25 @@ def git(gdir: str, *args: str, check: bool = True) -> subprocess.CompletedProces
     cmd = [GIT_BIN, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
            "-c", "credential.helper=", "-c", "fetch.fsckObjects=true", "-c", "gc.auto=0",
            *proto, "--git-dir", gdir, *args]  # fmt: skip
+    # Окрема група процесів: за тайм-аутом убиваємо всю групу (git-remote-https та інших
+    # нащадків), а не лише git — інакше вони лишаються сиротами.
     try:
-        r = subprocess.run(
-            cmd, stdin=subprocess.DEVNULL, capture_output=True, env=env, check=False, timeout=GIT_TIMEOUT
-        )
-    except subprocess.TimeoutExpired:
-        raise ApiError(f"git {args[0]} не вклався в {GIT_TIMEOUT} с") from None
+        p = subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, start_new_session=True,
+        )  # fmt: skip
     except OSError:
         raise ApiError("git не запустився") from None
+    try:
+        out, err = p.communicate(timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate()
+        raise ApiError(f"git {args[0]} не вклався в {GIT_TIMEOUT} с") from None
+    r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
     if check and r.returncode != 0:
         relay_stderr(r.stderr)
         raise ApiError(f"git {args[0]} не вдався (код {r.returncode})")
@@ -591,11 +603,19 @@ def check_merge_update(n: str, sha: str, reviewed: str) -> None:
     # викликача: туди пісочниця моделі писати не має (НЕ ПЕРЕВІРЕНО — проби S3b′-3); git не
     # перераховує хеш об'єкта при читанні, тож підмінений файл об'єкта обдурив би merge-tree.
     base = seam("ORCH_GIT_TMP", os.path.join(HOME, ".cache", "orch-gh-git"))
-    os.makedirs(base, mode=0o700, exist_ok=True)
-    st = os.lstat(base)
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
-        raise ApiError("тека тимчасових репозиторіїв — симлінк, чужа чи відкрита групі/іншим")
-    tmp = tempfile.mkdtemp(prefix="run.", dir=base)
+    try:
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        st = os.lstat(base)
+        bad_base = (
+            stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode)
+            or st.st_uid != os.geteuid() or st.st_mode & 0o077
+        )  # fmt: skip
+        if bad_base:
+            raise ApiError("тека тимчасових репозиторіїв — симлінк, чужа чи відкрита групі/іншим")
+        tmp = tempfile.mkdtemp(prefix="run.", dir=base)
+    except OSError:
+        # Файл чи битий симлінк на місці теки — теж відмова з поясненням, не traceback.
+        raise ApiError("тека тимчасових репозиторіїв недоступна") from None
     try:
         gdir = os.path.join(tmp, "objects.git")
         git(gdir, "init", "--bare", "-q", gdir)
