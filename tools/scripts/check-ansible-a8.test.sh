@@ -2517,26 +2517,52 @@ assert_exit "22: коментар із a8-trust у root-задачі — не п
 cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
 
 # Інваріант 23 — умова з `x if y else z` без дужок (V27d, 15.12) ламає `{% if %}` Ansible.
+# Два режими розбору: з модулем `yaml` (точний) і без нього (`python3 -S`, лише однорядкові умови).
 python3 - "$mut/$VERIFY_Y" <<'PY23'
 import sys
 p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
-a = "      - (item.stat.isdir if item.item.path in"
+a = "      - (item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg)\n"
 assert s.count(a) == 1, "V27d з дужками не знайдено"
-open(p, "w", encoding="utf-8").write(s.replace(a, "      - item.stat.isdir if item.item.path in"))
+open(p, "w", encoding="utf-8").write(s.replace(a, "      - item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg\n"))
 PY23
-assert_exit "інваріант 23 (умови Jinja): V27d без дужок → 1" 1 "$mut" "з \`if\` поза дужками"
-CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 (умови Jinja) без site-пакетів, немає jinja2 — рівень 1 усе одно ловить → 1" 1 "$mut" "з \`if\` поза дужками"
+assert_exit "інваріант 23 (умови Jinja): V27d без обох дужок → 1" 1 "$mut" "з \`if\` поза дужками"
+CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 (умови Jinja) без site-пакетів — однорядковий V27d ловить і так → 1" 1 "$mut" "з \`if\` поза дужками"
 cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
-# when: одним рядком і в хендлері; `if` у дужках чи в лапках — не порушення.
-mkdir -p "$mut/infra/ansible/roles/a8/handlers"
-cp "$mut/infra/ansible/roles/a8/handlers/main.yml" "$tmproot/handlers23.bak" 2>/dev/null || : >"$tmproot/handlers23.bak"
-printf '%s\n' '- name: Lab when' '  ansible.builtin.debug:' '    msg: x' '  when: a if b else c' >>"$mut/infra/ansible/roles/a8/handlers/main.yml"
-assert_exit "інваріант 23 (умови Jinja): when без дужок у хендлері → 1" 1 "$mut" "умова when з"
-cp "$tmproot/handlers23.bak" "$mut/infra/ansible/roles/a8/handlers/main.yml"
-printf '%s\n' '- name: Lab when ok' '  ansible.builtin.debug:' '    msg: x' "  when: (a if b else c) and 'if' in d" >>"$mut/infra/ansible/roles/a8/handlers/main.yml"
-assert_exit "інваріант 23 (умови Jinja): if у дужках і в лапках — не порушення → 0" 0 "$mut"
-cp "$tmproot/handlers23.bak" "$mut/infra/ansible/roles/a8/handlers/main.yml"
+# Чисте дерево — нуль в обох режимах (CI 15.12: блокові скаляри й '' давали хибні спрацювання).
+assert_exit "інваріант 23 (умови Jinja): чиста роль → 0" 0 "$mut"
+CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 (умови Jinja) без site-пакетів: чиста роль → 0" 0 "$mut"
+H23="$mut/infra/ansible/roles/a8/handlers/main.yml"
+mkdir -p "$(dirname "$H23")"
+cp "$H23" "$tmproot/handlers23.bak" 2>/dev/null || : >"$tmproot/handlers23.bak"
+lab23() { # lab23 <назва> <очікуваний код без yaml> <очікуваний код з yaml> <рядки задачі…>
+  local name="$1" plain="$2" withyaml="$3"
+  shift 3
+  cp "$tmproot/handlers23.bak" "$H23"
+  printf '%s\n' "$@" >>"$H23"
+  CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 без yaml: $name → $plain" "$plain" "$mut"
+  if python3 -I -c 'import yaml' 2>/dev/null; then
+    assert_exit "інваріант 23 з yaml: $name → $withyaml" "$withyaml" "$mut"
+  else
+    echo "⚠ інваріант 23 з yaml: $name — НЕ ПЕРЕВІРЕНО (немає модуля yaml)"
+  fi
+  cp "$tmproot/handlers23.bak" "$H23"
+}
+lab23 "when без дужок одним рядком" 1 1 '- name: Lab when' '  ansible.builtin.debug:' '    msg: x' '  when: a if b else c'
+lab23 "if у дужках і в лапках" 0 0 '- name: Lab when ok' '  ansible.builtin.debug:' '    msg: x' "  when: (a if b else c) and 'if' in d"
+lab23 "YAML-лапки '' усередині умови" 0 0 '- name: Lab quotes' '  ansible.builtin.debug:' '    msg: x' "  when: \"'x'' y' in z\""
+lab23 "блоковий скаляр - >- з if без дужок (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab folded' '  ansible.builtin.assert:' '    that:' '      - >-' '        a if b' '        else c'
+lab23 "інлайн-список [a if b else c] (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab inline' '  ansible.builtin.assert:' '    that: [a if b else c]'
+lab23 "when: усередині чужого msg: | — не умова" 0 0 '- name: Lab msg' '  ansible.builtin.debug:' '    msg: |' '      when: a if b else c'
+lab23 "багаторядкова умова з дужками — не порушення" 0 0 '- name: Lab multi' '  ansible.builtin.assert:' '    that:' '      - >-' '        (a if b' '        else c)'
+if python3 -I -c 'import yaml, jinja2' 2>/dev/null; then
+  cp "$tmproot/handlers23.bak" "$H23"
+  printf '%s\n' '- name: Lab jinja' '  ansible.builtin.debug:' '    msg: x' '  when: a ==' >>"$H23"
+  assert_exit "інваріант 23 з jinja2: умова, яку не розбирає Jinja (без if) → 1" 1 "$mut" "не розбирається Jinja"
+  cp "$tmproot/handlers23.bak" "$H23"
+else
+  echo "⚠ інваріант 23 з jinja2 — НЕ ПЕРЕВІРЕНО (немає модуля yaml чи jinja2)"
+fi
 
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"

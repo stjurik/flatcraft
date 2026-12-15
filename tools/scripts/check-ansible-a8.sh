@@ -1611,19 +1611,78 @@ fi
 # тож V27d у verify.yml (S3a, #354) падав лише на живому `--tags verify` на A8 (15.12) і зупиняв
 # усі перевірки після себе.
 #
-# Два рівні. (1) Завжди, лише стандартний Python: у кожній умові шукаємо `if` на нульовій
-# глибині дужок і поза лапками — це і є вбудований `x if y else z` без дужок. (2) Якщо є модулі
-# `yaml` і `jinja2` — ще й точний розбір кожної умови в `{% if … %}`. Рівень 2 залежить від
-# середовища (у задачі CI «Guard-скрипти» модулів може не бути), тож обов'язковий лише рівень 1.
+# Умови беремо з розібраного YAML (модуль `yaml`): так блокові скаляри (`- >-`), YAML-лапки
+# (`''`) й інлайн-списки читаються точно. Без `yaml` — обережний рядковий розбір лише
+# однорядкових умов (блокові скаляри й інлайн-списки пропускаються, а не вгадуються). Перевірки:
+# завжди — `if` на нульовій глибині дужок і поза лапками (лише стандартний Python); де є
+# `jinja2` — ще й точний розбір у `{% if %}`. Умови з `{{`/`{%` Ansible сам попереджає — їх тут
+# не судимо. Перевірка з `jinja2` залежить від середовища (у задачі CI «Guard-скрипти» вона є),
+# тож обов'язкова частина — перша.
 read -ra a8_py <<<"${CHECK_A8_PYTHON:-python3}"
 while IFS= read -r v; do
   [[ -n "$v" ]] && violations+=("$v")
 done < <("${a8_py[@]}" -I - "$ROLE" "$ROOT" <<'PY' 2>&1
 import os, re, sys
 role, root = sys.argv[1], sys.argv[2]
-KEYS = ("when", "failed_when", "changed_when", "until", "that")
-KEY_RE = re.compile(r"^(\s*)(?:- )?(" + "|".join(KEYS) + r"):\s*(.*)$")
+KEYS = ("when", "failed_when", "changed_when", "until")
+try:
+    import yaml
+except ImportError:
+    yaml = None
+try:
+    import jinja2
+except ImportError:
+    jinja2 = None
+
+def files():
+    for d in ("tasks", "handlers"):
+        for dirpath, _, names in os.walk(os.path.join(role, d)):
+            for n in sorted(names):
+                if n.endswith((".yml", ".yaml")):
+                    f = os.path.join(dirpath, n)
+                    yield f, os.path.relpath(f, root)
+
+def as_list(v):
+    return v if isinstance(v, list) else [v]
+
+def from_yaml(f, rel, out):
+    class Loader(yaml.SafeLoader):
+        pass
+    Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    try:
+        with open(f, encoding="utf-8") as fh:
+            data = yaml.load(fh, Loader=Loader)
+    except yaml.YAMLError as e:
+        print(f"{rel}: інваріант 23 НЕ ПЕРЕВІРЕНО — YAML не розбирається ({str(e).splitlines()[0]})")
+        return
+    def walk(tasks):
+        for t in tasks if isinstance(tasks, list) else []:
+            if not isinstance(t, dict):
+                continue
+            for blk in ("block", "rescue", "always"):
+                walk(t.get(blk))
+            for k in KEYS:
+                if t.get(k) is not None:
+                    out.extend((rel, k, x) for x in as_list(t[k]))
+            a = t.get("ansible.builtin.assert", t.get("assert"))
+            if isinstance(a, dict) and a.get("that") is not None:
+                out.extend((rel, "that", x) for x in as_list(a["that"]))
+    walk(data)
+
+KEY_RE = re.compile(r"^(\s*)(?:- )?(when|failed_when|changed_when|until|that):(?:\s+(.*))?$")
 ITEM_RE = re.compile(r"^(\s*)-\s+(.*)$")
+BLOCK_RE = re.compile(r"(?:^|:|-)\s*[|>][+-]?\s*$")
+
+def scalar(v):
+    """Однорядковий YAML-скаляр → рядок; блокові й інлайн-списки → None (не вгадуємо)."""
+    v = v.strip()
+    if not v or v[0] in "|>[{&*!":
+        return None
+    if v[0] == "'":
+        return v[1:-1].replace("''", "'") if len(v) >= 2 and v[-1] == "'" else None
+    if v[0] == '"':
+        return v[1:-1].replace('\\"', '"').replace("\\\\", "\\") if len(v) >= 2 and v[-1] == '"' else None
+    return v
 
 def strip_comment(line):
     q = None
@@ -1637,8 +1696,46 @@ def strip_comment(line):
             return line[:i]
     return line
 
+def from_lines(f, rel, out):
+    cond = None  # відступ ключа відкритого списку умов
+    skip = None  # відступ рядка, що відкрив чужий блоковий скаляр
+    with open(f, encoding="utf-8") as fh:
+        for raw in fh:
+            line = strip_comment(raw.rstrip("\n"))
+            if not line.strip():
+                continue
+            ind = len(line) - len(line.lstrip())
+            if skip is not None:
+                if ind > skip:
+                    continue
+                skip = None
+            if cond is not None:
+                m = ITEM_RE.match(line)
+                if m and len(m.group(1)) >= cond[1]:
+                    x = scalar(m.group(2))
+                    if x is not None:
+                        out.append((rel, cond[0], x))
+                    elif BLOCK_RE.search(line):
+                        skip = ind
+                    continue
+                if ind <= cond[1]:
+                    cond = None
+            m = KEY_RE.match(line)
+            if m:
+                val = (m.group(3) or "").strip()
+                if not val:
+                    cond = (m.group(2), len(m.group(1)))
+                else:
+                    x = scalar(val)
+                    if x is not None:
+                        out.append((rel, m.group(2), x))
+                    elif BLOCK_RE.search(line):
+                        skip = ind
+                continue
+            if BLOCK_RE.search(line):
+                skip = ind
+
 def bare_if(expr):
-    """`if` як окреме слово на нульовій глибині дужок і поза лапками."""
     depth, q, i = 0, None, 0
     while i < len(expr):
         c = expr[i]
@@ -1657,60 +1754,23 @@ def bare_if(expr):
         i += 1
     return False
 
-def unquote(s):
-    s = s.strip()
-    if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
-        return s[1:-1]
-    return s
-
-found = []  # (rel, key, expr)
-for d in ("tasks", "handlers"):
-    for dirpath, _, files in os.walk(os.path.join(role, d)):
-        for n in sorted(files):
-            if not n.endswith((".yml", ".yaml")):
-                continue
-            f = os.path.join(dirpath, n)
-            rel = os.path.relpath(f, root)
-            block = None  # (key, indent) — відкритий список умов
-            with open(f, encoding="utf-8") as fh:
-                for raw in fh:
-                    line = strip_comment(raw.rstrip("\n"))
-                    if not line.strip():
-                        continue
-                    ind = len(line) - len(line.lstrip())
-                    if block:
-                        m = ITEM_RE.match(line)
-                        if m and len(m.group(1)) >= block[1]:
-                            found.append((rel, block[0], unquote(m.group(2))))
-                            continue
-                        if ind <= block[1]:
-                            block = None
-                    m = KEY_RE.match(line)
-                    if m:
-                        val = m.group(3).strip()
-                        if val in ("", "|", ">", "|-", ">-"):
-                            block = (m.group(2), len(m.group(1)))
-                        elif not val.startswith("["):
-                            found.append((rel, m.group(2), unquote(val)))
-
-for rel, k, e in found:
+found = []
+for f, rel in files():
+    (from_yaml if yaml else from_lines)(f, rel, found)
+env = jinja2.Environment() if jinja2 else None
+for rel, k, x in found:
+    if isinstance(x, bool) or x is None:
+        continue
+    e = " ".join(str(x).split())
     if "{{" in e or "{%" in e:
         continue
     if bare_if(e):
         print(f"{rel}: умова {k} з `if` поза дужками — Ansible загорне її в `{{% if %}}`, і Jinja відмовить: {e[:90]}")
-
-try:
-    import jinja2
-except ImportError:
-    sys.exit(0)
-env = jinja2.Environment()
-for rel, k, e in found:
-    if "{{" in e or "{%" in e or bare_if(e):
-        continue
-    try:
-        env.parse("{% if " + e + " %}x{% endif %}")
-    except jinja2.TemplateSyntaxError as err:
-        print(f"{rel}: умова {k} не розбирається Jinja в `{{% if %}}` ({err.message}): {e[:90]}")
+    elif env is not None:
+        try:
+            env.parse("{% if " + e + " %}x{% endif %}")
+        except jinja2.TemplateSyntaxError as err:
+            print(f"{rel}: умова {k} не розбирається Jinja в `{{% if %}}` ({err.message}): {e[:90]}")
 PY
 )
 
