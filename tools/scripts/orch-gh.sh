@@ -20,7 +20,16 @@
   orch-gh.sh pr <n>
 
 `repo` — лише flatcraft або hart-inbox; `n` — число; `--since` — YYYY-MM-DDTHH:MM:SSZ.
-`review-status` — наступним етапом (S3b′-2b), тут його немає.
+  orch-gh.sh review-status <n> <sha> [--after-update <sha-рецензованої>]
+
+`review-status` ставить статус `review` = success на голові PR `n` (ADR-044 п.6, Hydrogen
+п.7). Це СИГНАЛ оркестратора, не шлюз безпеки: без `--after-update` двері не знають, чи
+рецензія справді була (модель кличе їх сама); шлюз — Approve code owner. Чужий review ≠
+success на голові двері не перекривають; PR має бути відкритим з базою main. Без `--after-update` — після рецензії саме цієї голови. З `--after-update R` — лише для
+злиття `main` у PR без ручних змін: останній статус `review` на R — success від App; `sha` —
+merge-коміт з батьками (R, M); M — предок `main`; `git merge-tree --write-tree R M` чисте і
+його дерево = дерево `sha`. Об'єкти git — свіжим `fetch` у тимчасовий голий репозиторій (не
+в клон і не з його конфігом), посилання звіряються з API. Код гілки не виконується.
 
 МЕЖІ.
 - Відмова — код 126 ДО будь-якого запиту (і до карбування токена); повідомлення не
@@ -45,6 +54,10 @@
 
 import json
 import os
+import shutil
+import signal
+import stat
+import tempfile
 import pwd
 import re
 import subprocess
@@ -62,6 +75,11 @@ MAX_PAGES = MAX_ITEMS // 100 + 1
 NUM = re.compile(r"[1-9][0-9]{0,6}\Z")
 ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+# Логін App у статусах і коментарях. App ще не створено (hart-inbox #30, розділ A) — звірити
+# після створення (НЕ ПЕРЕВІРЕНО). orch-step-gh.sh бере той самий.
+APP_LOGIN = "hart-orchestrator[bot]"
+REVIEW_CONTEXT = "review"
+GIT_URL = "https://github.com/stjurik/flatcraft.git"
 MARK = b"\n@@ORCH@@"
 
 SEAMS = os.path.realpath(__file__).startswith("/tmp/")
@@ -73,6 +91,8 @@ def seam(name: str, default: str) -> str:
 
 LIBEXEC = seam("ORCH_LIBEXEC", "/usr/local/libexec/a8-orch")
 CURL = seam("ORCH_CURL", "/usr/bin/curl")
+GIT_BIN = seam("ORCH_GIT_BIN", "/usr/bin/git")
+GIT_TIMEOUT = int(seam("ORCH_GIT_TIMEOUT", "300"))
 HOME = pwd.getpwuid(os.geteuid()).pw_dir
 CLEAN_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": HOME}
 if SEAMS:
@@ -96,6 +116,10 @@ class Refused(Exception):
 
 class ApiError(Exception):
     """GitHub відповів не так — код 1."""
+
+
+class Unmet(Exception):
+    """Запити пройшли, але умови дієслова не виконано (не голова, ручні зміни…) — код 4."""
 
 
 def printable(s: object, n: int = 200) -> str:
@@ -511,6 +535,146 @@ def v_pr(args: list[str]) -> object:
     }
 
 
+def git(gdir: str, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    """git у тимчасовому голому репозиторії: без системного/глобального конфігу, хуків,
+    fsmonitor, запиту пароля; протоколи — лише https (у тесті з /tmp — ще file)."""
+    proto = ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
+    if SEAMS and os.environ.get("ORCH_GIT_URL"):
+        proto += ["-c", "protocol.file.allow=always"]
+    env = {
+        "PATH": "/usr/bin:/bin", "LANG": "C", "HOME": "/nonexistent",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
+    }  # fmt: skip
+    # fsckObjects: отримані об'єкти перевіряються на цілісність; gc.auto=0 — без фонового gc.
+    cmd = [GIT_BIN, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+           "-c", "credential.helper=", "-c", "fetch.fsckObjects=true", "-c", "gc.auto=0",
+           *proto, "--git-dir", gdir, *args]  # fmt: skip
+    # Окрема група процесів: за тайм-аутом убиваємо всю групу (git-remote-https та інших
+    # нащадків), а не лише git — інакше вони лишаються сиротами.
+    try:
+        p = subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, start_new_session=True,
+        )  # fmt: skip
+    except OSError:
+        raise ApiError("git не запустився") from None
+    try:
+        out, err = p.communicate(timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate()
+        raise ApiError(f"git {args[0]} не вклався в {GIT_TIMEOUT} с") from None
+    r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    if check and r.returncode != 0:
+        relay_stderr(r.stderr)
+        raise ApiError(f"git {args[0]} не вдався (код {r.returncode})")
+    return r
+
+
+def rev(gdir: str, what: str) -> str:
+    out = git(gdir, "rev-parse", "--verify", "--end-of-options", what).stdout.decode().strip()
+    if not SHA.match(out):
+        raise ApiError("git rev-parse — не sha")
+    return out
+
+
+def last_review_status(sha: str) -> dict | None:
+    """Найновіший статус контексту review на коміті (API віддає статуси від нових до старих)."""
+    for st in paginate(f"{repo_path('flatcraft')}/commits/{sha}/statuses?per_page=100", "flatcraft"):
+        if isinstance(st, dict) and st.get("context") == REVIEW_CONTEXT:
+            return st
+    return None
+
+
+def check_merge_update(n: str, sha: str, reviewed: str) -> None:
+    """Умови --after-update (S3 S3b′, №2): інакше Unmet і потрібна рецензія дельти."""
+    st = last_review_status(reviewed)
+    if not st or st.get("state") != "success" or login(st.get("creator")) != APP_LOGIN:
+        raise Unmet("останній статус review на рецензованому коміті — не success від App")
+    main_doc = expect("GET", f"{repo_path('flatcraft')}/branches/main", "flatcraft", (200,))
+    main_sha = str(obj(obj(main_doc).get("commit")).get("sha", ""))
+    if not SHA.match(main_sha):
+        raise ApiError("голова main — не sha")
+    url = (os.environ.get("ORCH_GIT_URL") or GIT_URL) if SEAMS else GIT_URL
+    # Тимчасовий репозиторій — у власній теці оркестратора, не в /tmp і не за TMPDIR
+    # викликача: туди пісочниця моделі писати не має (НЕ ПЕРЕВІРЕНО — проби S3b′-3); git не
+    # перераховує хеш об'єкта при читанні, тож підмінений файл об'єкта обдурив би merge-tree.
+    base = seam("ORCH_GIT_TMP", os.path.join(HOME, ".cache", "orch-gh-git"))
+    try:
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        st = os.lstat(base)
+        bad_base = (
+            stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode)
+            or st.st_uid != os.geteuid() or st.st_mode & 0o077
+        )  # fmt: skip
+        if bad_base:
+            raise ApiError("тека тимчасових репозиторіїв — симлінк, чужа чи відкрита групі/іншим")
+        tmp = tempfile.mkdtemp(prefix="run.", dir=base)
+    except OSError:
+        # Файл чи битий симлінк на місці теки — теж відмова з поясненням, не traceback.
+        raise ApiError("тека тимчасових репозиторіїв недоступна") from None
+    try:
+        gdir = os.path.join(tmp, "objects.git")
+        git(gdir, "init", "--bare", "-q", gdir)
+        git(gdir, "fetch", "-q", "--no-tags", "--no-write-fetch-head", url,
+            f"+refs/pull/{n}/head:refs/orch/pr", "+refs/heads/main:refs/orch/main")  # fmt: skip
+        # Посилання з мережі — лише разом з API: інакше чужий «main» міг би містити будь-яке M.
+        if rev(gdir, "refs/orch/pr") != sha or rev(gdir, "refs/orch/main") != main_sha:
+            raise Unmet("отримані посилання не збігаються з API (голова PR чи main)")
+        parents = rev_parents(gdir, sha)
+        if len(parents) != 2 or parents[0] != reviewed:
+            raise Unmet("sha — не merge-коміт з рецензованим комітом першим батьком")
+        merged = parents[1]
+        if git(gdir, "merge-base", "--is-ancestor", merged, main_sha, check=False).returncode != 0:
+            raise Unmet("другий батько злиття — не з main")
+        mt = git(gdir, "merge-tree", "--write-tree", reviewed, merged, check=False)
+        if mt.returncode != 0:
+            raise Unmet("злиття з main має конфлікти (merge-tree)")
+        tree = mt.stdout.decode().splitlines()[0].strip() if mt.stdout else ""
+        if tree != rev(gdir, f"{sha}^{{tree}}"):
+            raise Unmet("у злитті є ручні зміни: дерево ≠ результату merge-tree")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def rev_parents(gdir: str, sha: str) -> list[str]:
+    out = git(gdir, "rev-list", "--parents", "-n", "1", sha).stdout.decode().split()
+    if not out or out[0] != sha or not all(SHA.match(p) for p in out):
+        raise ApiError("git rev-list — не той формат")
+    return out[1:]
+
+
+def v_review_status(args: list[str]) -> object:
+    reviewed = None
+    if len(args) == 4 and args[2] == "--after-update":
+        reviewed = args[3]
+    elif len(args) != 2:
+        refuse("review-status <n> <sha> [--after-update <sha>]")
+    n = arg_num(args[0])
+    sha = args[1]
+    if not SHA.match(sha) or (reviewed is not None and not SHA.match(reviewed)):
+        refuse("sha — лише 40 hex")
+    pr = get_pr(n)
+    if pr.get("state") != "open" or obj(pr.get("base")).get("ref") != "main":
+        raise Unmet("PR не відкритий чи база — не main")
+    head = str(obj(pr.get("head")).get("sha", ""))
+    if head != sha:
+        raise Unmet("sha — не поточна голова PR")
+    # Рішення людини чи рецензента на цій голові (failure/error) не перекриваємо своїм success.
+    cur = last_review_status(sha)
+    if cur is not None and cur.get("state") != "success":
+        raise Unmet("на голові вже стоїть review ≠ success — не перекриваю")
+    if reviewed is not None:
+        check_merge_update(n, sha, reviewed)
+    desc = "рецензію розібрано" if reviewed is None else "злиття main без ручних змін"
+    expect("POST", f"{repo_path('flatcraft')}/statuses/{sha}", "flatcraft", (201,),
+           {"state": "success", "context": REVIEW_CONTEXT, "description": desc})  # fmt: skip
+    return {"number": int(n), "sha": sha, "status": "success", "after_update": reviewed}
+
+
 VERBS = {
     "comment": v_comment,
     "ready": lambda a: v_ready_draft(a, False),
@@ -520,6 +684,7 @@ VERBS = {
     "inbox-list": v_inbox_list,
     "issue": v_issue,
     "pr": v_pr,
+    "review-status": v_review_status,
 }
 
 
@@ -534,6 +699,9 @@ def main(argv: list[str]) -> int:
     except ApiError as e:
         print(f"orch-gh: ПОМИЛКА — {e}", file=sys.stderr)
         return 1
+    except Unmet as e:
+        print(f"orch-gh: УМОВИ НЕ ВИКОНАНО — {e}", file=sys.stderr)
+        return 4
     json.dump(out, sys.stdout, ensure_ascii=False)
     sys.stdout.write("\n")
     return 0
