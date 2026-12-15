@@ -2516,6 +2516,28 @@ PY2
 assert_exit "22: коментар із a8-trust у root-задачі — не порушення → 0" 0 "$mut"
 cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
 
+# Інваріант 23 — умова з `x if y else z` без дужок (V27d, 15.12) ламає `{% if %}` Ansible.
+python3 - "$mut/$VERIFY_Y" <<'PY23'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "      - (item.stat.isdir if item.item.path in"
+assert s.count(a) == 1, "V27d з дужками не знайдено"
+open(p, "w", encoding="utf-8").write(s.replace(a, "      - item.stat.isdir if item.item.path in"))
+PY23
+assert_exit "інваріант 23 (умови Jinja): V27d без дужок → 1" 1 "$mut" "з \`if\` поза дужками"
+CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 (умови Jinja) без site-пакетів, немає jinja2 — рівень 1 усе одно ловить → 1" 1 "$mut" "з \`if\` поза дужками"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+# when: одним рядком і в хендлері; `if` у дужках чи в лапках — не порушення.
+mkdir -p "$mut/infra/ansible/roles/a8/handlers"
+cp "$mut/infra/ansible/roles/a8/handlers/main.yml" "$tmproot/handlers23.bak" 2>/dev/null || : >"$tmproot/handlers23.bak"
+printf '%s\n' '- name: Lab when' '  ansible.builtin.debug:' '    msg: x' '  when: a if b else c' >>"$mut/infra/ansible/roles/a8/handlers/main.yml"
+assert_exit "інваріант 23 (умови Jinja): when без дужок у хендлері → 1" 1 "$mut" "умова when з"
+cp "$tmproot/handlers23.bak" "$mut/infra/ansible/roles/a8/handlers/main.yml"
+printf '%s\n' '- name: Lab when ok' '  ansible.builtin.debug:' '    msg: x' "  when: (a if b else c) and 'if' in d" >>"$mut/infra/ansible/roles/a8/handlers/main.yml"
+assert_exit "інваріант 23 (умови Jinja): if у дужках і в лапках — не порушення → 0" 0 "$mut"
+cp "$tmproot/handlers23.bak" "$mut/infra/ansible/roles/a8/handlers/main.yml"
+
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
 else

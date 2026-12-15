@@ -1603,6 +1603,117 @@ if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! strip_comments "$ROOT/infra/ansibl
 fi
 fi
 
+# Інваріант 23 — кожна умова задачі розбирається Jinja так, як її загортає Ansible.
+#
+# Ansible перетворює `that:` у assert, `when:`, `failed_when:`, `changed_when:` і `until:` на
+# `{% if <умова> %}`. Там Jinja не приймає вбудований `x if y else z` без дужок: `expected token
+# 'end of statement block', got 'if'`. Ні `--syntax-check`, ні `ansible-lint` умов не розбирають,
+# тож V27d у verify.yml (S3a, #354) падав лише на живому `--tags verify` на A8 (15.12) і зупиняв
+# усі перевірки після себе.
+#
+# Два рівні. (1) Завжди, лише стандартний Python: у кожній умові шукаємо `if` на нульовій
+# глибині дужок і поза лапками — це і є вбудований `x if y else z` без дужок. (2) Якщо є модулі
+# `yaml` і `jinja2` — ще й точний розбір кожної умови в `{% if … %}`. Рівень 2 залежить від
+# середовища (у задачі CI «Guard-скрипти» модулів може не бути), тож обов'язковий лише рівень 1.
+read -ra a8_py <<<"${CHECK_A8_PYTHON:-python3}"
+while IFS= read -r v; do
+  [[ -n "$v" ]] && violations+=("$v")
+done < <("${a8_py[@]}" -I - "$ROLE" "$ROOT" <<'PY' 2>&1
+import os, re, sys
+role, root = sys.argv[1], sys.argv[2]
+KEYS = ("when", "failed_when", "changed_when", "until", "that")
+KEY_RE = re.compile(r"^(\s*)(?:- )?(" + "|".join(KEYS) + r"):\s*(.*)$")
+ITEM_RE = re.compile(r"^(\s*)-\s+(.*)$")
+
+def strip_comment(line):
+    q = None
+    for i, c in enumerate(line):
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
+
+def bare_if(expr):
+    """`if` як окреме слово на нульовій глибині дужок і поза лапками."""
+    depth, q, i = 0, None, 0
+    while i < len(expr):
+        c = expr[i]
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif depth == 0 and expr.startswith("if", i) and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] == "_")) \
+                and (i + 2 == len(expr) or not (expr[i + 2].isalnum() or expr[i + 2] == "_")):
+            return True
+        i += 1
+    return False
+
+def unquote(s):
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
+        return s[1:-1]
+    return s
+
+found = []  # (rel, key, expr)
+for d in ("tasks", "handlers"):
+    for dirpath, _, files in os.walk(os.path.join(role, d)):
+        for n in sorted(files):
+            if not n.endswith((".yml", ".yaml")):
+                continue
+            f = os.path.join(dirpath, n)
+            rel = os.path.relpath(f, root)
+            block = None  # (key, indent) — відкритий список умов
+            with open(f, encoding="utf-8") as fh:
+                for raw in fh:
+                    line = strip_comment(raw.rstrip("\n"))
+                    if not line.strip():
+                        continue
+                    ind = len(line) - len(line.lstrip())
+                    if block:
+                        m = ITEM_RE.match(line)
+                        if m and len(m.group(1)) >= block[1]:
+                            found.append((rel, block[0], unquote(m.group(2))))
+                            continue
+                        if ind <= block[1]:
+                            block = None
+                    m = KEY_RE.match(line)
+                    if m:
+                        val = m.group(3).strip()
+                        if val in ("", "|", ">", "|-", ">-"):
+                            block = (m.group(2), len(m.group(1)))
+                        elif not val.startswith("["):
+                            found.append((rel, m.group(2), unquote(val)))
+
+for rel, k, e in found:
+    if "{{" in e or "{%" in e:
+        continue
+    if bare_if(e):
+        print(f"{rel}: умова {k} з `if` поза дужками — Ansible загорне її в `{{% if %}}`, і Jinja відмовить: {e[:90]}")
+
+try:
+    import jinja2
+except ImportError:
+    sys.exit(0)
+env = jinja2.Environment()
+for rel, k, e in found:
+    if "{{" in e or "{%" in e or bare_if(e):
+        continue
+    try:
+        env.parse("{% if " + e + " %}x{% endif %}")
+    except jinja2.TemplateSyntaxError as err:
+        print(f"{rel}: умова {k} не розбирається Jinja в `{{% if %}}` ({err.message}): {e[:90]}")
+PY
+)
+
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "::error::Інваріанти ролі A8 порушено (${#violations[@]}):" >&2
   for v in "${violations[@]}"; do
