@@ -3,7 +3,10 @@
 
 Мова — Python, назва `.sh` — з контракту S3 (allow профілю A8 називає саме цей шлях).
 
-ЧОМУ. Модель кроку працює в пісочниці й токена App не має (S3b). Пише в GitHub і читає
+ЧОМУ. Модель кроку працює в пісочниці й токена App не має (S3b) — це властивість пісочниці
+й профілю, а не цих дверей: двері й ключ App належать тому самому uid (ADR-044 п.6), і що
+пісочниця справді не пускає до ключа, середовища дверей і /proc, ще доводять проби на A8
+до підключення дверей у профіль (S3b′-3). Пише в GitHub і читає
 приватний hart-inbox вона лише цими дверима: вони йдуть поза пісочницею
 (excludedCommands), лежать у libexec (root, модель файл не змінить), токен карбують самі
 на кожен виклик (gh-app-token.sh, S3d) і нікуди його не передають. Модель бачить дієслова,
@@ -46,6 +49,7 @@ import pwd
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.parse
 
 OWNER = "stjurik"
@@ -208,16 +212,21 @@ def next_link(link: str) -> str | None:
 
 
 def safe_next(url: str, repo: str) -> bool:
-    """Наступна сторінка — https://api.github.com/repos/stjurik/<repo>/… без `.`/`..` у шляху.
+    """Наступна сторінка — https://api.github.com/repos/stjurik/<repo>/… з «простим» шляхом.
 
-    curl без --path-as-is згортає `..` (і закодоване `%2e%2e` GitHub міг би розкодувати),
-    тож рядковий префікс сам по собі не тримає межі репозиторію.
+    curl без --path-as-is згортає `..`, а закодоване (`%2e`, `%2f`, `%5c`, `%252e`) GitHub
+    міг би розкодувати — тож рядковий префікс сам по собі не тримає межі репозиторію. Шлях
+    справжніх посилань GitHub (`/repos/<власник>/<репо>/issues/35/comments`) не має ні `%`,
+    ні `//`, ні `\\`, ні сегментів `.`/`..`; усе таке — відмова. Запит (`?after=…%3D`) не
+    обмежуємо: курсор GitHub у ньому закодований.
     """
     if not url.startswith(f"{API}/repos/{OWNER}/{repo}/"):
         return False
-    path = urllib.parse.urlsplit(url).path
-    segs = urllib.parse.unquote(path).split("/")
-    return not any(seg in (".", "..") for seg in segs) and "\\" not in path
+    parts = urllib.parse.urlsplit(url)
+    path = parts.path
+    if "#" in url or "%" in path or "\\" in path or "//" in path:
+        return False
+    return not any(seg in (".", "..") for seg in path.split("/"))
 
 
 def paginate(path: str, repo: str, key: str | None = None) -> list:
@@ -274,11 +283,13 @@ def read_outbox(name: str) -> str:
             [os.path.join(LIBEXEC, "orch-outbox-read.py"), name],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             env=CLEAN_ENV,
             check=False,
         )
     except OSError:
         refuse("читач outbox не запустився")
+    relay_stderr(r.stderr)
     if r.returncode != 0:
         refuse("файл не пройшов перевірки outbox")
     try:
@@ -324,9 +335,31 @@ def v_comment(args: list[str]) -> object:
         refuse("comment <repo> <n> <файл з outbox>")
     repo, n = arg_repo(args[0]), arg_num(args[1])
     text = read_outbox(args[2])
+    if looks_like_heartbeat(text):
+        refuse("текст виглядає як серцебиття — його пишуть лише двері кроку")
     doc = expect("POST", f"{repo_path(repo)}/issues/{n}/comments", repo, (201,), {"body": text})
     d = doc if isinstance(doc, dict) else {}
     return {"id": d.get("id"), "html_url": d.get("html_url")}
+
+
+# Невидимі символи, якими можна «сховати» заголовок від startswith: BOM, нульової ширини.
+_INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060"
+
+
+def looks_like_heartbeat(text: str) -> bool:
+    """Чи починається текст із заголовка серцебиття (після пробілів і невидимих символів, без
+    урахування регістру). Серцебиття пишуть лише двері кроку (orch-step-gh.sh); коментар від
+    App з таким заголовком — підробка (рецензія безпеки #374). Це оборона вглиб: справжність
+    серцебиття App тримає підпис у самих дверях кроку."""
+    i = 0
+    # Усі пробільні (\v, \f, NBSP, \u2028, \u3000 …) і всі керівні/форматні (Cc, Cf — BOM,
+    # нульова ширина): GitHub міг би обрізати частину з них, і тоді першим рядком став би HEADER.
+    while i < len(text) and (
+        text[i].isspace() or text[i] in _INVISIBLE or unicodedata.category(text[i]) in ("Cc", "Cf")
+    ):
+        i += 1
+    head = unicodedata.normalize("NFKC", text[i : i + 64]).casefold()
+    return head.startswith("## серцебиття")
 
 
 def get_pr(n: str) -> dict:
