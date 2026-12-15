@@ -161,6 +161,59 @@ describe("validateProfile — wall_shelf (back + shelf double-bend/lip)", () => 
     });
     expect(issues).toEqual([]);
   });
+
+  it("issue #348: 0 < front_lip <= t+r → FLANGE_TOO_SHORT which=front_lip (t=4, r=4, lip=8)", () => {
+    const issues = validateProfile({
+      templateSlug: "wall_shelf",
+      parameters: {
+        ...withLip,
+        back_height_mm: 150,
+        shelf_depth_mm: 150,
+        front_lip_mm: 8,
+        bend_radius_mm: 4,
+      },
+      thicknessMm: 4,
+    });
+    expect(issues).toEqual([
+      expect.objectContaining({
+        code: "FLANGE_TOO_SHORT",
+        which: "front_lip",
+        min: 8,
+        got: 8,
+        message: "Збільшіть «Передня губа»: потрібно більше за 8 мм (товщина 4 + радіус 4).",
+      }),
+    ]);
+  });
+
+  it("issue #348: front_lip > t+r (8.5 при t=4, r=4) → []", () => {
+    const issues = validateProfile({
+      templateSlug: "wall_shelf",
+      parameters: {
+        ...withLip,
+        back_height_mm: 150,
+        shelf_depth_mm: 150,
+        front_lip_mm: 8.5,
+        bend_radius_mm: 4,
+      },
+      thicknessMm: 4,
+    });
+    expect(issues).toEqual([]);
+  });
+
+  it("issue #348: front_lip=0 (без губи) → [] навіть при t=4, r=4", () => {
+    const issues = validateProfile({
+      templateSlug: "wall_shelf",
+      parameters: {
+        ...withLip,
+        back_height_mm: 150,
+        shelf_depth_mm: 150,
+        front_lip_mm: 0,
+        bend_radius_mm: 4,
+      },
+      thicknessMm: 4,
+    });
+    expect(issues).toEqual([]);
+  });
 });
 
 describe("validateProfile — perforated_panel (ребриста, ADR-031)", () => {

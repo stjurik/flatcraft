@@ -96,6 +96,7 @@ const LABEL: Record<string, string> = {
   offset: "Вертикальний offset",
   back_height: "Висота задньої стінки",
   shelf_depth: "Глибина полиці",
+  front_lip: "Передня губа",
   rib_height: "Висота ребра",
 };
 
@@ -203,6 +204,17 @@ export function validateProfile(input: ProfileValidationInput): ProfileIssue[] {
           min,
           got: bh,
           message: gtMessage("back_height", min, t, r),
+        });
+      }
+      // Issue #348: плоска частина губи = lip - t - r (unfold.py). lip=0 — без губи,
+      // валідно; 0 < lip <= t+r → плоска частина <= 0, воркер відмовляє (FLANGE_TOO_SHORT).
+      if (lip > 0 && lip <= min) {
+        issues.push({
+          code: "FLANGE_TOO_SHORT",
+          which: "front_lip",
+          min,
+          got: lip,
+          message: gtMessage("front_lip", min, t, r),
         });
       }
       // lip>0: shelf має вистачити на 2 гиби (sd > 2(t+r)); інакше на 1 (sd > t+r).

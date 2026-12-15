@@ -28,22 +28,25 @@ def _pairs(template_slug: str, params: dict[str, float], t: float) -> list[tuple
 
 class TestProfileUnit:
     def test_corner_angle_leg_a_too_short(self) -> None:
+        # legA=1 порушує і геометрію (1 < t+r=4.5 → LEG_TOO_SHORT), і
+        # мінімальну полицю (1 < global.min_flange_mm=7.5 → FLANGE_TOO_SHORT,
+        # issue #345) — різні коди, обидва мають дійти до результату.
         errs = validate_profile(
             "corner_angle",
             {"legA_mm": 1, "legB_mm": 60, "bend_radius_mm": 2.5},
             2,
         )
-        assert len(errs) == 1
-        assert errs[0].code == "LEG_TOO_SHORT"
-        assert errs[0].field == "legA"
-        assert "4.5" in errs[0].detail
+        pairs = [(e.code, e.field) for e in errs]
+        assert set(pairs) == {("LEG_TOO_SHORT", "legA"), ("FLANGE_TOO_SHORT", "legA")}
+        leg_too_short = next(e for e in errs if e.code == "LEG_TOO_SHORT")
+        assert "4.5" in leg_too_short.detail
 
     def test_corner_angle_leg_on_boundary_ok(self) -> None:
-        # legA = t+r = 4.5 не кидає (inclusive).
+        # legA = t+r = 8 не кидає геометрично (inclusive); t+r=8 >=
+        # global.min_flange_mm=7.5, тож і мінімальна полиця (issue #345) не
+        # порушена.
         assert (
-            validate_profile(
-                "corner_angle", {"legA_mm": 4.5, "legB_mm": 60, "bend_radius_mm": 2.5}, 2
-            )
+            validate_profile("corner_angle", {"legA_mm": 8, "legB_mm": 60, "bend_radius_mm": 4}, 4)
             == []
         )
 
@@ -104,10 +107,21 @@ _DIM = [0.5, 1.0, 2.0, 4.0, 4.5, 5.0, 7.4, 7.5, 9.0, 10.0, 50.0, 100.0, 500.0]
     leg_b=st.sampled_from(_DIM),
 )
 def test_legs_property_parity(t: float, r: float, leg_a: float, leg_b: float) -> None:
-    """Oracle: issue для leg ⇔ leg < t+r (дзеркало TS property)."""
-    fields = _fields("corner_angle", {"legA_mm": leg_a, "legB_mm": leg_b, "bend_radius_mm": r}, t)
-    assert ("legA" in fields) == (leg_a < t + r)
-    assert ("legB" in fields) == (leg_b < t + r)
+    """Oracle: геометричний t+r-гейт (issue #296, дзеркало TS property) ПЛЮС
+    мінімальна полиця `min_flange_mm` (issue #345) — атрибутується найменшому
+    з (legA, legB). Коди різні (LEG_TOO_SHORT / FLANGE_TOO_SHORT), тож для
+    одного й того ж поля можуть прийти обидва — без дедупу."""
+    pairs = _pairs("corner_angle", {"legA_mm": leg_a, "legB_mm": leg_b, "bend_radius_mm": r}, t)
+    expected: set[tuple[str, str]] = set()
+    if leg_a < t + r:
+        expected.add(("LEG_TOO_SHORT", "legA"))
+    if leg_b < t + r:
+        expected.add(("LEG_TOO_SHORT", "legB"))
+    min_field, min_value = min((("legA", leg_a), ("legB", leg_b)), key=lambda c: c[1])
+    if min_value < _MIN_FLANGE_MM:
+        expected.add(("FLANGE_TOO_SHORT", min_field))
+    assert set(pairs) == expected, (pairs, expected)
+    assert len(pairs) == len(set(pairs)), pairs
 
 
 # issue #334 (доробка #346): поріг `global.min_flange_mm` береться з

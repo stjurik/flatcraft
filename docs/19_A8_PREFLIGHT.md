@@ -19,7 +19,7 @@
 Після виконання цього документа існує машина A8, на якій:
 
 1. Ubuntu Server 24.04 LTS, вмикається автоматично після зникнення живлення, не засинає.
-2. Три системні користувачі з різними правами: `yurii` (адмін), `runner` (CI), `agent` (агенти).
+2. Системні користувачі з різними правами: `yurii` (адмін), `runner` (CI), `agent` (агенти) і, з S3a (ADR-044 п.1), `orchestrator` (оркестратор на A8: без sudo, поза `docker` і `agent`, ssh його не пускає — §B.2).
 3. Docker + toolchain (Node 22, pnpm, uv, системні залежності Playwright).
 4. Зареєстрований self-hosted GitHub Actions runner — **лише після** переходу репо в private.
 5. Робочі інтерактивні логіни: `claude setup-token`, `agy` (Gemini), `cloudflared`, Discord-бот.
@@ -265,6 +265,20 @@ forwarding (ADR-044 п.3). Без `agent` у `AllowUsers` sshd відкидає 
 Роль прибирає старі рядки `a8-ctl`, коли ключ змінюється чи зникає зі змінних (#301), а
 `--tags verify` (V22j–k, `a8-ssh-doors.sh`) падає на будь-якому іншому рядку.
 
+**`orchestrator` — не входить ніколи (додано 2026-12-05, S3a, ADR-044 п.1).** Оркестратор
+на A8 — локальний користувач без sudo; ssh йому не потрібен (до черги він ходить сам до
+`agent@localhost`). Якби sshd його пускав, ключ у `~orchestrator/.ssh/authorized_keys`
+дав би вхід повз пісочницю Claude Code. Тому sshd мусить **певно** відкинути його: або
+`AllowUsers` без `orchestrator` (як вище), або явний рядок
+
+```
+DenyUsers orchestrator
+```
+
+Запис з адресою (`orchestrator@…`) чи запереченням (`!orchestrator`) доказом не є.
+`--tags verify` (V22j, `a8-ssh-doors.sh --closed orchestrator`) падає, якщо певної
+відмови немає.
+
 Застосування — так, щоб не зачинити двері собі:
 
 ```bash
@@ -279,7 +293,8 @@ sudo sshd -t && sudo systemctl reload ssh      # поточна сесія пр�
 Роль sshd не чіпає (помилка в sshd на машині без консолі коштує втрати доступу), але
 `--tags verify` читає ефективну конфігурацію (`sshd -T`) для адміністратора й `agent`:
 паролів і keyboard-interactive немає, root не входить, адміністратор проходить
-`AllowUsers`/`DenyUsers`/`AllowGroups` завжди, `agent` — коли йому задано ключ. `Match`
+`AllowUsers`/`DenyUsers`/`AllowGroups` завжди, `agent` — коли йому задано ключ, а
+`orchestrator` — ніколи. `Match`
 за адресою (`Address`, `Host`, `LocalAddress`, `LocalPort`, `RDomain`) verify оцінити не
 може — `sshd -T` рахує його лише для `127.0.0.1`, — тому такий блок теж дає падіння.
 Чого verify не бачить: живого процесу sshd без `reload` після правки — тому п.1–2 вище.
@@ -335,7 +350,7 @@ timedatectl                      # Очікувано: Time zone: Europe/Kyiv, N
 
 | Що                                      | Опис (джерело)                                                                               | Зонд verify                                                                                                                                                                                          |
 | --------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| sshd: `AllowUsers`, `99-hardening.conf` | §B.2                                                                                         | V22j–k, `a8-ssh-doors.sh` (PR #305): паролі й keyboard-interactive вимкнено, root не входить, адмін і `agent` проходять `AllowUsers`                                                                 |
+| sshd: `AllowUsers`, `99-hardening.conf` | §B.2                                                                                         | V22j–k, `a8-ssh-doors.sh` (PR #305): паролі й keyboard-interactive вимкнено, root не входить, адмін і `agent` проходять `AllowUsers`, `orchestrator` — певно відкинутий (S3a)                        |
 | ufw: правила й дефолти                  | §B.3: увімкнено, deny incoming, allow outgoing, вхідне — лише з LAN                          | V25, `a8-manual-state.sh check`: увімкнено, дефолти, жодного `ALLOW/LIMIT IN` з `Anywhere` без `on <інтерфейс>`. Дозволи з адреси чи інтерфейсу друкуються в рядку ✓ — адрес у репозиторії не пишемо |
 | `docker.service.d/ufw-reload.conf`      | README ролі (знайдено read-only 2026-09-18): `ufw reload` після кожного старту docker        | V25: файл є, `ExecStartPost=… ufw reload`                                                                                                                                                            |
 | ланцюг `DOCKER-USER`                    | README ролі: блок `# BEGIN A8 DOCKER-USER` в `/etc/ufw/after.rules` з `:DOCKER-USER - [0:0]` | V25: блок і рядок на місці                                                                                                                                                                           |

@@ -276,4 +276,34 @@ describe("buildWallShelfShapeCommands", () => {
       }),
     ).toThrow(/back_height/);
   });
+
+  it("issue #348: кидає коли 0 < front_lip ≤ t+r (t=4, r=4, lip=8)", () => {
+    expect(() =>
+      buildWallShelfShapeCommands({
+        parameters: {
+          ...baseShelf,
+          back_height_mm: 150,
+          shelf_depth_mm: 150,
+          front_lip_mm: 8,
+          bend_radius_mm: 4,
+        },
+        thicknessMm: 4,
+      }),
+    ).toThrow(/front_lip/);
+  });
+
+  it("issue #348: не кидає коли front_lip > t+r (8.5 при t=4, r=4)", () => {
+    expect(() =>
+      buildWallShelfShapeCommands({
+        parameters: {
+          ...baseShelf,
+          back_height_mm: 150,
+          shelf_depth_mm: 150,
+          front_lip_mm: 8.5,
+          bend_radius_mm: 4,
+        },
+        thicknessMm: 4,
+      }),
+    ).not.toThrow();
+  });
 });

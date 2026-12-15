@@ -53,6 +53,11 @@
 #   - Запис у копію хука перенаправленням (`> ~/.flatcraft/hooks/…`) — його тримає лише
 #     deny `Edit(~/.flatcraft/**)` і `--check`.
 #   - Автономний профіль A8 — інша межа (контейнер, #151), цей хук його не стосується.
+#   - Розбір рядка не повторює bash. Хук «заморожено» (рішення yurii 2026-12-04, hart-inbox
+#     #34, «1»): нові форми, що обходять розбір, записуються як відомі обмеження, а не
+#     латаються — п'ять хвиль у #218 і #351 показали, що латки не збігаються. Жорстку межу
+#     дасть пісочниця Claude Code для оркестратора на A8 (постановка S3, ADR-044). Виняток —
+#     форми `ssh a8-ctl`: їх хук тримає цілим рядком, незалежно від розбору.
 #
 # Протокол Claude Code: stdin — JSON події (`tool_name`, `tool_input.command`, `cwd`);
 # exit 2 + причина в stderr — виклик заблоковано; exit 0 — пропущено. Будь-який
@@ -104,10 +109,35 @@ WRAPPERS = {
 }
 TAINT = []  # шляхи, створені чи переміщені `ln`/`mv` у цій самій команді
 SHELL_ENV = {}  # GIT_DIR / GIT_WORK_TREE, присвоєні будь-де в команді
+A8CTL = []  # непорожній, якщо десь у команді є `ssh … a8-ctl` (перевірка — у main)
 
 
 class Block(Exception):
     pass
+
+
+class A8Block(Exception):
+    pass
+
+
+# Черга A8 (hart-inbox #32, рецензії #343). Профіль дозволяє `ssh a8-ctl …` без кліку,
+# а allow-правило Claude Code бачить лише початок рядка: до `requeue *` можна дописати
+# перенаправлення в локальний файл чи підстановку, що виконається на T470 до ssh.
+# Тому команда з `ssh … a8-ctl` проходить, лише якщо ВЕСЬ рядок — одна з форм нижче,
+# дослівно, з одинарними пробілами. Будь-що інше (конвеєр, `>`, `$(…)`, `;`, параметр
+# ssh, другий рядок) — блок. `pause`/`resume` у профілі немає (потрібен клік yurii),
+# але форма та сама, щоб клік не впирався в хук. `requeue --reset-pause` через ssh A8 відхиляє
+# сам (`a8-queue.sh`), тож хук його теж не пускає (рецензія #351).
+# Тригер — і розбір (`ssh … a8-ctl` як команда), і СИРИЙ рядок (`ssh a8-ctl` будь-де): allow
+# Claude Code звіряє саме з текстом, тож рядок, що його містить, мусить бути цілою формою, хоч
+# би що розбір думав про heredoc чи коментарі (рецензія #351, F1).
+A8_RAW = re.compile(r"(?<![A-Za-z0-9._-])ssh\s+a8-ctl(?![A-Za-z0-9._-])")
+A8_ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+A8_FORMS = [
+    re.compile(r"ssh a8-ctl (status|pause|resume)"),
+    re.compile(rf"ssh a8-ctl requeue( {A8_ID})+"),
+]
+A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.json)")
 
 
 def literal(word):
@@ -163,9 +193,37 @@ def chdir(cwds, path):
     return [resolve(path, c) for c in cwds]
 
 
+# Конструкції, після яких хук НЕ береться вирішувати, чи `<<` — heredoc (рецензії #351: п'ять
+# хвиль обходів, де плоский розбір розходився з bash саме на них). Якщо будь-яка з них стоїть
+# у команді ДО `<<`, тіло не прибирається й перевіряється як команди: так помилка розбору
+# справді дає більше перевірок, а не менше. «Проста» команда — лише слова, `'…'`, `"…"` і
+# `;&|<>`: їх розбір відстежує так само, як bash. Ціна — хибні блоки, коли в тексті heredoc
+# складної команди (`x=$(cat <<'EOF' …)`) трапиться руйнівна команда; звичайне
+# `cat <<'EOF' > файл` і `gh … --body-file - <<'EOF'` проходять. Хук далі не латаємо: межу
+# дасть пісочниця Claude Code на A8 (рішення yurii, hart-inbox #34, «1»).
+HARD_BEFORE = re.compile(
+    "|".join(
+        [
+            r"[()]",  # підоболонка, $( … ), (( … )), <( … ), f(), `)` шаблонів case
+            r"[\[\]]",  # індекс масиву a[1<<2], $[ … ], [[ … ]]
+            r"[{}]",  # ${ … }, { …; }
+            r"\$",  # будь-яка підстановка: $x, $'…', $( … )
+            r"`",  # зворотні лапки
+            r"#",  # коментар: `<<` у ньому не heredoc, а `\` у ньому не переносить рядок
+            r"\\",  # екранування
+        ]
+    )
+)
+
+
 def strip_heredocs(cmd):
     """Прибирає тіла heredoc. Розділювач у лапках — тіло лише дані; без лапок — у тілі
-    лишаються тільки `$( … )` і `` `…` ``: їх bash виконує."""
+    лишаються тільки `$( … )` і `` `…` ``: їх bash виконує.
+
+    Тіло прибирається, лише коли `<<` стоїть у ПРОСТІЙ команді: до нього немає жодної
+    конструкції з HARD_BEFORE, а лапки й `$( … )` хук відстежує так само, як bash. Інакше —
+    і коли розділювача далі немає — тіло лишається командами (fail closed). `<<<` —
+    here-string: слово після `<<` тоді порожнє, тіла немає."""
     out, i, n, stack, pending = [], 0, len(cmd), ["top"], []
     while i < n:
         c, ctx = cmd[i], stack[-1]
@@ -199,7 +257,11 @@ def strip_heredocs(cmd):
             continue
         elif c == ")" and ctx == "sub":
             stack.pop()
-        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i):
+        elif cmd.startswith("<<", i) and HARD_BEFORE.search(cmd, 0, i):
+            out.append("<<")  # складна команда: не heredoc для хука — тіло перевіряється
+            i += 2
+            continue
+        elif cmd.startswith("<<", i):  # і `<<<`: слово після `<<` тоді порожнє — тіла немає
             j = i + 2
             tabs = j < n and cmd[j] == "-"
             j += 1 if tabs else 0
@@ -225,13 +287,17 @@ def strip_heredocs(cmd):
             out.append("\n")
             i += 1
             for word, quoted, tabs in pending:
-                body = []
+                body, start, closed = [], i, False
                 while i < n:
                     e = cmd.find("\n", i)
                     line, i = (cmd[i:], n) if e < 0 else (cmd[i:e], e + 1)
                     if (line.lstrip("\t") if tabs else line) == word:
+                        closed = True
                         break
                     body.append(line)
+                if not closed:
+                    i = start  # розділювача немає — це не тіло heredoc, а команди
+                    break
                 if not quoted:
                     out.extend(s + "\n" for s in substitutions("\n".join(body)))
             pending = []
@@ -640,6 +706,8 @@ def segment(tokens, cwds, depth):
         return chdir(cwds, dest[0])
     if prog == "popd":
         return [None]
+    if prog == "ssh" and any(a == "a8-ctl" or a.endswith("@a8-ctl") for a in args):
+        A8CTL.append(True)
     if prog in ("ln", "mv"):
         TAINT.extend(resolve(a, c) for a in args if not a.startswith("-") for c in cwds)
     elif prog in SHELLS:
@@ -688,12 +756,54 @@ def run(segs, cwds, depth):
         prev = sep
 
 
+def enqueue_source_ok(path, cwd):
+    """Файл для `enqueue < файл`: у ~/hart, ~/hart-wt чи системній тимчасовій теці,
+    без прихованих тек (`.claude`, `.git`, `.ssh`…), без `..` і без симлінків на шляху —
+    інакше через A8 можна винести будь-який локальний файл."""
+    if ".." in path.split("/") or (path.startswith("~") and not path.startswith("~/")):
+        return False
+    full = os.path.join(HOME, path[2:]) if path.startswith("~/") else path
+    if not os.path.isabs(full):
+        if cwd is None:
+            return False
+        full = os.path.join(cwd, full)
+    full = os.path.normpath(full)
+    if os.path.realpath(full) != full:
+        return False  # симлінк десь на шляху
+    # Жорстке посилання на секрет мало б той самий вміст під «чистим» шляхом (рецензія #351).
+    if os.path.lexists(full) and os.stat(full).st_nlink != 1:
+        return False
+    # /tmp — фіксовано, не TMPDIR: середовище хука може мати інший TMPDIR (рецензія #351).
+    for root in (HART, WT, "/tmp"):
+        if under(full, root) and full != root:
+            rel = os.path.relpath(full, root).split(os.sep)
+            return not any(part.startswith(".") for part in rel)
+    return False
+
+
+def a8ctl_gate(cmd, cwd):
+    c = cmd.strip()
+    if any(f.fullmatch(c) for f in A8_FORMS):
+        return
+    m = A8_ENQUEUE.fullmatch(c)
+    if m and enqueue_source_ok(m.group(2), cwd):
+        return
+    raise A8Block(c)
+
+
+CONT = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")  # `\`+перенос, сам `\` не екранований
+
+
 def check(cmd, cwds, depth=0):
     if depth > 8:
         raise Block("занадто глибока вкладеність")
-    cmd = strip_heredocs(cmd.replace("\\\n", ""))
-    segs, _ = parse(tokenize(cmd))
-    run(segs, cwds, depth)
+    # `\`+перенос bash склеює не завжди: у коментарі й після `\\` — ні (рецензія #351, п.11).
+    # Тож перевіряються обидва прочитання — склеєне і розірване (перенос лишається кінцем
+    # команди); блок, якщо блокує будь-яке.
+    # Перенос — лише після НЕПАРНОГО `\` (`a\\⏎` — екранований `\` і кінець команди).
+    for variant in dict.fromkeys([CONT.sub(r"\1", cmd), CONT.sub(r"\1\n", cmd)]):
+        segs, _ = parse(tokenize(strip_heredocs(variant)))
+        run(segs, cwds, depth)
 
 
 def main():
@@ -709,7 +819,10 @@ def main():
     if not isinstance(cmd, str):
         raise Block("у події немає tool_input.command")
     cwd = ev.get("cwd")
-    check(cmd, [os.path.normpath(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None])
+    cwd = os.path.normpath(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None
+    check(cmd, [cwd])
+    if A8CTL or A8_RAW.search(re.sub(r"\\\n", "", cmd)):
+        a8ctl_gate(cmd, cwd)
 
 
 try:
@@ -719,6 +832,16 @@ except Block as e:
         f"guard-destructive: заблоковано — {e}. Захищені ~/hart і постійні worktree "
         "~/hart-wt/<гілка>; руйнівні команди дозволені лише в ~/hart-wt/tmp-*. "
         "Відмова → STOP і звіт, не інша форма команди (orchestrator-autonomy.md §6, #216).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+except A8Block:
+    print(
+        "guard-destructive: заблоковано — команда з `ssh a8-ctl` не в дозволеній формі. "
+        "Дозволено лише цілим рядком: `ssh a8-ctl status`, `ssh a8-ctl requeue <id>…`, `ssh a8-ctl enqueue [--urgent] < <файл>.json` (файл у "
+        "~/hart, ~/hart-wt чи /tmp, без прихованих тек і симлінків), `ssh a8-ctl "
+        "pause|resume`. Без `|`, `>`, `$(…)`, `;`, `&&`: вивід читай як є. Відмова → STOP "
+        "і звіт, не інша форма команди (orchestrator-autonomy.md §6, рішення yurii 2026-09-30).",
         file=sys.stderr,
     )
     sys.exit(2)

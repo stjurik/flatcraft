@@ -103,6 +103,65 @@ $LINE
 
 $LINE"
 expect "коментарі, порожні рядки й дубль того самого рядка → 0" 0 "рядків 2" "$d" "${A[@]}" --key "$KEY"
+# S3a (ADR-044 п.3): два ключі a8-ctl — T470 і оркестратор на самій A8 ($OLD тут —
+# просто другий валідний ключ). V22j передає обидва з a8_ctl_pubkeys.
+LOCAL_LINE="restrict,command=\"/usr/local/bin/a8-ctl\" $OLD orchestrator@a8 a8-ctl local"
+setup "$d" "$LINE
+$LOCAL_LINE"
+expect "S3a: обидва ключі (T470 і локальний) з рядками a8-ctl → 0" 0 "рядків 2" "$d" "${A[@]}" --key "$KEY a8-ctl@t470" --key "$OLD orchestrator@a8"
+expect "S3a: verify без локального ключа в списку — його рядок «не з поточних» → 1" 1 "не з поточних" "$d" "${A[@]}" --key "$KEY a8-ctl@t470"
+# S3a, рецензія #354 п.7: orchestrator зі своїм ~/.ssh/authorized_keys пройшов би повз
+# пісочницю — sshd мусить його не пускати.
+setup "$d" "$LINE"
+expect "closed: AllowUsers yurii agent — orchestrator не входить → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")"
+expect "closed: AllowUsers немає — orchestrator увійде своїм ключем → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denyusers orchestrator"
+expect "closed: AllowUsers немає, DenyUsers orchestrator → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$T_OK
+allowusers o*"
+expect "closed: AllowUsers o* пускає orchestrator → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+expect "closed: порожнє ім'я → 1" 1 "--closed без імені" "$d" "${A[@]}" --key "$KEY" --closed ""
+# Рецензія дельти #354, п.2–4: лише певна відмова — доказ для --closed.
+setup "$d" "$LINE" "$T_OK
+allowusers orchestrator@10.0.0.1"
+expect "closed: AllowUsers orchestrator@адреса — не доказ відмови → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denyusers orchestrator@10.0.0.1"
+expect "closed: DenyUsers orchestrator@адреса — не доказ → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denyusers !orchestrator"
+expect "closed: DenyUsers !orchestrator — не доказ → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+closed_groups_id() { # id: orchestrator — лише у власній групі
+  printf '#!/usr/bin/env bash\n[[ "$1" == -Gn ]] || exit 2\ncase "$2" in agent) echo "agent docker" ;; orchestrator) echo orchestrator ;; *) echo "$2 sudo" ;; esac\n' >"$d/bin/id"
+  chmod +x "$d/bin/id"
+}
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+allowgroups sudo
+allowgroups docker"
+closed_groups_id
+expect "closed: AllowGroups sudo docker, orchestrator лише у своїй → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denygroups orchestrator"
+closed_groups_id
+expect "closed: DenyGroups orchestrator → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+# Рецензія дельти #354 (05.12), п.2 і п.7.
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denygroups !orchestrator"
+closed_groups_id
+expect "closed: DenyGroups !orchestrator — не доказ → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+allowgroups sudo
+allowgroups docker"
+printf '#!/usr/bin/env bash\n[[ "$1" == -Gn ]] || exit 2\ncase "$2" in agent) echo "agent docker" ;; orchestrator) exit 1 ;; *) echo "$2 sudo" ;; esac\n' >"$d/bin/id"
+expect "closed: id -Gn orchestrator падає — AllowGroups не доказ → 1" 1 "orchestrator (закритий): sshd може пустити" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE" "$T_OK"
+printf 'pubkeyauthentication no\n' >"$d/T.orchestrator"
+sed '/^pubkeyauthentication/d' "$d/T" >>"$d/T.orchestrator"
+expect "closed: PubkeyAuthentication no для orchestrator — не порушення, sshd не пускає → 0" 0 "orchestrator (закритий): sshd не пускає" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+setup "$d" "$LINE"
+expect "S3a: локальний ключ у списку, а рядка немає — двері зачинені → 1" 1 "двері зачинені" "$d" "${A[@]}" --key "$KEY a8-ctl@t470" --key "$OLD orchestrator@a8"
 setup "$d" - "$(grep -v '^allowusers' <<<"$T_OK")"
 expect "без AllowUsers, ключа не задано й файла немає → 0" 0 "" "$d" "${A[@]}"
 setup "$d" - "$(grep -v '^allowusers agent' <<<"$T_OK")"
@@ -162,6 +221,23 @@ setup "$d" "$LINE"
 mv "$d/home/agent/.ssh/authorized_keys" "$d/real"
 ln -s "$d/real" "$d/home/agent/.ssh/authorized_keys"
 expect "authorized_keys — симлінк → 1" 1 "не звичайний файл" "$d" "${A[@]}" --key "$KEY"
+# Симлінк вище батьківської теки файла ключів: .ssh → чужа тека, файл — у .ssh/k/. Права
+# батьківської (k) — справжні 700, тож ловить саме перевірка «симлінк у шляху».
+T_DEEP="${T_OK/authorizedkeysfile .ssh\/authorized_keys .ssh\/authorized_keys2/authorizedkeysfile .ssh/k/authorized_keys}"
+deep_symlink_ssh() {
+  setup "$d" - "$T_DEEP"
+  mkdir -p "$d/realssh/k" && chmod 700 "$d/realssh" "$d/realssh/k"
+  printf '%s\n' "$LINE" >"$d/realssh/k/authorized_keys"
+  chmod 600 "$d/realssh/k/authorized_keys"
+  rm -rf "$d/home/agent/.ssh"
+  ln -s "$d/realssh" "$d/home/agent/.ssh"
+}
+deep_symlink_ssh
+expect "тека .ssh — симлінк (файл ключів і його тека звичайні) → 1" 1 "симлінк у шляху" "$d" "${A[@]}" --key "$KEY"
+setup "$d" "$LINE
+SECRETLINE-not-a-key"
+expect "чужий рядок у ключах — без повтору вмісту → 1" 1 "рядок не «" "$d" "${A[@]}" --key "$KEY"
+if grep -qF SECRETLINE "$tmp/out"; then echo "✗ вміст рядка повторено у виводі"; fail=1; else echo "✓ вміст чужого рядка у виводі не повторено"; fi
 setup "$d" "$LINE"
 expect "--key не рядок .pub → 1" 1 "не рядок .pub" "$d" "${A[@]}" --key "ssh-ed25519"
 
@@ -250,9 +326,59 @@ mutant "немає перевірки «ключ задано — рядок є�
   'bad+=("ключ a8-ctl задано (${w:0:24}…${w: -8}), а рядка «$CTL_OPTS …» у файлах ключів $agent немає — двері зачинені")' ':'
 setup "$d" -
 expect_mut "немає перевірки «ключ задано — рядок є»" "$d" "${A[@]}" --key "$KEY"
+mutant "симлінк у шляху ключів не перевіряється" '    if [[ "$(realpath -e -- "$p")" != "$want_rp" ]]; then' '    if false; then'
+deep_symlink_ssh
+expect_mut "симлінк у шляху ключів не перевіряється" "$d" "${A[@]}" --key "$KEY"
+# Домашня тека сама за посиланням — легітимно (її не судимо); і абсолютний
+# AuthorizedKeysFile поза домом із симлінком у шляху — відмова (контрприклади Neon #364, п.13).
+home_via_symlink() {
+  setup "$d" "$LINE"
+  mv "$d/home/agent" "$d/realhome-agent"
+  ln -s "$d/realhome-agent" "$d/home/agent"
+}
+abs_keys_via_symlink() {
+  setup "$d" - "${T_OK/authorizedkeysfile .ssh\/authorized_keys .ssh\/authorized_keys2/authorizedkeysfile $d/keys/sub/%u}"
+  mkdir -p "$d/realkeys/sub" && chmod 755 "$d/realkeys" "$d/realkeys/sub"
+  printf '%s\n' "$LINE" >"$d/realkeys/sub/agent"
+  chmod 600 "$d/realkeys/sub/agent"
+  ln -s "$d/realkeys" "$d/keys"
+}
+home_via_symlink
+expect "домашня тека — посилання, файли ключів звичайні → 0" 0 "" "$d" "${A[@]}" --key "$KEY"
+abs_keys_via_symlink
+expect "абсолютний AuthorizedKeysFile із симлінком у шляху → 1" 1 "симлінк у шляху" "$d" "${A[@]}" --key "$KEY"
+mutant "шлях поза домом не звіряється з realpath" '    if [[ "$p" == "$home"/* ]]; then want_rp="$(realpath -e -- "$home")/${p#"$home"/}"; else want_rp="$p"; fi' \
+  '    if [[ "$p" == "$home"/* ]]; then want_rp="$(realpath -e -- "$home")/${p#"$home"/}"; else want_rp="$(realpath -e -- "$p")"; fi'
+abs_keys_via_symlink
+expect_mut "шлях поза домом не звіряється з realpath" "$d" "${A[@]}" --key "$KEY"
+mutant "дім за посиланням вважається симлінком у шляху" '    if [[ "$p" == "$home"/* ]]; then want_rp="$(realpath -e -- "$home")/${p#"$home"/}"; else want_rp="$p"; fi' \
+  '    want_rp="$p"'
+home_via_symlink
+SCRIPT_REAL="$SCRIPT"
+SCRIPT="$tmp/mut.sh" run "$d" "${A[@]}" --key "$KEY"
+SCRIPT="$SCRIPT_REAL"
+if [[ "$rc" -ne 0 ]]; then echo "✓ мутація «дім за посиланням вважається симлінком у шляху»: сценарій її ловить"; else echo "✗ мутація «дім за посиланням…» вижила"; fail=1; fi
+mutant "вміст чужого рядка повторюється" '(опції — перше поле, рівно так)")' '(опції — перше поле, рівно так): ${line:0:60}")'
+setup "$d" "$LINE
+SECRETLINE-not-a-key"
+SCRIPT_REAL="$SCRIPT"
+SCRIPT="$tmp/mut.sh" run "$d" "${A[@]}" --key "$KEY"
+SCRIPT="$SCRIPT_REAL"
+if grep -qF SECRETLINE "$tmp/out"; then echo "✓ мутація «вміст чужого рядка повторюється»: сценарій її ловить"; else echo "✗ мутація «вміст чужого рядка повторюється» вижила"; fail=1; fi
 mutant "адміна не перевіряємо" 'check_user "$admin" адмін 1' ':'
 setup "$d" "$LINE" "$(grep -v '^allowusers yurii' <<<"$T_OK")"
 expect_mut "адміна не перевіряємо" "$d" "${A[@]}" --key "$KEY"
+mutant "--closed: сумнів рахується як відмова" '  [[ -n "${2:-}" ]] || denials=$((denials + 1))' '  denials=$((denials + 1))'
+setup "$d" "$LINE" "$T_OK
+allowusers orchestrator@10.0.0.1"
+expect_mut "--closed: сумнів рахується як відмова" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+mutant "--closed: відмову не вимагаємо" '  if ((denials == before_d)); then' '  if false; then'
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")"
+expect_mut "--closed: відмову не вимагаємо" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
+mutant "--closed: DenyUsers з @ — певна відмова" "    if [[ \"\$e\" == '!'* || \"\$e\" == *@* ]]; then" "    if [[ \"\$e\" == '!'* ]]; then"
+setup "$d" "$LINE" "$(grep -v '^allowusers' <<<"$T_OK")
+denyusers orchestrator@10.0.0.1"
+expect_mut "--closed: DenyUsers з @ — певна відмова" "$d" "${A[@]}" --key "$KEY" --closed orchestrator
 mutant "запис з @ зараховується як «пускає»" '        glob_match "$u" "$upart" && maybe+=" $e"' '        glob_match "$u" "$upart" && allowed=1'
 setup "$d" "$LINE" "${T_OK/allowusers agent/allowusers agent@203.0.113.9}"
 expect_mut "запис з @ зараховується як «пускає»" "$d" "${A[@]}" --key "$KEY"

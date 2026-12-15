@@ -167,11 +167,17 @@ a8_push_ssh_url: "git@github.com:stjurik/flatcraft.git"
 # новий ключ — рішення yurii, клас A).
 a8_ctl_pubkey: ""
 
+# Ключ оркестратора на самій A8 (ADR-044 п.3, S3a). НЕ задається в group_vars:
+# пару генерує роль під root у a8_orch_ctl_dir, а значення бере з root-файла .pub
+# (tasks/orchestrator-key.yml, set_fact сильніший за будь-які змінні інвентаря).
+# Тут — лише порожній дефолт, щоб a8_ctl_pubkeys рахувався й до читання файла.
+a8_ctl_local_pubkey: ""
+
 # Усі поточні ключі a8-ctl одним списком (#301). Роль ставить кожен з них і
 # ВІДКЛИКАЄ з authorized_keys агента кожен рядок a8-ctl, ключа якого тут немає;
-# V22 (a8-ssh-doors.sh) вимагає рівно ці рядки. S3 (ADR-044 п.3) допише сюди
-# a8_ctl_local_pubkey — тут, а не окремою задачею, щоб відкликання бачило обидва.
-a8_ctl_pubkeys: "{{ [a8_ctl_pubkey] | map('trim') | select | list }}"
+# V22 (a8-ssh-doors.sh) вимагає рівно ці рядки. Обидва ключі — тут, а не окремою
+# задачею, щоб відкликання бачило обидва (контрприклад E постановки S3).
+a8_ctl_pubkeys: "{{ [a8_ctl_pubkey, a8_ctl_local_pubkey] | map('trim') | select | list }}"
 
 # Формат ключа a8-ctl — одне джерело для assert ролі і для CI (інваріант 17
 # check-ansible-a8.sh читає обидві змінні звідси й звіряє group_vars тим самим
@@ -189,3 +195,23 @@ a8_ctl_pubkey_formats:
   - "ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjE[A-Za-z0-9+/=]{201}"
   - "ssh-rsa AAAAB3NzaC1yc2E[A-Za-z0-9+/=]{357,}"
 a8_ctl_pubkey_re: "^({{ a8_ctl_pubkey_formats | join('|') }})( [ -~]*)?$"
+
+# ─── Користувач orchestrator (ADR-044 п.1–3, постановка S3, етап S3a) ──────
+# Окремий користувач для оркестратора на A8: без sudo, поза docker і agent,
+# домашня тека 0700. Головний клон агента він не чіпає — у нього власний клон
+# лише на читання з GitHub (push — App, етап S3d).
+a8_orch_user: orchestrator
+a8_orch_home: /home/orchestrator
+a8_orch_repo_dir: /home/orchestrator/hart
+# Публічний репозиторій — клон без креденшалів. Якщо репо стане приватним
+# (ADR-038), клон і fetch підуть токеном App (S3d) — тут зміниться лише URL.
+a8_orch_repo_url: "https://github.com/stjurik/flatcraft.git"
+# Ключ a8-ctl оркестратора на A8 — у теці root, не в ~orchestrator/.ssh: файли
+# і теку оркестратор не змінить, тож і публічний ключ, який роль ставить в
+# authorized_keys агента, не підмінить. Приватний — 0640 root:orchestrator:
+# ssh відкидає «занадто відкритий» ключ лише тоді, коли його власник — сам
+# користувач (виміряно на OpenSSH 9.6p1: власник root — ключ приймається).
+# Тут же root-файли known_hosts (ключ хоста localhost) і ssh_config дверей —
+# оркестратор кличе `ssh -F <ця тека>/ssh_config a8-local …`, без ~/.ssh.
+a8_orch_ctl_dir: /etc/a8/orchestrator-ctl
+a8_orch_ctl_host_alias: a8-local
