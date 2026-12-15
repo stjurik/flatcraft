@@ -56,8 +56,9 @@
 #   - Розбір рядка не повторює bash. Хук «заморожено» (рішення yurii 2026-12-04, hart-inbox
 #     #34, «1»): нові форми, що обходять розбір, записуються як відомі обмеження, а не
 #     латаються — п'ять хвиль у #218 і #351 показали, що латки не збігаються. Жорстку межу
-#     дасть пісочниця Claude Code для оркестратора на A8 (постановка S3, ADR-044). Виняток —
-#     форми `ssh a8-ctl`: їх хук тримає цілим рядком, незалежно від розбору.
+#     дасть пісочниця Claude Code для оркестратора на A8 (постановка S3, ADR-044). Винятки —
+#     форми `ssh a8-ctl` і виклики дверей оркестратора з libexec (ADR-044 п.5, умова 1): їх
+#     хук тримає цілим рядком, незалежно від розбору.
 #
 # Протокол Claude Code: stdin — JSON події (`tool_name`, `tool_input.command`, `cwd`);
 # exit 2 + причина в stderr — виклик заблоковано; exit 0 — пропущено. Будь-який
@@ -110,9 +111,14 @@ WRAPPERS = {
 TAINT = []  # шляхи, створені чи переміщені `ln`/`mv` у цій самій команді
 SHELL_ENV = {}  # GIT_DIR / GIT_WORK_TREE, присвоєні будь-де в команді
 A8CTL = []  # непорожній, якщо десь у команді є `ssh … a8-ctl` (перевірка — у main)
+DOORS = []  # непорожній, якщо якась команда виконує двері оркестратора (перевірка — у main)
 
 
 class Block(Exception):
+    pass
+
+
+class DoorBlock(Exception):
     pass
 
 
@@ -138,6 +144,21 @@ A8_FORMS = [
     re.compile(rf"ssh a8-ctl requeue( {A8_ID})+"),
 ]
 A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.json)")
+
+# Двері оркестратора на A8 (S3b′-3; ADR-044 п.5, умова 1). Двері з секретами йдуть поза
+# пісочницею, а allow `Bash(<двері> *)` бачить лише початок рядка: дописане `&& …`, `$(…)`,
+# перенаправлення чи `ЗМІННА=…` попереду виконалось би теж поза пісочницею. Тому рядок, що
+# згадує libexec (сирий тригер), чи будь-яка команда, що виконує двері (розбір: програма або
+# скрипт оболонки/python з такою назвою), проходить лише цілою формою: весь рядок — один
+# виклик дверей за абсолютним шляхом, аргументи через одинарний пробіл і без символів, які
+# bash розкрив би чи інтерпретував поза пісочницею. Двері кроку, карбування токена й читач
+# outbox моделі не належать — для них форми немає. `agy-call.sh` додасться, коли стане
+# дверима в libexec (зараз його на T470 кличуть інакше).
+LIBEXEC = "/usr/local/libexec/a8-orch"
+LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))
+DOOR_NAMES = {"orch-gh.sh", "orch-queue.sh", "orch-step-gh.sh", "gh-app-token.sh", "orch-outbox-read.py"}
+DOOR_ARG = r"[^\s$`'\";&|<>(){}*?\[\]~\\#]+"
+DOOR_FORM = re.compile(rf"{re.escape(LIBEXEC)}/(orch-gh|orch-queue|check-agy-scope)\.sh( {DOOR_ARG})*")
 
 
 def literal(word):
@@ -708,6 +729,10 @@ def segment(tokens, cwds, depth):
         return [None]
     if prog == "ssh" and any(a == "a8-ctl" or a.endswith("@a8-ctl") for a in args):
         A8CTL.append(True)
+    if prog in DOOR_NAMES or (
+        (prog in SHELLS or prog.startswith("python")) and any(os.path.basename(a) in DOOR_NAMES for a in args)
+    ):
+        DOORS.append(True)
     if prog in ("ln", "mv"):
         TAINT.extend(resolve(a, c) for a in args if not a.startswith("-") for c in cwds)
     elif prog in SHELLS:
@@ -823,6 +848,9 @@ def main():
     check(cmd, [cwd])
     if A8CTL or A8_RAW.search(re.sub(r"\\\n", "", cmd)):
         a8ctl_gate(cmd, cwd)
+    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):
+        if not DOOR_FORM.fullmatch(cmd.strip()):
+            raise DoorBlock()
 
 
 try:
@@ -832,6 +860,17 @@ except Block as e:
         f"guard-destructive: заблоковано — {e}. Захищені ~/hart і постійні worktree "
         "~/hart-wt/<гілка>; руйнівні команди дозволені лише в ~/hart-wt/tmp-*. "
         "Відмова → STOP і звіт, не інша форма команди (orchestrator-autonomy.md §6, #216).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+except DoorBlock:
+    print(
+        "guard-destructive: заблоковано — двері оркестратора не цілим рядком. Дозволено лише "
+        f"весь рядок — один виклик `{LIBEXEC}/orch-gh.sh …`, `…/orch-queue.sh …` чи "
+        "`…/check-agy-scope.sh …` за абсолютним шляхом, аргументи через один пробіл, без `$`, "
+        "зворотних і звичайних лапок, `;`, `&`, `|`, `<`, `>`, `( )`, `{ }`, `*`, `?`, `[ ]`, `~`, "
+        "`\\`, `#` і нового рядка, без `ЗМІННА=…` попереду. Двері кроку й токена моделі не "
+        "належать. Відмова → STOP і звіт, не інша форма (ADR-044 п.5, умова 1).",
         file=sys.stderr,
     )
     sys.exit(2)

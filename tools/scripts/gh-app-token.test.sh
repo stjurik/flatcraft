@@ -18,6 +18,11 @@
 # скрипта й вимагає, щоб кожна впала.
 set -euo pipefail
 export LC_ALL=C
+# Сам набір не тягне в скрипт LD_*/PYTHON*/GIT_* середовища, з якого його запущено (у CI й
+# сесіях Claude Code такі є): скрипт на них відмовляє (умова 2) — це перевіряє окремий сценарій.
+for _v in $(compgen -e); do
+  case "$_v" in LD_* | BASH_ENV | ENV | PYTHON* | GIT_*) unset "$_v" ;; esac
+done
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/gh-app-token.sh
@@ -339,6 +344,11 @@ else
   bad "вороже середовище: rc=$rc $(grep -E '^(SSL_CERT_|CURL_HOME|OPENSSL_CONF)' "$LOG/env")"
 fi
 
+# Умова 2 (ADR-044 п.5): з LD_*, BASH_ENV, ENV, PYTHON* чи GIT_* — відмова до ключа.
+for kv in GIT_DIR=/tmp/x PYTHONPATH=/tmp LD_LIBRARY_PATH=/tmp; do
+  refuse "середовище з ${kv%%=*}" 2 "$kv" -- flatcraft
+done
+
 # Термінал: токен у термінал не друкується.
 rm -rf "$LOG"
 mkdir "$LOG"
@@ -410,6 +420,7 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "тіло помилки у stderr" 's/die 3 "GitHub не видав токен \(HTTP \$code\)\$\{msg:\+: \$msg\}"/die 3 "GitHub не видав токен (HTTP \$code): \$json"/'
   mutate "токен віддано і без 201" 's/\[\[ "\$code" != 201 \|\| -z "\$token" \]\]/[[ -z "\$token" ]]/'
   mutate "id без перевірки на цифри" 's/\[\[ "\$v" =~ \^\[0-9\]\{1,12\}\$ \]\]/true/'
+  mutate "без перевірки середовища" 's/      \[\[ -z "\$\{!_v\}" \]\] \|\| die 2/      true || die 2/'
   mutate "лише https знято" "s/--proto '=https' //"
   mutate "кінцевий / не знято" 's/while \[\[ "\$DIR" == \*\/ && "\$DIR" != \/ \]\]; do DIR=\$\{DIR%\/\}; done\n//'
   mutate "без Content-Type" "s/  -H 'Content-Type: application\/json' \\\\\n//"

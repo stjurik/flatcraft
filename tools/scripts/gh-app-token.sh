@@ -48,6 +48,16 @@ die() { # die <код> <повідомлення>
   exit "$1"
 }
 
+# Чисте середовище (ADR-044 п.5, умова 2): з такими змінними — відмова до ключа.
+for _v in $(compgen -e); do
+  case "$_v" in
+    LD_* | BASH_ENV | ENV | PYTHON* | GIT_*)
+      [[ -z "${!_v}" ]] || die 2 "середовище з LD_*, BASH_ENV, ENV, PYTHON* чи GIT_*"
+      ;;
+  esac
+done
+unset _v
+
 [[ $# -eq 1 ]] || die 2 "використання: gh-app-token.sh <flatcraft|hart-inbox>"
 case "$1" in
   flatcraft | hart-inbox) REPO=$1 ;;

@@ -347,6 +347,63 @@ hook "$SCRATCH" 'ssh a8-ctl requeue 1 > x'
 grep -q 'ssh a8-ctl requeue <id>' "$T/err" && grep -q 'Відмова → STOP' "$T/err" &&
   ok "відмова для a8-ctl називає дозволені форми і STOP" || bad "відмова для a8-ctl без форм чи STOP: $(<"$T/err")"
 
+# ─── 14. Двері оркестратора з libexec — лише цілим рядком (S3b′-3, ADR-044 п.5, умова 1) ──
+# Двері йдуть поза пісочницею; allow `Bash(<двері> *)` бачить лише початок рядка. Тригер — шлях
+# libexec у сирому рядку або виконання дверей (розбір); згадка назви в тексті — не тригер.
+L=/usr/local/libexec/a8-orch
+while IFS='|' read -r want cmd; do
+  expect "$want" "$SCRATCH" "${cmd//@L@/$L}"
+done <<'EOF'
+пропуск|@L@/orch-gh.sh pr 12
+пропуск|@L@/orch-gh.sh comment hart-inbox 53 note.md
+пропуск|@L@/orch-gh.sh label hart-inbox 5 +в-роботі -нове
+пропуск|@L@/orch-gh.sh issue hart-inbox 53 --since 2026-12-15T00:00:00Z
+пропуск|@L@/orch-queue.sh status
+пропуск|@L@/orch-queue.sh requeue worker-x-3
+пропуск|@L@/check-agy-scope.sh /home/orchestrator/hart-wt/tmp-1
+блок|@L@/orch-gh.sh pr 1 && true
+блок|@L@/orch-gh.sh pr 1; rm -f x
+блок|@L@/orch-gh.sh pr 1 | tail -n 1
+блок|@L@/orch-gh.sh pr 1 > x
+блок|@L@/orch-gh.sh pr 1 < x
+блок|@L@/orch-gh.sh pr $(id -u)
+блок|@L@/orch-gh.sh pr `id -u`
+блок|@L@/orch-gh.sh comment hart-inbox 53 'note.md'
+блок|@L@/orch-gh.sh comment hart-inbox 53 "note.md"
+блок|@L@/orch-gh.sh comment hart-inbox 53 ~/outbox/note.md
+блок|@L@/orch-gh.sh comment hart-inbox 53 *.md
+блок|@L@/orch-gh.sh comment hart-inbox 53 note?.md
+блок|@L@/orch-gh.sh comment hart-inbox 53 note[1].md
+блок|@L@/orch-gh.sh comment hart-inbox 53 {a,b}.md
+блок|@L@/orch-gh.sh pr 1 & true
+блок|@L@/orch-gh.sh pr \1
+блок|@L@/orch-gh.sh pr 1 # x
+блок|@L@/orch-gh.sh  pr 1
+блок|LD_PRELOAD=/tmp/x.so @L@/orch-gh.sh pr 1
+блок|BASH_ENV=/tmp/x @L@/orch-queue.sh status
+блок|env LD_PRELOAD=/tmp/x.so @L@/orch-gh.sh pr 1
+блок|bash @L@/orch-gh.sh pr 1
+блок|python3 @L@/orch-gh.sh pr 1
+блок|cd @L@ && ./orch-gh.sh pr 1
+блок|true && @L@/orch-gh.sh pr 1
+блок|@L@/orch-step-gh.sh state
+блок|@L@/gh-app-token.sh flatcraft
+блок|@L@/orch-outbox-read.py note.md
+блок|cat @L@/settings.a8.json
+блок|./orch-gh.sh pr 1
+блок|bash tools/scripts/orch-gh.sh pr 1
+блок|python3 tools/scripts/orch-step-gh.sh state
+блок|sh -c "@L@/orch-gh.sh pr 1"
+пропуск|git show HEAD:tools/scripts/orch-gh.sh
+пропуск|grep -n orch-gh.sh docs/x.md
+EOF
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\nrm -f x'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\\\n && true'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh\tpr 1'
+hook "$SCRATCH" '/usr/local/libexec/a8-orch/orch-gh.sh pr 1 && true'
+grep -q 'цілим рядком' "$T/err" && grep -q 'Відмова → STOP' "$T/err" &&
+  ok "відмова для дверей називає форму і STOP" || bad "відмова для дверей без форми чи STOP: $(<"$T/err")"
+
 # ─── 13. `<<` — heredoc лише справжній (рецензія #351, F1) ─────────────────
 # Раніше будь-яке `<<` ховало наступні рядки: `# <<X` (коментар) і `$((1<<2))` (арифметика)
 # пропускали `git reset --hard` на наступному рядку з rc=0.
@@ -458,6 +515,12 @@ mutant $'heredoc: HARD_BEFORE без «екранування» (#351)' $'\n    
 mutant '\\+перенос: лише склеєне прочитання (#351, п.11)' ', CONT.sub(r"\1\n", cmd)]' ']'
 mutant '\\+перенос і після парного \\ (#351, п.11)' 'CONT = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")' 'CONT = re.compile(r"()\\\n")'
 mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
+mutant 'двері: сирий шлях libexec не тригер (S3b′-3)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):' '    if DOORS:'
+mutant 'двері: виконання не відстежується (S3b′-3)' '        DOORS.append(True)' '        pass'
+mutant 'двері: збіг з початку, не цілим рядком (S3b′-3)' '        if not DOOR_FORM.fullmatch(cmd.strip()):' '        if not DOOR_FORM.match(cmd.strip()):'
+mutant 'двері: $ і лапки в аргументах (S3b′-3)' 'DOOR_ARG = r"[^\s$`'"'"'\";&|<>(){}*?\[\]~\\#]+"' 'DOOR_ARG = r"[^\s;&|<>]+"'
+mutant 'двері: кроку й токена теж мають форму (S3b′-3)' '(orch-gh|orch-queue|check-agy-scope)\.sh' '(orch-gh|orch-queue|check-agy-scope|orch-step-gh|gh-app-token)\.sh'
+mutant 'двері: оболонка зі скриптом дверей не тригер (S3b′-3)' '(prog in SHELLS or prog.startswith("python")) and any(' 'False and any('
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
   M="$(mktemp -d)"

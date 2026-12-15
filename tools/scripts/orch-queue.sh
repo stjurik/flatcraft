@@ -27,6 +27,19 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 # Діапазони [A-Za-z0-9] в ID_RE — байтові, незалежно від локалі викликача (рецензія #357
 # на 5f9ea6e, п.2).
 export LC_ALL=C
+# Чисте середовище (ADR-044 п.5, умова 2): LD_PRELOAD і BASH_ENV діяли б ще до цього рядка,
+# тож двері не лагодять середовище, а відмовляють, не торкаючись ключа.
+for _v in $(compgen -e); do
+  case "$_v" in
+    LD_* | BASH_ENV | ENV | PYTHON* | GIT_*)
+      if [[ -n "${!_v}" ]]; then
+        echo "orch-queue: ВІДХИЛЕНО — середовище з LD_*, BASH_ENV, ENV, PYTHON* чи GIT_*" >&2
+        exit 126
+      fi
+      ;;
+  esac
+done
+unset _v
 self="$(realpath -- "$0")"
 seams=0
 [[ "$self" == /tmp/* ]] && seams=1
