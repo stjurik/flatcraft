@@ -32,6 +32,13 @@
     # окремими `args: executable:`.
     ansible_shell_executable: /bin/bash
 
+  # Python модулів, що йдуть від agent, не читає користувацьких site-packages
+  # (~agent/.local/…/usercustomize.py): інакше процес agent може підробити результат
+  # задачі, якому вірять наступні root-задачі. Виміряно в лабораторії 08.12 (ssh + sudo,
+  # як на A8): без змінної usercustomize виконується, з нею — ні. Перевіряє інваріант 22.
+  environment:
+    PYTHONNOUSERSITE: "1"
+
   roles:
     - role: a8
       tags: [a8]

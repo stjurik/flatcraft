@@ -70,6 +70,13 @@ export function buildWallShelfShapeCommands(inputs: WallShelfGeometryInputs): Sh
       `back_height_mm (${bh}) too small for thickness+radius (${t}+${r}); profile invalid`,
     );
   }
+  // Issue #348: плоска частина губи = lip - t - r (unfold.py). 0 < lip <= t+r → профіль
+  // невалідний (паритет з validateProfile і воркером).
+  if (lip > 0 && lip <= t + r) {
+    throw new Error(
+      `front_lip_mm (${lip}) too small for thickness+radius (${t}+${r}); profile invalid`,
+    );
+  }
   // Для front_lip > 0 потрібно щоб shelf вистачило на 2 bends.
   if (lip > 0 && sd <= 2 * (t + r)) {
     throw new Error(

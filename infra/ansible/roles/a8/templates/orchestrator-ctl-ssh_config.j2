@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+# Двері оркестратора до черги на самій A8 (ADR-044 п.3): ssh agent@localhost
+# ключем з цієї теки; у authorized_keys агента цей ключ — лише
+# restrict,command="/usr/local/bin/a8-ctl". Виклик:
+#   ssh -F {{ a8_orch_ctl_dir }}/ssh_config {{ a8_orch_ctl_host_alias }} status
+# `-F` — лише цей файл: ~/.ssh/config оркестратора і /etc/ssh/ssh_config не діють.
+Host {{ a8_orch_ctl_host_alias }}
+  HostName 127.0.0.1
+  User {{ a8_agent_user }}
+  IdentityFile {{ a8_orch_ctl_dir }}/id_ed25519
+  IdentitiesOnly yes
+  IdentityAgent none
+  HostKeyAlias {{ a8_orch_ctl_host_alias }}
+  UserKnownHostsFile {{ a8_orch_ctl_dir }}/known_hosts
+  GlobalKnownHostsFile /dev/null
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  BatchMode yes
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  ForwardAgent no
+  ForwardX11 no
+  ClearAllForwardings yes
+  RequestTTY no
+  PermitLocalCommand no

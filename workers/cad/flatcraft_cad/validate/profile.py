@@ -29,6 +29,7 @@ _LABEL = {
     "shelf_depth": "Глибина полиці",
     "rib_height": "Висота ребра",
     "front_lip": "Передня губа",
+    "depth": "Глибина",
 }
 
 
@@ -103,6 +104,29 @@ def validate_profile(
 
     errors: list[ProfileError] = []
 
+    def check_min_flange(candidates: list[tuple[str, float]], added: set[tuple[str, str]]) -> None:
+        """Issue #345: паритет Fastify-гейта (`export-gate.ts::bendInputFor`) —
+        найкоротша полиця-кандидат шаблону має бути >= global.min_flange_mm.
+        Незалежно від bend_radius_mm і сусідніх полів (issue #296): кожен
+        кандидат або в списку, або відсутній (`None` вже відфільтрований
+        викликачем) — зіпсований радіус не ховає цю перевірку, на відміну від
+        геометричних (t+r) гейтів вище. `added` — пари (code, field), уже
+        додані геометричним гейтом цього ж шаблону: та сама пара вдруге не
+        додається (дедуп #346), інші коди (LEG_TOO_SHORT/OFFSET_TOO_SMALL) —
+        лишаються поруч."""
+        if not candidates:
+            return
+        min_flange_mm = float(load_spec()["global"]["min_flange_mm"])
+        field, value = min(candidates, key=lambda c: c[1])
+        if value < min_flange_mm and ("FLANGE_TOO_SHORT", field) not in added:
+            errors.append(
+                ProfileError(
+                    code="FLANGE_TOO_SHORT",
+                    field=field,
+                    detail=_min_flange_msg(field, min_flange_mm, value),
+                )
+            )
+
     def leg(which: str, value: float, r: float) -> None:
         # geometry.ts: `t + r > leg` → invalid. Валідно при leg >= t+r.
         if t + r > value:
@@ -121,44 +145,69 @@ def validate_profile(
 
     if template_slug in ("l_bracket", "corner_angle"):
         r = _try_float(parameters.get("bend_radius_mm"))
-        if r is None:
-            return errors
         leg_a = _try_float(parameters.get("legA_mm"))
-        if leg_a is not None:
-            leg("legA", leg_a, r)
         leg_b = _try_float(parameters.get("legB_mm"))
-        if leg_b is not None:
-            leg("legB", leg_b, r)
+        if r is not None:
+            if leg_a is not None:
+                leg("legA", leg_a, r)
+            if leg_b is not None:
+                leg("legB", leg_b, r)
+        candidates = [
+            (name, value) for name, value in (("legA", leg_a), ("legB", leg_b)) if value is not None
+        ]
+        check_min_flange(candidates, set())
         return errors
 
     if template_slug == "z_bracket":
         r = _try_float(parameters.get("bend_radius_mm"))
-        if r is None:
-            return errors
         off = _try_float(parameters.get("offset_mm"))
-        if off is not None and off <= r:
-            errors.append(
-                ProfileError(
-                    code="OFFSET_TOO_SMALL", field="offset", detail=_gt_msg("offset", r, t, r)
-                )
-            )
         top = _try_float(parameters.get("top_flange_mm"))
-        if top is not None:
-            flange("top_flange", top, r)
         bottom = _try_float(parameters.get("bottom_flange_mm"))
-        if bottom is not None:
-            flange("bottom_flange", bottom, r)
+        added: set[tuple[str, str]] = set()
+        if r is not None:
+            if off is not None and off <= r:
+                errors.append(
+                    ProfileError(
+                        code="OFFSET_TOO_SMALL", field="offset", detail=_gt_msg("offset", r, t, r)
+                    )
+                )
+            if top is not None:
+                flange("top_flange", top, r)
+                if top <= t + r:
+                    added.add(("FLANGE_TOO_SHORT", "top_flange"))
+            if bottom is not None:
+                flange("bottom_flange", bottom, r)
+                if bottom <= t + r:
+                    added.add(("FLANGE_TOO_SHORT", "bottom_flange"))
+        candidates = [
+            (name, value)
+            for name, value in (("top_flange", top), ("bottom_flange", bottom), ("offset", off))
+            if value is not None
+        ]
+        check_min_flange(candidates, added)
         return errors
 
     if template_slug == "perforated_panel":
         # Ребриста монтажна панель (ADR-030/031): flat-фланець = rib_height − (t+r)
         # має бути додатним → rib_height > t+r (як flange у z/wall).
         r = _try_float(parameters.get("bend_radius_mm", 2.5))
-        if r is None:
-            return errors
         rib = _try_float(parameters.get("rib_height_mm"))
-        if rib is not None:
+        added = set()
+        if r is not None and rib is not None:
             flange("rib_height", rib, r)
+            if rib <= t + r:
+                added.add(("FLANGE_TOO_SHORT", "rib_height"))
+        check_min_flange([("rib_height", rib)] if rib is not None else [], added)
+        return errors
+
+    if template_slug == "enclosed_shelf":
+        # Issue #345: паритет Fastify-гейта — `bendInputFor` для enclosed_shelf
+        # бере flangeMm = depth_mm (найкоротша сторона back/sides). Незалежно
+        # від bend_radius_mm — цей кандидат геометричним (t+r) гейтом цього
+        # модуля не перевіряється (ребро жорсткості — окремий модуль,
+        # `validate/enclosed_shelf.py`), тож дедуп не потрібен.
+        depth = _try_float(parameters.get("depth_mm"))
+        check_min_flange([("depth", depth)] if depth is not None else [], set())
         return errors
 
     if template_slug == "wall_shelf":
@@ -174,7 +223,7 @@ def validate_profile(
         # геометричного (t+r) гейта нижче для back_height/front_lip — та сама
         # пара, що міг би дати min_flange-гейт для цього поля: вдруге не
         # додаємо.
-        added: set[tuple[str, str]] = set()
+        added = set()
         if r is not None:
             if back is not None:
                 flange("back_height", back, r)
@@ -204,7 +253,7 @@ def validate_profile(
         # якщо > 0) має бути >= global.min_flange_mm. Незалежно від
         # bend_radius_mm (issue #296): зіпсований/відсутній радіус не ховає
         # цю перевірку, на відміну від геометричних (t+r) гейтів вище.
-        candidates: list[tuple[str, float]] = []
+        candidates = []
         if back is not None:
             candidates.append(("back_height", back))
         if sd is not None:

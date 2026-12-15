@@ -122,8 +122,12 @@ describe("resolveProductParams — fast-check (Phase 3.0 PR 4)", () => {
 });
 
 describe("filterSchemaByVisibleFields — fast-check", () => {
-  it("visible ∪ hidden = schema-keys (partition інваріант)", () => {
+  it("visible = visibleFields∩schema (порядок і повтори з visibleFields), hidden = schema\\visibleFields (порядок схеми, без повторів)", () => {
     // Простий ZodObject зі stringFields → перевіряємо partition.
+    // visibleFields НЕ унікальний (документований контракт: повтори у visible
+    // НЕ видаляються, helpers.test.ts «обробляє дублікати у visibleFields»),
+    // тож порівнюємо масиви з урахуванням порядку й повторів, а не множини —
+    // sort()+set-порівняння ловить тільки відсутність ключа, не його кратність.
     fc.assert(
       fc.property(
         fc.uniqueArray(fieldName, { minLength: 1, maxLength: 10 }),
@@ -135,8 +139,14 @@ describe("filterSchemaByVisibleFields — fast-check", () => {
           for (const k of schemaKeys) shape[k] = z.string();
           const schema = z.object(shape);
           const result = filterSchemaByVisibleFields(schema, visibleFields);
-          const partition = [...result.visible, ...result.hidden].sort();
-          expect(partition).toEqual([...schemaKeys].sort());
+
+          const schemaKeySet = new Set(schemaKeys);
+          const visibleFieldSet = new Set(visibleFields);
+          const expectedVisible = visibleFields.filter((f) => schemaKeySet.has(f));
+          const expectedHidden = schemaKeys.filter((k) => !visibleFieldSet.has(k));
+
+          expect(result.visible).toEqual(expectedVisible);
+          expect(result.hidden).toEqual(expectedHidden);
         },
       ),
       { numRuns: RUNS },

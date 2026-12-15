@@ -1,0 +1,44 @@
+---
+# Ключ a8-ctl оркестратора на A8 → a8_ctl_local_pubkey (ADR-044 п.3, S3a).
+#
+# Імпортують двоє: tasks/main.yml — перед перевіркою формату, відкликанням і
+# авторизацією ключів a8-ctl; tasks/verify.yml — перед V22j. Один файл, щоб
+# роль і verify брали той самий список a8_ctl_pubkeys (контрприклад E).
+#
+# Джерело — лише root-файл .pub у a8_orch_ctl_dir: оркестратор його не змінить,
+# тож і ключ, який роль ставить в authorized_keys агента, не підмінить. set_fact
+# сильніший за group_vars: значення з інвентаря сюди не дійде.
+#
+# Файла немає: у check mode до першого застосування — норма (ssh-keygen ще не
+# виконувався), ключ лишається порожнім; поза check mode — відмова (рецензія #354,
+# п.1). Порожній чи не-ключ — теж відмова: інакше відкликання прибрало б рядок.
+- name: Stat the orchestrator a8-ctl public key
+  ansible.builtin.stat:
+    path: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+  register: a8_orch_ctl_pub_stat
+
+- name: The orchestrator a8-ctl public key exists (absent only in check mode before the first apply)
+  ansible.builtin.assert:
+    that:
+      - a8_orch_ctl_pub_stat.stat.exists or ansible_check_mode
+    fail_msg: "немає {{ a8_orch_ctl_dir }}/id_ed25519.pub — пару генерує tasks/main.yml (розділ 3a)"
+    quiet: true
+
+- name: Read the orchestrator a8-ctl public key from the root file
+  ansible.builtin.slurp:
+    src: "{{ a8_orch_ctl_dir }}/id_ed25519.pub"
+  register: a8_orch_ctl_pub
+  when: a8_orch_ctl_pub_stat.stat.exists
+
+- name: Put the orchestrator key into a8_ctl_local_pubkey
+  ansible.builtin.set_fact:
+    a8_ctl_local_pubkey: "{{ a8_orch_ctl_pub.content | b64decode | trim }}"
+  when: a8_orch_ctl_pub_stat.stat.exists
+
+- name: The orchestrator key is a real public key
+  ansible.builtin.assert:
+    that:
+      - a8_ctl_local_pubkey is match(a8_ctl_pubkey_re)
+    fail_msg: "{{ a8_orch_ctl_dir }}/id_ed25519.pub — не рядок .pub (тип, base64): ключ не ставлю"
+    quiet: true
+  when: a8_orch_ctl_pub_stat.stat.exists
