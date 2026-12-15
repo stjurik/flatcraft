@@ -32,6 +32,7 @@ allow профілю, ні в `excludedCommands`: модель не може н�
 App (S3c `--dry-run` друкує «пропущено»; токен не карбується).
 """
 
+import datetime
 import importlib.machinery
 import importlib.util
 import json
@@ -84,8 +85,23 @@ def need_app_key() -> None:
         raise NoAppKey()
 
 
-def labels(issue: dict) -> list:
-    return [lb.get("name") for lb in gh.lst(issue.get("labels")) if isinstance(lb, dict)]
+def labels(issue: dict) -> set[str]:
+    """Назви міток запису без урахування регістру: на GitHub `stop` і `STOP` — одна мітка,
+    тож порівняння з урахуванням регістру мовчки пропустило б STOP (fail-open)."""
+    return {
+        str(lb.get("name")).casefold() for lb in gh.lst(issue.get("labels")) if isinstance(lb, dict)
+    }
+
+
+def iso_ok(s: str | None) -> bool:
+    """ISO-час UTC, що справді існує: `2026-99-99T99:99:99Z` проходить регулярку, але не сюди."""
+    if s is None or not gh.ISO.match(s):
+        return False
+    try:
+        datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return True
 
 
 def open_issues() -> list[dict]:
@@ -101,18 +117,24 @@ def sprint_of(issues: list[dict]) -> int | None:
 
 
 def parse_heartbeat(body: str) -> dict | None:
-    """Поля серцебиття з тексту коментаря; None — якщо це не серцебиття."""
-    if not body.startswith(HEADER):
+    """Поля серцебиття з тексту коментаря; None — якщо це не серцебиття.
+
+    Перший рядок — рівно HEADER (не «починається з»); `host`, `at` і `ok_at` обов'язкові,
+    `at` — справжня дата; `ok_at` — справжня дата чи «—» (→ null)."""
+    lines = body.split("\n")
+    if lines[0].rstrip("\r") != HEADER:
         return None
     fields: dict[str, str] = {}
-    for line in body.splitlines()[1:]:
+    for line in lines[1:]:
         m = re.fullmatch(r"(host|at|ok_at|result): (\S+)", line.strip())
         if m and m.group(1) not in fields:
             fields[m.group(1)] = m.group(2)
     host, at, ok_at = fields.get("host"), fields.get("at"), fields.get("ok_at")
-    if host not in HOSTS or at is None or not gh.ISO.match(at):
+    if host not in HOSTS or not iso_ok(at):
         return None
-    return {"at": at, "ok_at": ok_at if ok_at and gh.ISO.match(ok_at) else None, "host": host}
+    if ok_at != "—" and not iso_ok(ok_at):  # немає ok_at (None) — теж не серцебиття
+        return None
+    return {"at": at, "ok_at": None if ok_at == "—" else ok_at, "host": host}
 
 
 def heartbeats(n: int) -> list[tuple[dict, dict]]:
@@ -136,7 +158,7 @@ def v_state(args: list[str]) -> object:
         return {"stop": True, "sprint": None, "heartbeat": None}
     need_app_key()
     issues = open_issues()
-    stop = any("STOP" in labels(i) for i in issues)
+    stop = any("stop" in labels(i) for i in issues)
     sprint = sprint_of(issues)
     hb = None
     if sprint is not None:
@@ -160,9 +182,15 @@ def read_heartbeat_file(path: str) -> dict[str, str]:
     finally:
         os.close(fd)
     try:
-        lines = raw.decode("utf-8").splitlines()
+        text = raw.decode("utf-8")
     except UnicodeDecodeError:
         gh.refuse("файл серцебиття не в UTF-8")
+    # Лише `\n` як роздільник: `\r`, `\x0c` та інші керівні — відмова, а не «ще один рядок».
+    if any(c != "\n" and not c.isprintable() for c in text):
+        gh.refuse("файл серцебиття: керівні символи")
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
     fields: dict[str, str] = {}
     for line in lines:
         m = re.fullmatch(r"(host|at|result|ok_at): (\S+)", line)
@@ -171,11 +199,11 @@ def read_heartbeat_file(path: str) -> dict[str, str]:
         fields[m.group(1)] = m.group(2)
     if set(fields) != {"host", "at", "result", "ok_at"}:
         gh.refuse("файл серцебиття: потрібні рівно host, at, result, ok_at")
-    if fields["host"] not in HOSTS or not gh.ISO.match(fields["at"]):
+    if fields["host"] not in HOSTS or not iso_ok(fields["at"]):
         gh.refuse("файл серцебиття: host чи at поза форматом")
     if not RESULT.match(fields["result"]):
         gh.refuse("файл серцебиття: result поза форматом")
-    if fields["ok_at"] != "—" and not gh.ISO.match(fields["ok_at"]):
+    if fields["ok_at"] != "—" and not iso_ok(fields["ok_at"]):
         gh.refuse("файл серцебиття: ok_at — ISO-час чи «—»")
     return fields
 

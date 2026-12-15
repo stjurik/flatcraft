@@ -223,7 +223,7 @@ def safe_next(url: str, repo: str) -> bool:
         return False
     parts = urllib.parse.urlsplit(url)
     path = parts.path
-    if parts.fragment or "%" in path or "\\" in path or "//" in path:
+    if "#" in url or "%" in path or "\\" in path or "//" in path:
         return False
     return not any(seg in (".", "..") for seg in path.split("/"))
 

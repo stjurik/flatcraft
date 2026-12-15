@@ -115,6 +115,19 @@ run state
   ok "state: найновіше — людини (T470), ok_at «—» → null, коментар без заголовка відкинуто" ||
   bad "state людина найновіша: rc=$rc $(cat "$ROOT/out")"
 
+# Регістр міток: на GitHub `stop` і `STOP` — одна мітка; `Спринт` — той самий спринт.
+fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"Спринт"}]},{"number":9,"labels":[{"name":"stop"}]}]'
+run state
+((rc == 0)) && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["stop"] is True and d["sprint"]==5, d' "$ROOT/out" &&
+  ok "state: мітки «stop» і «Спринт» в іншому регістрі розпізнано (STOP не fail-open)" || bad "регістр міток: rc=$rc $(cat "$ROOT/out")"
+
+# Не серцебиття: заголовок лише як префікс, без ok_at, неіснуюча дата — відкинуто.
+fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]}]'
+fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hb A8 2026-12-10T12:00:00Z)\"},{\"id\":3,\"user\":$YU,\"body\":\"## Серцебиття оркестратора (архів)\\n\\nhost: T470\\nat: 2026-12-12T00:00:00Z\\nok_at: —\"},{\"id\":4,\"user\":$YU,\"body\":\"## Серцебиття оркестратора\\n\\nhost: T470\\nat: 2026-12-13T00:00:00Z\"},{\"id\":5,\"user\":$YU,\"body\":\"$(hb T470 2026-99-99T99:99:99Z)\"}]"
+run state
+((rc == 0)) && out_is '{"stop":false,"sprint":5,"heartbeat":{"at":"2026-12-10T12:00:00Z","ok_at":null,"host":"A8"}}' &&
+  ok "state: заголовок-префікс, без ok_at, дата 2026-99-99 — не серцебиття" || bad "не серцебиття: rc=$rc $(cat "$ROOT/out")"
+
 # Збій карбування токена — 1, curl не викликано.
 cp "$LX/gh-app-token.sh" "$ROOT/tok.bak"
 printf '#!/bin/bash\nexit 3\n' >"$LX/gh-app-token.sh"
@@ -210,6 +223,10 @@ hb_refused "зайвий рядок" 'host: A8\nat: 2026-12-11T09:00:00Z\nresult
 hb_refused "повтор host" 'host: A8\nhost: T470\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\n'
 hb_refused "бракує result" 'host: A8\nat: 2026-12-11T09:00:00Z\nok_at: —\n'
 hb_refused "result з пробілом" 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok now\nok_at: —\n'
+hb_refused "роздільник \\r" 'host: A8\rat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\n'
+hb_refused "роздільник \\x0c" 'host: A8\x0cat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\n'
+hb_refused "неіснуюча дата at" 'host: A8\nat: 2026-99-99T99:99:99Z\nresult: ok\nok_at: —\n'
+hb_refused "неіснуюча дата ok_at" 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: 2026-02-30T00:00:00Z\n'
 hb_refused "result з великих літер" 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: OK\nok_at: —\n'
 ln -sf "$ROOT/hb" "$ROOT/hb-link"
 printf 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: —\n' >"$ROOT/hb"
@@ -264,19 +281,24 @@ elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
     fi
   }
   mutate "перший спринт замість єдиного" 's/if len\(found\) == 1 and/if len(found) >= 1 and/'
-  mutate "STOP лише на записі спринту" 's/stop = any\("STOP" in labels\(i\) for i in issues\)/stop = False/'
+  mutate "STOP лише на записі спринту" 's/stop = any\("stop" in labels\(i\) for i in issues\)/stop = False/'
   mutate "серцебиття від будь-кого" 's/ not in \(APP_LOGIN, HUMAN_LOGIN\):/ is None:/'
-  mutate "host не перевіряється при читанні" 's/if host not in HOSTS or at is None/if at is None/'
+  mutate "host не перевіряється при читанні" 's/    if host not in HOSTS or not iso_ok\(at\):/    if not iso_ok(at):/'
   mutate "останнє за створенням, не за at" 's/hb = max\(\(h for _, h in found\), key=lambda h: h\["at"\]\)/hb = found[-1][1]/'
   mutate "STOP-файл не дивимось" 's/    if os.path.lexists\(STOP_FILE\):\n/    if False:\n/'
   mutate "ключ App не перевіряється" 's/    if not os.path.isfile\(os.path.join\(APP_DIR, "private-key.pem"\)\):\n        raise NoAppKey\(\)\n/    return\n/'
-  mutate "host файла не перевіряється" 's/if fields\["host"\] not in HOSTS or not gh.ISO.match/if not gh.ISO.match/'
+  mutate "host файла не перевіряється" 's/if fields\["host"\] not in HOSTS or not iso_ok\(fields\["at"\]\):/if not iso_ok(fields["at"]):/'
   mutate "result без формату" 's/    if not RESULT.match\(fields\["result"\]\):\n        gh.refuse\([^\n]*\n//'
   mutate "зайві рядки дозволено" 's/        if not m or m.group\(1\) in fields:\n            gh.refuse\([^\n]*\n/        if not m:\n            continue\n/'
   mutate "PATCH чужого серцебиття" 's/mine = \[c for c, _ in heartbeats\(sprint\) if gh.login\(c.get\("user"\)\) == APP_LOGIN\]/mine = [c for c, _ in heartbeats(sprint)]/'
   mutate "перше серцебиття, не найновіше" 's/hb = max\(\(h for _, h in found\), key=lambda h: h\["at"\]\)/hb = found[0][1]/'
   mutate "bool як id коментаря" 's/    if type\(cid\) is int:/    if isinstance(cid, int):/'
   mutate "не-UTF-8 файл — traceback" 's/    except UnicodeDecodeError:\n        gh.refuse\("файл серцебиття не в UTF-8"\)\n/    except ValueError:\n        raise\n/'
+  mutate "мітки з урахуванням регістру" 's/str\(lb.get\("name"\)\).casefold\(\)/str(lb.get("name"))/'
+  mutate "заголовок як префікс" 's/    if lines\[0\].rstrip\("\\r"\) != HEADER:/    if not body.startswith(HEADER):/'
+  mutate "серцебиття без ok_at" 's/    if ok_at != "—" and not iso_ok\(ok_at\):  # немає ok_at/    if ok_at is not None and ok_at != "—" and not iso_ok(ok_at):  # немає ok_at/'
+  mutate "дата лише за регуляркою" 's/        datetime.datetime.strptime\(s, "%Y-%m-%dT%H:%M:%SZ"\)/        pass/'
+  mutate "керівні символи у файлі" 's/    if any\(c != "\\n" and not c.isprintable\(\) for c in text\):\n        gh.refuse\([^\n]*\n/    text = text.replace("\\r", "\\n")\n/'
   mutate "файл-симлінк прийнято" 's/os.O_RDONLY \| os.O_NOFOLLOW \| os.O_NONBLOCK/os.O_RDONLY | os.O_NONBLOCK/'
 fi
 

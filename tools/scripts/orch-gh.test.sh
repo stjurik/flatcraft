@@ -372,6 +372,7 @@ for bad_link in "<$R/hart-inbox/issues/37/comments/../../../../flatcraft/pulls?p
   "<$R/hart-inbox/%252e%252e/flatcraft/pulls?page=2>; rel=\"next\"" \
   "<$API/repos/stjurik/HART-INBOX/issues/37/comments?page=2>; rel=\"next\"" \
   "<$R/hart-inbox/issues/37/comments?page=2#frag>; rel=\"next\"" \
+  "<$R/hart-inbox/issues/37/comments?page=2#>; rel=\"next\"" \
   "<$R/hart-inbox/issues/37/comments?page=2>; rel=next"; do
   fix GET "$E?per_page=100" 200 "$bad_link" "$(gen 0 1)"
   run issue hart-inbox 37
@@ -504,7 +505,8 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "head не об\x27єкт — traceback" 's/    return x if isinstance\(x, dict\) else \{\}/    return x/'
   mutate "лише STOP знято з вшитих" 's/low in \("stop", "спринт"\)/low in ("спринт",)/'
   mutate "Link з .. прийнято" 's/return not any\(seg in/return True or any(seg in/'
-  mutate "Link з % у шляху прийнято" 's/if parts.fragment or "%" in path or /if parts.fragment or /'
+  mutate "Link з % у шляху прийнято" 's/if "#" in url or "%" in path or /if "#" in url or /'
+  mutate "Link з порожнім # прийнято" 's/if "#" in url or "%" in path/if "%" in path/'
   mutate "Link з // прийнято" 's/ or "\/\/" in path:/:/'
   mutate "stderr читача outbox не передається" 's/        refuse\("читач outbox не запустився"\)\n    relay_stderr\(r.stderr\)/        refuse("читач outbox не запустився")/'
   mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
