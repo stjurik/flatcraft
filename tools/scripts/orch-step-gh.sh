@@ -5,8 +5,10 @@
 
 ЧОМУ ОКРЕМО ВІД orch-gh.sh. Ці двері кличе лише `orchestrator-step.sh` поза моделлю: до
 сесії (`state` — чи можна крокувати) і після неї (`heartbeat` — запис про крок). Їх немає ні в
-allow профілю, ні в `excludedCommands`: модель не може ні написати серцебиття з чужим `host`,
-ні підробити `ok_at`; навіть запущені з пісочниці, вони не прочитають ключа App.
+allow профілю, ні в `excludedCommands`. Модель може постити коментарі від App (`orch-gh.sh comment`), тож
+серцебиття App ПІДПИСАНЕ: рядок `sig:` — HMAC-SHA256 полів ключем, похідним від приватного
+ключа App, якого модель не читає (пісочниця; доводить S3b′-3). Серцебиття App без чинного
+підпису не рахується; `comment` до того ж відмовляє на тексті із заголовком серцебиття.
 
   orch-step-gh.sh state
       → один рядок JSON:
@@ -21,9 +23,10 @@ allow профілю, ні в `excludedCommands`: модель не може н�
 - спринт — ЄДИНИЙ відкритий запис з міткою `спринт`; два чи нуль → `sprint: null`
   (`heartbeat` тоді відмовляє: писати нікуди);
 - `stop` — мітка `STOP` на будь-якому відкритому записі hart-inbox або файл ~/STOP;
-- серцебиття — коментар у записі спринту, що починається з HEADER, автор — App або
-  `stjurik` (T470), з рядком `host: A8|T470`; береться найновіше за полем `at` (своє
-  серцебиття App оновлює, тож час створення коментаря тут не підходить).
+- серцебиття — коментар у записі спринту, перший рядок якого рівно HEADER, з рядками
+  `host: A8|T470`, `at`, `ok_at`; автор — App (тоді обов'язковий чинний `sig:`) або
+  `stjurik` (T470, без підпису: моделі на A8 його логін недоступний); `at` не з майбутнього
+  (> зараз + 5 хв); береться найновіше за `at`; читаються коментарі за останні 48 год.
 
 Транспорт, токен (на кожен виклик, лише hart-inbox), пагінація й перевірка відповідей —
 з orch-gh.sh у libexec (завантажується як модуль; файлів клону ці двері не читають).
@@ -33,6 +36,8 @@ App (S3c `--dry-run` друкує «пропущено»; токен не кар
 """
 
 import datetime
+import hashlib
+import hmac
 import importlib.machinery
 import importlib.util
 import json
@@ -63,6 +68,11 @@ HUMAN_LOGIN = "stjurik"
 HOSTS = ("A8", "T470")
 RESULT = re.compile(r"[a-z][a-z_]{0,19}\Z")
 MAX_FILE = 4096
+# Серцебиття «з майбутнього» не приймаємо: годинники розходяться на хвилини, не більше.
+FUTURE_SLACK = datetime.timedelta(minutes=5)
+# Скільки історії коментарів спринту читати: крок — кожні 30 хв, своє серцебиття App
+# оновлює PATCH (updated_at свіже); 48 год з запасом покривають і T470.
+WINDOW = datetime.timedelta(hours=48)
 
 # Транспорт — з orch-gh.sh поряд (root, libexec): той самий токен, curl, пагінація.
 try:
@@ -70,6 +80,7 @@ try:
     _spec = importlib.util.spec_from_loader("orch_gh", _loader)
     assert _spec is not None
     gh = importlib.util.module_from_spec(_spec)
+    sys.dont_write_bytecode = True  # жодного __pycache__ у libexec (рецензія безпеки #374)
     _loader.exec_module(gh)
 except (OSError, SyntaxError):
     print(f"orch-step-gh: ПОМИЛКА — orch-gh.sh у {LIBEXEC} не завантажено", file=sys.stderr)
@@ -80,17 +91,43 @@ class NoAppKey(Exception):
     """Ключа App немає — код 3, токен не карбується."""
 
 
-def need_app_key() -> None:
-    if not os.path.isfile(os.path.join(APP_DIR, "private-key.pem")):
-        raise NoAppKey()
-
-
 def labels(issue: dict) -> set[str]:
     """Назви міток запису без урахування регістру: на GitHub `stop` і `STOP` — одна мітка,
     тож порівняння з урахуванням регістру мовчки пропустило б STOP (fail-open)."""
     return {
         str(lb.get("name")).casefold() for lb in gh.lst(issue.get("labels")) if isinstance(lb, dict)
     }
+
+
+def now() -> datetime.datetime:
+    raw = seam("ORCH_NOW", "")  # лише в копії з /tmp/ — для детермінованих тестів
+    if raw:
+        return datetime.datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+
+def iso(t: datetime.datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sig_key() -> bytes:
+    """Ключ підпису серцебиття — похідний від приватного ключа App (модель його не читає)."""
+    try:
+        fd = os.open(os.path.join(APP_DIR, "private-key.pem"), os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise NoAppKey() from None
+    try:
+        data = b""
+        while chunk := os.read(fd, 65536):
+            data += chunk
+    finally:
+        os.close(fd)
+    return hashlib.sha256(b"hart-heartbeat-v1\n" + data).digest()
+
+
+def sign(key: bytes, f: dict[str, str]) -> str:
+    msg = f"host={f['host']};at={f['at']};result={f['result']};ok_at={f['ok_at']}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
 def iso_ok(s: str | None) -> bool:
@@ -126,7 +163,7 @@ def parse_heartbeat(body: str) -> dict | None:
         return None
     fields: dict[str, str] = {}
     for line in lines[1:]:
-        m = re.fullmatch(r"(host|at|ok_at|result): (\S+)", line.strip())
+        m = re.fullmatch(r"(host|at|ok_at|result|sig): (\S+)", line.strip())
         if m and m.group(1) not in fields:
             fields[m.group(1)] = m.group(2)
     host, at, ok_at = fields.get("host"), fields.get("at"), fields.get("ok_at")
@@ -134,35 +171,64 @@ def parse_heartbeat(body: str) -> dict | None:
         return None
     if ok_at != "—" and not iso_ok(ok_at):  # немає ok_at (None) — теж не серцебиття
         return None
-    return {"at": at, "ok_at": None if ok_at == "—" else ok_at, "host": host}
+    return {
+        "at": at,
+        "ok_at": None if ok_at == "—" else ok_at,
+        "host": host,
+        "_raw": fields,  # для звірки підпису; у вивід state не йде
+    }
 
 
-def heartbeats(n: int) -> list[tuple[dict, dict]]:
-    """[(коментар, поля)] серцебиття в записі n від App чи людини, у порядку створення."""
-    comments = gh.paginate(f"{gh.repo_path(REPO)}/issues/{n}/comments?per_page=100", REPO)
+def heartbeats(n: int, key: bytes) -> list[tuple[dict, dict]]:
+    """[(коментар, поля)] справжніх серцебить у записі n, у порядку створення.
+
+    App — лише з чинним підписом; людина (`stjurik`) — без підпису; `at` не з майбутнього."""
+    t = now()
+    since = iso(t - WINDOW)
+    comments = gh.paginate(
+        f"{gh.repo_path(REPO)}/issues/{n}/comments?per_page=100&since={since}", REPO
+    )
+    limit = iso(t + FUTURE_SLACK)
     out = []
     for c in comments:
-        if not isinstance(c, dict) or gh.login(c.get("user")) not in (APP_LOGIN, HUMAN_LOGIN):
+        if not isinstance(c, dict):
+            continue
+        author = gh.login(c.get("user"))
+        if author not in (APP_LOGIN, HUMAN_LOGIN):
             continue
         hb = parse_heartbeat(str(c.get("body") or ""))
-        if hb is not None:
-            out.append((c, hb))
+        if hb is None or hb["at"] > limit:
+            continue
+        raw = hb.pop("_raw")
+        if author == APP_LOGIN:
+            got = raw.get("sig", "")
+            if "result" not in raw or not hmac.compare_digest(got, sign(key, raw)):
+                continue
+        out.append((c, hb))
     return out
 
 
 def v_state(args: list[str]) -> object:
     if args:
         gh.refuse("state без аргументів")
-    if os.path.lexists(STOP_FILE):
-        # Локальний STOP — кроку не буде; мережа й токен не потрібні.
+    # Локальний STOP — кроку не буде; мережа й токен не потрібні. Будь-яка помилка, крім
+    # «файла немає» (напр. EACCES), — теж stop: STOP читається не м'якше, ніж пишеться.
+    try:
+        os.lstat(STOP_FILE)
+        local_stop = True
+    except FileNotFoundError:
+        local_stop = False
+    except OSError:
+        local_stop = True
+    if local_stop:
         return {"stop": True, "sprint": None, "heartbeat": None}
-    need_app_key()
+    key = sig_key()  # немає ключа App → NoAppKey (код 3) до будь-якого запиту
     issues = open_issues()
     stop = any("stop" in labels(i) for i in issues)
     sprint = sprint_of(issues)
     hb = None
     if sprint is not None:
-        found = heartbeats(sprint)
+        found = heartbeats(sprint, key)
         if found:
             hb = max((h for _, h in found), key=lambda h: h["at"])
     return {"stop": stop, "sprint": sprint, "heartbeat": hb}
@@ -212,16 +278,17 @@ def v_heartbeat(args: list[str]) -> object:
     if len(args) != 1:
         gh.refuse("heartbeat <файл>")
     f = read_heartbeat_file(args[0])
-    need_app_key()
+    key = sig_key()  # немає ключа App → NoAppKey (код 3) до будь-якого запиту
     sprint = sprint_of(open_issues())
     if sprint is None:
         raise gh.ApiError("немає єдиного запису «спринт» — серцебиття писати нікуди")
     body = (
         f"{HEADER}\n\n"
         f"host: {f['host']}\nat: {f['at']}\nresult: {f['result']}\nok_at: {f['ok_at']}\n"
+        f"sig: {sign(key, f)}\n"
     )
     # Своє попереднє серцебиття (від App) оновлюємо, а не плодимо коментар щопівгодини.
-    mine = [c for c, _ in heartbeats(sprint) if gh.login(c.get("user")) == APP_LOGIN]
+    mine = [c for c, _ in heartbeats(sprint, key) if gh.login(c.get("user")) == APP_LOGIN]
     cid = mine[-1].get("id") if mine else None
     if type(cid) is int:  # bool чи рядок — не id: створюємо новий, а не PATCH навмання
         gh.expect("PATCH", f"{gh.repo_path(REPO)}/issues/comments/{cid}", REPO, (200,), {"body": body})

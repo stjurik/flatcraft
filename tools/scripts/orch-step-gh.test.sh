@@ -36,7 +36,7 @@ mkdir -p "$LX" "$ROOT/fix" "$ROOT/log" "$ROOT/app"
 cp "$UNDER" "$LX/orch-step-gh.sh"
 cp "$HERE/orch-gh.sh" "$HERE/orch-outbox-read.py" "$HERE/orch-labels.tsv" "$LX/"
 chmod 755 "$LX/orch-step-gh.sh" "$LX/orch-gh.sh" "$LX/orch-outbox-read.py"
-: >"$ROOT/app/private-key.pem"
+head -c 256 /dev/urandom >"$ROOT/app/private-key.pem" # «ключ App»: з нього двері виводять ключ підпису
 cat >"$LX/gh-app-token.sh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$1" >>"\$STUB_LOG/tokens"
@@ -77,7 +77,7 @@ run() {
   rm -f "$ROOT/log/"*
   rc=0
   env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
-    ORCH_APP_DIR="${APP_DIR:-$ROOT/app}" ORCH_STOP_FILE="$ROOT/STOP" \
+    ORCH_APP_DIR="${APP_DIR:-$ROOT/app}" ORCH_STOP_FILE="${STOP_FILE:-$ROOT/STOP}" ORCH_NOW=2026-12-14T00:00:00Z \
     STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" \
     "$LX/orch-step-gh.sh" "$@" >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
 }
@@ -89,6 +89,19 @@ ISSUES="$R/issues?state=open&per_page=100"
 hb() { # hb <host> <at> [ok_at] — текст коментаря-серцебиття
   printf '## Серцебиття оркестратора\\n\\nhost: %s\\nat: %s\\nresult: ok\\nok_at: %s\\n' "$1" "$2" "${3:-—}"
 }
+sigof() { # sigof <host> <at> <result> <ok_at> — підпис, як його рахують двері
+  python3 -I -c '
+import hashlib, hmac, sys
+k = hashlib.sha256(b"hart-heartbeat-v1\n" + open(sys.argv[1], "rb").read()).digest()
+h, a, r, o = sys.argv[2:6]
+print(hmac.new(k, f"host={h};at={a};result={r};ok_at={o}".encode(), hashlib.sha256).hexdigest())
+' "$ROOT/app/private-key.pem" "$@"
+}
+hbapp() { # hbapp <host> <at> [ok_at] — серцебиття App з чинним підписом
+  printf '## Серцебиття оркестратора\\n\\nhost: %s\\nat: %s\\nresult: ok\\nok_at: %s\\nsig: %s\\n' \
+    "$1" "$2" "${3:-—}" "$(sigof "$1" "$2" ok "${3:-—}")"
+}
+C5="$R/issues/5/comments?per_page=100&since=2026-12-12T00:00:00Z"
 APP='{"login":"hart-orchestrator[bot]"}'
 YU='{"login":"stjurik"}'
 
@@ -96,7 +109,7 @@ YU='{"login":"stjurik"}'
 # старшим `at`: обирати треба за `at`, а не за порядком створення.
 # --- state -----------------------------------------------------------------------------
 fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]},{"number":9,"labels":[{"name":"STOP"}]},{"number":10,"pull_request":{},"labels":[{"name":"спринт"}]}]'
-fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hb A8 2026-12-10T12:00:00Z 2026-12-10T11:30:00Z)\"},{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-10T10:00:00Z)\"},{\"id\":3,\"user\":{\"login\":\"stranger\"},\"body\":\"$(hb A8 2026-12-11T00:00:00Z)\"},{\"id\":4,\"user\":$APP,\"body\":\"$(hb MARS 2026-12-12T00:00:00Z)\"}]"
+fix GET "$C5" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z 2026-12-10T11:30:00Z)\"},{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-10T10:00:00Z)\"},{\"id\":3,\"user\":{\"login\":\"stranger\"},\"body\":\"$(hb A8 2026-12-11T00:00:00Z)\"},{\"id\":4,\"user\":$APP,\"body\":\"$(hbapp MARS 2026-12-12T00:00:00Z)\"}]"
 run state
 ((rc == 0)) && out_is '{"stop":true,"sprint":5,"heartbeat":{"at":"2026-12-10T12:00:00Z","ok_at":"2026-12-10T11:30:00Z","host":"A8"}}' &&
   ok "state: STOP на іншому записі → stop; PR з «спринт» не рахується; серцебиття — найновіше від App/людини, чужий автор і чужий host відкинуто" ||
@@ -109,7 +122,7 @@ assert all(c["method"]=="GET" for c in cs), cs
 ' && ok "state — лише GET" || bad "state пише"
 
 # Людина (T470) найновіша за `at`, у неї `ok_at: —` → null; коментар без заголовка — не серцебиття.
-fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":7,\"user\":$YU,\"body\":\"просто коментар\\nhost: A8\\nat: 2026-12-13T00:00:00Z\"},{\"id\":2,\"user\":$APP,\"body\":\"$(hb A8 2026-12-10T12:00:00Z 2026-12-10T11:30:00Z)\"},{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-11T08:00:00Z)\"}]"
+fix GET "$C5" 200 "[{\"id\":7,\"user\":$YU,\"body\":\"просто коментар\\nhost: A8\\nat: 2026-12-13T00:00:00Z\"},{\"id\":2,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z 2026-12-10T11:30:00Z)\"},{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-11T08:00:00Z)\"}]"
 run state
 ((rc == 0)) && out_is '{"stop":true,"sprint":5,"heartbeat":{"at":"2026-12-11T08:00:00Z","ok_at":null,"host":"T470"}}' &&
   ok "state: найновіше — людини (T470), ok_at «—» → null, коментар без заголовка відкинуто" ||
@@ -123,10 +136,28 @@ run state
 
 # Не серцебиття: заголовок лише як префікс, без ok_at, неіснуюча дата — відкинуто.
 fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]}]'
-fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hb A8 2026-12-10T12:00:00Z)\"},{\"id\":3,\"user\":$YU,\"body\":\"## Серцебиття оркестратора (архів)\\n\\nhost: T470\\nat: 2026-12-12T00:00:00Z\\nok_at: —\"},{\"id\":4,\"user\":$YU,\"body\":\"## Серцебиття оркестратора\\n\\nhost: T470\\nat: 2026-12-13T00:00:00Z\"},{\"id\":5,\"user\":$YU,\"body\":\"$(hb T470 2026-99-99T99:99:99Z)\"}]"
+fix GET "$C5" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z)\"},{\"id\":3,\"user\":$YU,\"body\":\"## Серцебиття оркестратора (архів)\\n\\nhost: T470\\nat: 2026-12-12T00:00:00Z\\nok_at: —\"},{\"id\":4,\"user\":$YU,\"body\":\"## Серцебиття оркестратора\\n\\nhost: T470\\nat: 2026-12-13T00:00:00Z\"},{\"id\":5,\"user\":$YU,\"body\":\"$(hb T470 2026-99-99T99:99:99Z)\"}]"
 run state
 ((rc == 0)) && out_is '{"stop":false,"sprint":5,"heartbeat":{"at":"2026-12-10T12:00:00Z","ok_at":null,"host":"A8"}}' &&
   ok "state: заголовок-префікс, без ok_at, дата 2026-99-99 — не серцебиття" || bad "не серцебиття: rc=$rc $(cat "$ROOT/out")"
+
+# Підробка через `comment` (рецензія безпеки): коментар від App із заголовком і полями, але
+# без чинного підпису чи з чужим — не серцебиття; `at` з майбутнього — теж ні.
+fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]}]'
+FORGED_SIG=$(printf '%064d' 0)
+fix GET "$C5" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z)\"},{\"id\":8,\"user\":$APP,\"body\":\"$(hb T470 2026-12-13T23:00:00Z)\"},{\"id\":9,\"user\":$APP,\"body\":\"$(hb A8 2026-12-13T23:30:00Z)sig: $FORGED_SIG\\n\"},{\"id\":10,\"user\":$YU,\"body\":\"$(hb T470 2999-01-01T00:00:00Z)\"},{\"id\":11,\"user\":$APP,\"body\":\"$(hbapp A8 2999-01-01T00:00:00Z)\"}]"
+run state
+((rc == 0)) && out_is '{"stop":false,"sprint":5,"heartbeat":{"at":"2026-12-10T12:00:00Z","ok_at":null,"host":"A8"}}' &&
+  ok "state: серцебиття App без підпису чи з чужим підписом, а також з майбутнього — відкинуто (підробка через comment)" ||
+  bad "підробка: rc=$rc $(cat "$ROOT/out")"
+printf 'host: A8\nat: 2026-12-13T23:59:00Z\nresult: ok\nok_at: —\n' >"$ROOT/hb"
+fix PATCH "$R/issues/comments/2" 200 '{"id":2}'
+run heartbeat "$ROOT/hb"
+((rc == 0)) && python3 -I -c '
+import json,sys
+w=[json.loads(l) for l in open(sys.argv[1]) if json.loads(l)["method"]!="GET"]
+assert len(w)==1 and w[0]["url"].endswith("/issues/comments/2"), w
+' "$ROOT/log/calls.jsonl" && ok "heartbeat: PATCH лише свого підписаного, не підробленого (id 8, 9)" || bad "PATCH підробки: rc=$rc"
 
 # Збій карбування токена — 1, curl не викликано.
 cp "$LX/gh-app-token.sh" "$ROOT/tok.bak"
@@ -165,6 +196,15 @@ APP_DIR=$ROOT/no-app run state
 ((rc == 0)) && [[ "$(calls)" == 0 && ! -e "$ROOT/log/tokens" ]] && out_is '{"stop":true,"sprint":null,"heartbeat":null}' &&
   ok "файл ~/STOP → stop без мережі й токена (навіть без ключа App)" || bad "STOP-файл: rc=$rc calls=$(calls)"
 rm "$ROOT/STOP"
+if [[ "$(id -u)" != 0 ]]; then
+  mkdir -m 000 "$ROOT/locked"
+  STOP_FILE=$ROOT/locked/STOP APP_DIR=$ROOT/no-app run state
+  chmod 700 "$ROOT/locked"
+  ((rc == 0)) && [[ "$(calls)" == 0 ]] && grep -q '"stop": true' "$ROOT/out" &&
+    ok "STOP-файл не перевірити (EACCES) → stop, без мережі" || bad "STOP EACCES: rc=$rc $(cat "$ROOT/out" "$ROOT/err")"
+else
+  say "· STOP-файл з EACCES — пропущено (root не отримує EACCES)"
+fi
 APP_DIR=$ROOT/no-app run state
 ((rc == 3)) && [[ "$(calls)" == 0 && ! -e "$ROOT/log/tokens" ]] && grep -q 'немає ключа App' "$ROOT/err" &&
   ok "без ключа App → 3, токен не карбується" || bad "без ключа: rc=$rc"
@@ -180,16 +220,18 @@ fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]}]'
 printf 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: 2026-12-11T09:00:00Z\n' >"$ROOT/hb"
 fix PATCH "$R/issues/comments/2" 200 '{"id":2}'
 run heartbeat "$ROOT/hb"
-((rc == 0)) && q '
+SIG=$(sigof A8 2026-12-11T09:00:00Z ok 2026-12-11T09:00:00Z)
+((rc == 0)) && python3 -I -c '
 import json,sys
 cs=[json.loads(l) for l in open(sys.argv[1])]
 w=[c for c in cs if c["method"]!="GET"]
 assert len(w)==1 and w[0]["method"]=="PATCH" and w[0]["url"].endswith("/issues/comments/2"), w
-assert json.loads(w[0]["body"])["body"]=="## Серцебиття оркестратора\n\nhost: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: 2026-12-11T09:00:00Z\n"
-' && out_is '{"sprint":5,"comment":2,"updated":true}' &&
+want="## Серцебиття оркестратора\n\nhost: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: 2026-12-11T09:00:00Z\nsig: "+sys.argv[2]+"\n"
+assert json.loads(w[0]["body"])["body"]==want, w[0]["body"]
+' "$ROOT/log/calls.jsonl" "$SIG" && out_is '{"sprint":5,"comment":2,"updated":true}' &&
   ok "heartbeat: своє серцебиття App оновлено PATCH, текст складено дверима; відповідь — {sprint, comment, updated}" || bad "heartbeat PATCH: rc=$rc $(cat "$ROOT/err")"
 
-fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-10T10:00:00Z)\"}]"
+fix GET "$C5" 200 "[{\"id\":1,\"user\":$YU,\"body\":\"$(hb T470 2026-12-10T10:00:00Z)\"}]"
 fix POST "$R/issues/5/comments" 201 '{"id":77}'
 printf 'host: A8\nat: 2026-12-11T09:30:00Z\nresult: failed\nok_at: —\n' >"$ROOT/hb"
 run heartbeat "$ROOT/hb"
@@ -203,7 +245,7 @@ assert "result: failed\nok_at: —\n" in json.loads(w[0]["body"])["body"]
   ok "heartbeat: свого серцебиття немає (лише людини) → POST, не PATCH чужого" || bad "heartbeat POST: rc=$rc $(cat "$ROOT/err")"
 
 # id коментаря App — не ціле (bool) → новий POST, а не PATCH навмання.
-fix GET "$R/issues/5/comments?per_page=100" 200 "[{\"id\":true,\"user\":$APP,\"body\":\"$(hb A8 2026-12-10T12:00:00Z)\"}]"
+fix GET "$C5" 200 "[{\"id\":true,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z)\"}]"
 run heartbeat "$ROOT/hb"
 ((rc == 0)) && q '
 import json,sys
@@ -285,12 +327,12 @@ elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
   mutate "серцебиття від будь-кого" 's/ not in \(APP_LOGIN, HUMAN_LOGIN\):/ is None:/'
   mutate "host не перевіряється при читанні" 's/    if host not in HOSTS or not iso_ok\(at\):/    if not iso_ok(at):/'
   mutate "останнє за створенням, не за at" 's/hb = max\(\(h for _, h in found\), key=lambda h: h\["at"\]\)/hb = found[-1][1]/'
-  mutate "STOP-файл не дивимось" 's/    if os.path.lexists\(STOP_FILE\):\n/    if False:\n/'
-  mutate "ключ App не перевіряється" 's/    if not os.path.isfile\(os.path.join\(APP_DIR, "private-key.pem"\)\):\n        raise NoAppKey\(\)\n/    return\n/'
+  mutate "STOP-файл не дивимось" 's/    if local_stop:\n/    if False:\n/'
+  mutate "ключ App не перевіряється" 's/        raise NoAppKey\(\) from None/        return b""/'
   mutate "host файла не перевіряється" 's/if fields\["host"\] not in HOSTS or not iso_ok\(fields\["at"\]\):/if not iso_ok(fields["at"]):/'
   mutate "result без формату" 's/    if not RESULT.match\(fields\["result"\]\):\n        gh.refuse\([^\n]*\n//'
   mutate "зайві рядки дозволено" 's/        if not m or m.group\(1\) in fields:\n            gh.refuse\([^\n]*\n/        if not m:\n            continue\n/'
-  mutate "PATCH чужого серцебиття" 's/mine = \[c for c, _ in heartbeats\(sprint\) if gh.login\(c.get\("user"\)\) == APP_LOGIN\]/mine = [c for c, _ in heartbeats(sprint)]/'
+  mutate "PATCH чужого серцебиття" 's/mine = \[c for c, _ in heartbeats\(sprint, key\) if gh.login\(c.get\("user"\)\) == APP_LOGIN\]/mine = [c for c, _ in heartbeats(sprint, key)]/'
   mutate "перше серцебиття, не найновіше" 's/hb = max\(\(h for _, h in found\), key=lambda h: h\["at"\]\)/hb = found[0][1]/'
   mutate "bool як id коментаря" 's/    if type\(cid\) is int:/    if isinstance(cid, int):/'
   mutate "не-UTF-8 файл — traceback" 's/    except UnicodeDecodeError:\n        gh.refuse\("файл серцебиття не в UTF-8"\)\n/    except ValueError:\n        raise\n/'
@@ -299,6 +341,14 @@ elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
   mutate "серцебиття без ok_at" 's/    if ok_at != "—" and not iso_ok\(ok_at\):  # немає ok_at/    if ok_at is not None and ok_at != "—" and not iso_ok(ok_at):  # немає ok_at/'
   mutate "дата лише за регуляркою" 's/        datetime.datetime.strptime\(s, "%Y-%m-%dT%H:%M:%SZ"\)/        pass/'
   mutate "керівні символи у файлі" 's/    if any\(c != "\\n" and not c.isprintable\(\) for c in text\):\n        gh.refuse\([^\n]*\n/    text = text.replace("\\r", "\\n")\n/'
+  mutate "підпис App не перевіряється" 's/            if "result" not in raw or not hmac.compare_digest\(got, sign\(key, raw\)\):\n                continue\n//'
+  mutate "at з майбутнього прийнято" 's/if hb is None or hb\["at"\] > limit:/if hb is None:/'
+  mutate "serce без sig у записі" 's/        f"sig: \{sign\(key, f\)\}\\n"\n//'
+  if [[ "$(id -u)" != 0 ]]; then
+    mutate "STOP-файл: EACCES = немає" 's/    except OSError:\n        local_stop = True\n/    except OSError:\n        local_stop = False\n/'
+  else
+    say "· мутація «STOP-файл: EACCES = немає» — лише без root (root не отримує EACCES)"
+  fi
   mutate "файл-симлінк прийнято" 's/os.O_RDONLY \| os.O_NOFOLLOW \| os.O_NONBLOCK/os.O_RDONLY | os.O_NONBLOCK/'
 fi
 

@@ -153,6 +153,15 @@ assert not extra, extra
 [[ "$(cat "$ROOT/log/tokens")" == hart-inbox ]] && ok "токен карбовано на hart-inbox, не на все встановлення" ||
   bad "токен на: $(cat "$ROOT/log/tokens")"
 
+# Серцебиття пишуть лише двері кроку: текст із заголовком серцебиття — відмова (і з пробілами,
+# BOM, нульовою шириною чи іншим регістром попереду).
+for hbtext in '## Серцебиття оркестратора\nhost: T470\nat: 2999-01-01T00:00:00Z\nok_at: —\n' \
+  '  \n## Серцебиття оркестратора\n' '\xef\xbb\xbf## Серцебиття оркестратора\n' \
+  '\xe2\x80\x8b## серцебиття оркестратора\n'; do
+  printf '%b' "$hbtext" >"$ROOT/outbox/hb.md"
+  refused "comment: текст серцебиття ($(printf '%b' "$hbtext" | head -c 12 | od -An -c | tr -s ' ' | head -c 30))" comment hart-inbox 35 hb.md
+done
+rm -f "$ROOT/outbox/hb.md"
 refused "comment: файл поза outbox (../x)" comment hart-inbox 35 ../note.md
 refused "comment: абсолютний шлях поза outbox" comment hart-inbox 35 /etc/passwd
 ln -s "$ROOT/outbox/note.md" "$ROOT/outbox/link.md"
@@ -509,6 +518,8 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "Link з порожнім # прийнято" 's/if "#" in url or "%" in path/if "%" in path/'
   mutate "Link з // прийнято" 's/ or "\/\/" in path:/:/'
   mutate "stderr читача outbox не передається" 's/        refuse\("читач outbox не запустився"\)\n    relay_stderr\(r.stderr\)/        refuse("читач outbox не запустився")/'
+  mutate "comment пропускає серцебиття" 's/    if looks_like_heartbeat\(text\):\n        refuse\([^\n]*\n//'
+  mutate "серцебиття за BOM чи нульовою шириною" 's/text.lstrip\(" \\t\\r\\n" \+ _INVISIBLE\)/text.lstrip(" \\t\\r\\n")/'
   mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
   mutate "ready без перевірки нового стану" 's/    if obj\(pr_after\).get\("isDraft"\) is not want_draft:/    if False:/'
   mutate "issue з не-об\x27єктом — успіх" 's/    if not isinstance\(doc, dict\):\n        raise ApiError\("запис — не об\x27єкт"\)\n    d = doc/    d = doc if isinstance(doc, dict) else {}/'

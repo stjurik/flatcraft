@@ -334,9 +334,24 @@ def v_comment(args: list[str]) -> object:
         refuse("comment <repo> <n> <файл з outbox>")
     repo, n = arg_repo(args[0]), arg_num(args[1])
     text = read_outbox(args[2])
+    if looks_like_heartbeat(text):
+        refuse("текст виглядає як серцебиття — його пишуть лише двері кроку")
     doc = expect("POST", f"{repo_path(repo)}/issues/{n}/comments", repo, (201,), {"body": text})
     d = doc if isinstance(doc, dict) else {}
     return {"id": d.get("id"), "html_url": d.get("html_url")}
+
+
+# Невидимі символи, якими можна «сховати» заголовок від startswith: BOM, нульової ширини.
+_INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060"
+
+
+def looks_like_heartbeat(text: str) -> bool:
+    """Чи починається текст із заголовка серцебиття (після пробілів і невидимих символів, без
+    урахування регістру). Серцебиття пишуть лише двері кроку (orch-step-gh.sh); коментар від
+    App з таким заголовком — підробка (рецензія безпеки #374). Це оборона вглиб: справжність
+    серцебиття App тримає підпис у самих дверях кроку."""
+    head = text.lstrip(" \t\r\n" + _INVISIBLE)
+    return head.casefold().startswith("## серцебиття")
 
 
 def get_pr(n: str) -> dict:
