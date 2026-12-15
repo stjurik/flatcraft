@@ -112,21 +112,33 @@ def iso(t: datetime.datetime) -> str:
 
 def sig_key() -> bytes:
     """Ключ підпису серцебиття — похідний від приватного ключа App (модель його не читає)."""
+    # Тека, FIFO, порожній файл чи будь-яка помилка читання — «ключа немає» (код 3): з
+    # порожнього «ключа» вийшов би всім відомий підпис, FIFO без O_NONBLOCK завис би.
+    data = b""
     try:
-        fd = os.open(os.path.join(APP_DIR, "private-key.pem"), os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(
+            os.path.join(APP_DIR, "private-key.pem"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        )
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise NoAppKey()
+            while chunk := os.read(fd, 65536):
+                data += chunk
+        finally:
+            os.close(fd)
     except OSError:
         raise NoAppKey() from None
-    try:
-        data = b""
-        while chunk := os.read(fd, 65536):
-            data += chunk
-    finally:
-        os.close(fd)
+    if not data:
+        raise NoAppKey()
     return hashlib.sha256(b"hart-heartbeat-v1\n" + data).digest()
 
 
-def sign(key: bytes, f: dict[str, str]) -> str:
-    msg = f"host={f['host']};at={f['at']};result={f['result']};ok_at={f['ok_at']}".encode()
+def sign(key: bytes, sprint: int, f: dict[str, str]) -> str:
+    """Підпис полів, прив'язаний до запису спринту: копія тіла в інший спринт не чинна.
+    JSON — однозначний розбір, хоч би як змінилась валідація окремих полів."""
+    msg = json.dumps(
+        [sprint, f["host"], f["at"], f["result"], f["ok_at"]], ensure_ascii=False
+    ).encode()
     return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
@@ -171,6 +183,8 @@ def parse_heartbeat(body: str) -> dict | None:
         return None
     if ok_at != "—" and not iso_ok(ok_at):  # немає ok_at (None) — теж не серцебиття
         return None
+    if "result" in fields and not RESULT.match(fields["result"]):
+        return None
     return {
         "at": at,
         "ok_at": None if ok_at == "—" else ok_at,
@@ -202,7 +216,10 @@ def heartbeats(n: int, key: bytes) -> list[tuple[dict, dict]]:
         raw = hb.pop("_raw")
         if author == APP_LOGIN:
             got = raw.get("sig", "")
-            if "result" not in raw or not hmac.compare_digest(got, sign(key, raw)):
+            # Байти, не рядки: compare_digest на не-ASCII рядку кидає TypeError.
+            if "result" not in raw or not hmac.compare_digest(
+                got.encode(), sign(key, n, raw).encode()
+            ):
                 continue
         out.append((c, hb))
     return out
@@ -285,7 +302,7 @@ def v_heartbeat(args: list[str]) -> object:
     body = (
         f"{HEADER}\n\n"
         f"host: {f['host']}\nat: {f['at']}\nresult: {f['result']}\nok_at: {f['ok_at']}\n"
-        f"sig: {sign(key, f)}\n"
+        f"sig: {sign(key, sprint, f)}\n"
     )
     # Своє попереднє серцебиття (від App) оновлюємо, а не плодимо коментар щопівгодини.
     mine = [c for c, _ in heartbeats(sprint, key) if gh.login(c.get("user")) == APP_LOGIN]

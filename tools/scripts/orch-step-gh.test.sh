@@ -89,13 +89,13 @@ ISSUES="$R/issues?state=open&per_page=100"
 hb() { # hb <host> <at> [ok_at] — текст коментаря-серцебиття
   printf '## Серцебиття оркестратора\\n\\nhost: %s\\nat: %s\\nresult: ok\\nok_at: %s\\n' "$1" "$2" "${3:-—}"
 }
-sigof() { # sigof <host> <at> <result> <ok_at> — підпис, як його рахують двері
+sigof() { # sigof <host> <at> <result> <ok_at> — підпис, як його рахують двері (спринт ${SPRINT:-5})
   python3 -I -c '
-import hashlib, hmac, sys
+import hashlib, hmac, json, sys
 k = hashlib.sha256(b"hart-heartbeat-v1\n" + open(sys.argv[1], "rb").read()).digest()
-h, a, r, o = sys.argv[2:6]
-print(hmac.new(k, f"host={h};at={a};result={r};ok_at={o}".encode(), hashlib.sha256).hexdigest())
-' "$ROOT/app/private-key.pem" "$@"
+n = int(sys.argv[2]); h, a, r, o = sys.argv[3:7]
+print(hmac.new(k, json.dumps([n, h, a, r, o], ensure_ascii=False).encode(), hashlib.sha256).hexdigest())
+' "$ROOT/app/private-key.pem" "${SPRINT:-5}" "$@"
 }
 hbapp() { # hbapp <host> <at> [ok_at] — серцебиття App з чинним підписом
   printf '## Серцебиття оркестратора\\n\\nhost: %s\\nat: %s\\nresult: ok\\nok_at: %s\\nsig: %s\\n' \
@@ -158,6 +158,36 @@ import json,sys
 w=[json.loads(l) for l in open(sys.argv[1]) if json.loads(l)["method"]!="GET"]
 assert len(w)==1 and w[0]["url"].endswith("/issues/comments/2"), w
 ' "$ROOT/log/calls.jsonl" && ok "heartbeat: PATCH лише свого підписаного, не підробленого (id 8, 9)" || bad "PATCH підробки: rc=$rc"
+
+# Межа «з майбутнього» — рівно 5 хв (зараз = 2026-12-14T00:00:00Z); підпис іншого спринту,
+# не-ASCII `sig`, result поза форматом у людини — не серцебиття (без traceback).
+fix GET "$C5" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z)\"},{\"id\":12,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-14T00:04:00Z)\"},{\"id\":13,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-14T00:06:00Z)\"}]"
+run state
+((rc == 0)) && grep -q '"at": "2026-12-14T00:04:00Z"' "$ROOT/out" && ok "state: at = зараз+4 хв прийнято, +6 хв — ні (межа 5 хв)" ||
+  bad "межа 5 хв: rc=$rc $(cat "$ROOT/out")"
+fix GET "$C5" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z)\"},{\"id\":14,\"user\":$APP,\"body\":\"$(SPRINT=6 hbapp A8 2026-12-13T00:00:00Z)\"},{\"id\":15,\"user\":$APP,\"body\":\"## Серцебиття оркестратора\\nhost: A8\\nat: 2026-12-13T01:00:00Z\\nresult: ok\\nok_at: —\\nsig: ключ\\n\"},{\"id\":16,\"user\":$YU,\"body\":\"## Серцебиття оркестратора\\nhost: T470\\nat: 2026-12-13T02:00:00Z\\nresult: OK;x\\nok_at: —\\n\"}]"
+run state
+((rc == 0)) && out_is '{"stop":false,"sprint":5,"heartbeat":{"at":"2026-12-10T12:00:00Z","ok_at":null,"host":"A8"}}' &&
+  ! grep -q Traceback "$ROOT/err" &&
+  ok "state: підпис іншого спринту, sig «ключ» (не-ASCII), result «OK;x» — відкинуто без traceback" ||
+  bad "sig/спринт/result: rc=$rc $(cat "$ROOT/out" "$ROOT/err" | head -c 400)"
+[[ ! -e "$LX/__pycache__" ]] && ok "у libexec не з'явилось __pycache__ (dont_write_bytecode)" || bad "__pycache__ у libexec"
+
+# Ключ App — тека, порожній файл, FIFO → 3 (не traceback, не зависання, не відомий підпис).
+for kind in dir empty fifo; do
+  rm -rf "$ROOT/badkey" && mkdir -p "$ROOT/badkey"
+  case $kind in
+    dir) mkdir "$ROOT/badkey/private-key.pem" ;;
+    empty) : >"$ROOT/badkey/private-key.pem" ;;
+    fifo) mkfifo "$ROOT/badkey/private-key.pem" ;;
+  esac
+  rm -f "$ROOT/log/"*
+  rc=0
+  env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" ORCH_APP_DIR="$ROOT/badkey" \
+    ORCH_STOP_FILE="$ROOT/STOP" ORCH_NOW=2026-12-14T00:00:00Z STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" \
+    timeout 20 "$LX/orch-step-gh.sh" state >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+  ((rc == 3)) && [[ "$(calls)" == 0 ]] && ok "ключ App — $kind → 3 без запиту" || bad "ключ $kind: rc=$rc $(head -c 300 "$ROOT/err")"
+done
 
 # Збій карбування токена — 1, curl не викликано.
 cp "$LX/gh-app-token.sh" "$ROOT/tok.bak"
@@ -341,15 +371,21 @@ elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
   mutate "серцебиття без ok_at" 's/    if ok_at != "—" and not iso_ok\(ok_at\):  # немає ok_at/    if ok_at is not None and ok_at != "—" and not iso_ok(ok_at):  # немає ok_at/'
   mutate "дата лише за регуляркою" 's/        datetime.datetime.strptime\(s, "%Y-%m-%dT%H:%M:%SZ"\)/        pass/'
   mutate "керівні символи у файлі" 's/    if any\(c != "\\n" and not c.isprintable\(\) for c in text\):\n        gh.refuse\([^\n]*\n/    text = text.replace("\\r", "\\n")\n/'
-  mutate "підпис App не перевіряється" 's/            if "result" not in raw or not hmac.compare_digest\(got, sign\(key, raw\)\):\n                continue\n//'
+  mutate "підпис App не перевіряється" 's/            if "result" not in raw or not hmac.compare_digest\(\n.*?\n            \):\n                continue\n//s'
   mutate "at з майбутнього прийнято" 's/if hb is None or hb\["at"\] > limit:/if hb is None:/'
-  mutate "serce без sig у записі" 's/        f"sig: \{sign\(key, f\)\}\\n"\n//'
+  mutate "серцебиття без sig у записі" 's/        f"sig: \{sign\(key, sprint, f\)\}\\n"\n//'
   if [[ "$(id -u)" != 0 ]]; then
     mutate "STOP-файл: EACCES = немає" 's/    except OSError:\n        local_stop = True\n/    except OSError:\n        local_stop = False\n/'
   else
     say "· мутація «STOP-файл: EACCES = немає» — лише без root (root не отримує EACCES)"
   fi
-  mutate "файл-симлінк прийнято" 's/os.O_RDONLY \| os.O_NOFOLLOW \| os.O_NONBLOCK/os.O_RDONLY | os.O_NONBLOCK/'
+  mutate "межа майбутнього 10 хв" 's/FUTURE_SLACK = datetime.timedelta\(minutes=5\)/FUTURE_SLACK = datetime.timedelta(minutes=10)/'
+  mutate "підпис без спринту" 's/        \[sprint, f\["host"\]/        [f["host"]/'
+  mutate "compare_digest на рядках" 's/                got.encode\(\), sign\(key, n, raw\).encode\(\)/                got, sign(key, n, raw)/'
+  mutate "result людини без формату" 's/    if "result" in fields and not RESULT.match\(fields\["result"\]\):\n        return None\n//'
+  mutate "__pycache__ у libexec" 's/    sys.dont_write_bytecode = True[^\n]*\n//'
+  mutate "порожній ключ App" 's/    if not data:\n        raise NoAppKey\(\)\n//'
+  mutate "файл-симлінк прийнято" 's/fd = os.open\(path, os.O_RDONLY \| os.O_NOFOLLOW \| os.O_NONBLOCK\)/fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)/'
 fi
 
 if ((fail)); then

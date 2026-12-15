@@ -49,6 +49,7 @@ import pwd
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.parse
 
 OWNER = "stjurik"
@@ -350,8 +351,15 @@ def looks_like_heartbeat(text: str) -> bool:
     урахування регістру). Серцебиття пишуть лише двері кроку (orch-step-gh.sh); коментар від
     App з таким заголовком — підробка (рецензія безпеки #374). Це оборона вглиб: справжність
     серцебиття App тримає підпис у самих дверях кроку."""
-    head = text.lstrip(" \t\r\n" + _INVISIBLE)
-    return head.casefold().startswith("## серцебиття")
+    i = 0
+    # Усі пробільні (\v, \f, NBSP, \u2028, \u3000 …) і всі керівні/форматні (Cc, Cf — BOM,
+    # нульова ширина): GitHub міг би обрізати частину з них, і тоді першим рядком став би HEADER.
+    while i < len(text) and (
+        text[i].isspace() or text[i] in _INVISIBLE or unicodedata.category(text[i]) in ("Cc", "Cf")
+    ):
+        i += 1
+    head = unicodedata.normalize("NFKC", text[i : i + 64]).casefold()
+    return head.startswith("## серцебиття")
 
 
 def get_pr(n: str) -> dict:

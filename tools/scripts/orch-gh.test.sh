@@ -157,7 +157,9 @@ assert not extra, extra
 # BOM, нульовою шириною чи іншим регістром попереду).
 for hbtext in '## Серцебиття оркестратора\nhost: T470\nat: 2999-01-01T00:00:00Z\nok_at: —\n' \
   '  \n## Серцебиття оркестратора\n' '\xef\xbb\xbf## Серцебиття оркестратора\n' \
-  '\xe2\x80\x8b## серцебиття оркестратора\n'; do
+  '\xe2\x80\x8b## серцебиття оркестратора\n' '\v\f## Серцебиття оркестратора\n' \
+  '\xc2\xa0\xe2\x80\xa8## Серцебиття оркестратора\n' '\x01## Серцебиття оркестратора\n' \
+  '\xef\xbc\x83\xef\xbc\x83 Серцебиття оркестратора\n'; do
   printf '%b' "$hbtext" >"$ROOT/outbox/hb.md"
   refused "comment: текст серцебиття ($(printf '%b' "$hbtext" | head -c 12 | od -An -c | tr -s ' ' | head -c 30))" comment hart-inbox 35 hb.md
 done
@@ -519,7 +521,8 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "Link з // прийнято" 's/ or "\/\/" in path:/:/'
   mutate "stderr читача outbox не передається" 's/        refuse\("читач outbox не запустився"\)\n    relay_stderr\(r.stderr\)/        refuse("читач outbox не запустився")/'
   mutate "comment пропускає серцебиття" 's/    if looks_like_heartbeat\(text\):\n        refuse\([^\n]*\n//'
-  mutate "серцебиття за BOM чи нульовою шириною" 's/text.lstrip\(" \\t\\r\\n" \+ _INVISIBLE\)/text.lstrip(" \\t\\r\\n")/'
+  mutate "серцебиття за керівним символом" 's/ or unicodedata.category\(text\[i\]\) in \("Cc", "Cf"\)//'
+  mutate "серцебиття без NFKC" 's/head = unicodedata.normalize\("NFKC", text\[i : i \+ 64\]\).casefold\(\)/head = text[i : i + 64].casefold()/'
   mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
   mutate "ready без перевірки нового стану" 's/    if obj\(pr_after\).get\("isDraft"\) is not want_draft:/    if False:/'
   mutate "issue з не-об\x27єктом — успіх" 's/    if not isinstance\(doc, dict\):\n        raise ApiError\("запис — не об\x27єкт"\)\n    d = doc/    d = doc if isinstance(doc, dict) else {}/'
