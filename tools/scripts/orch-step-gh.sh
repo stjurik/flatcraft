@@ -61,9 +61,6 @@ STOP_FILE = seam("ORCH_STOP_FILE", os.path.join(HOME, "STOP"))
 
 REPO = "hart-inbox"
 HEADER = "## Серцебиття оркестратора"
-# Логін App у коментарях. Справжню назву App ще не створено (hart-inbox #30, розділ A):
-# коли буде — звірити й, за потреби, виправити тут (НЕ ПЕРЕВІРЕНО).
-APP_LOGIN = "hart-orchestrator[bot]"
 HUMAN_LOGIN = "stjurik"
 HOSTS = ("A8", "T470")
 RESULT = re.compile(r"[a-z][a-z_]{0,19}\Z")
@@ -208,13 +205,13 @@ def heartbeats(n: int, key: bytes) -> list[tuple[dict, dict]]:
         if not isinstance(c, dict):
             continue
         author = gh.login(c.get("user"))
-        if author not in (APP_LOGIN, HUMAN_LOGIN):
+        if author not in (gh.APP_LOGIN, HUMAN_LOGIN):
             continue
         hb = parse_heartbeat(str(c.get("body") or ""))
         if hb is None or hb["at"] > limit:
             continue
         raw = hb.pop("_raw")
-        if author == APP_LOGIN:
+        if author == gh.APP_LOGIN:
             got = raw.get("sig", "")
             # Байти, не рядки: compare_digest на не-ASCII рядку кидає TypeError.
             if "result" not in raw or not hmac.compare_digest(
@@ -305,7 +302,7 @@ def v_heartbeat(args: list[str]) -> object:
         f"sig: {sign(key, sprint, f)}\n"
     )
     # Своє попереднє серцебиття (від App) оновлюємо, а не плодимо коментар щопівгодини.
-    mine = [c for c, _ in heartbeats(sprint, key) if gh.login(c.get("user")) == APP_LOGIN]
+    mine = [c for c, _ in heartbeats(sprint, key) if gh.login(c.get("user")) == gh.APP_LOGIN]
     cid = mine[-1].get("id") if mine else None
     if type(cid) is int:  # bool чи рядок — не id: створюємо новий, а не PATCH навмання
         gh.expect("PATCH", f"{gh.repo_path(REPO)}/issues/comments/{cid}", REPO, (200,), {"body": body})
