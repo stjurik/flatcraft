@@ -93,7 +93,8 @@ run() { # run <аргументи дверей>; stdout → out, stderr → err,
   rm -f "$ROOT/log/"*
   rc=0
   env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
-    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" ORCH_GIT_TMP="$ROOT/gittmp" \
+    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" ORCH_GIT_TMP="${GIT_TMP:-$ROOT/gittmp}" \
+    ${ORCH_GIT_BIN:+ORCH_GIT_BIN="$ORCH_GIT_BIN"} ${ORCH_GIT_TIMEOUT:+ORCH_GIT_TIMEOUT="$ORCH_GIT_TIMEOUT"} \
     ${ORCH_GIT_URL:+ORCH_GIT_URL="$ORCH_GIT_URL"} \
     "$LX/orch-gh.sh" "$@" >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
 }
@@ -538,13 +539,17 @@ ORIGIN_URL="file://$ROOT/origin.git"
 RS=$R/flatcraft
 fix GET "$RS/branches/main" 200 "" "{\"commit\":{\"sha\":\"$MAIN2\"}}"
 okstatus() { fix GET "$RS/commits/$1/statuses?per_page=100" 200 "" "[{\"context\":\"review\",\"state\":\"success\",\"creator\":{\"login\":\"hart-orchestrator[bot]\"}}]"; }
-pr_head() { fix GET "$RS/pulls/$1" 200 "" "{\"number\":$1,\"draft\":false,\"head\":{\"sha\":\"$2\"}}"; }
+pr_head() { # pr_head <n> <sha> [state] [base]
+  fix GET "$RS/pulls/$1" 200 "" "{\"number\":$1,\"draft\":false,\"state\":\"${3:-open}\",\"base\":{\"ref\":\"${4:-main}\"},\"head\":{\"sha\":\"$2\"}}"
+}
+nostatus() { fix GET "$RS/commits/$1/statuses?per_page=100" 200 "" '[]'; }
 okstatus "$REV"
 okstatus "$CSIDE"
 okstatus "$MAIN"
 i=20
 for c in "$MERGE" "$MANUAL" "$CONF" "$SINGLE" "$NOTMAIN" "$SWAP" "$MARKERS" "$WRONGP"; do
   pr_head "$i" "$c"
+  nostatus "$c"
   fix POST "$RS/statuses/$c" 201 "" '{"state":"success"}'
   i=$((i + 1))
 done
@@ -581,6 +586,34 @@ okstatus "$REV"
 fix GET "$RS/branches/main" 200 "" "{\"commit\":{\"sha\":\"$MAIN\"}}"
 unmet "main з git не збігається з API" review-status 20 "$MERGE" --after-update "$REV"
 fix GET "$RS/branches/main" 200 "" "{\"commit\":{\"sha\":\"$MAIN2\"}}"
+# Рецензованого статусу на R немає зовсім → 4.
+nostatus "$REV"
+unmet "на рецензованому коміті немає жодного review" review-status 20 "$MERGE" --after-update "$REV"
+okstatus "$REV"
+# Голова з API ≠ refs/pull/<n>/head з git (PR оновили між запитами) → 4.
+git -C "$ROOT/origin.git" update-ref refs/pull/28/head "$MANUAL"
+pr_head 28 "$MERGE"
+unmet "refs/pull з git ≠ голова з API" review-status 28 "$MERGE" --after-update "$REV"
+# PR закритий / база не main → 4.
+pr_head 29 "$MERGE" closed
+unmet "PR закритий" review-status 29 "$MERGE" --after-update "$REV"
+pr_head 29 "$MERGE" open release
+unmet "база PR — не main" review-status 29 "$MERGE" --after-update "$REV"
+# На голові вже review = failure (людина чи рецензент) — не перекривати.
+fix GET "$RS/commits/$MERGE/statuses?per_page=100" 200 "" "[{\"context\":\"review\",\"state\":\"failure\",\"creator\":{\"login\":\"stjurik\"}}]"
+unmet "на голові review = failure — не перекривається" review-status 20 "$MERGE" --after-update "$REV"
+nostatus "$MERGE"
+# git завис → ApiError за тайм-аутом; тека тимчасових репозиторіїв — симлінк чи 0755 → відмова.
+printf '#!/bin/bash\nsleep 30\n' >"$ROOT/slowgit" && chmod 755 "$ROOT/slowgit"
+ORCH_GIT_BIN=$ROOT/slowgit ORCH_GIT_TIMEOUT=1 ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
+((rc == 1)) && grep -q 'не вклався' "$ROOT/err" && not_posted && ok "git завис → 1 за тайм-аутом, статус не поставлено" ||
+  bad "тайм-аут git: rc=$rc $(cat "$ROOT/err")"
+mkdir -m 700 "$ROOT/realtmp" && ln -s "$ROOT/realtmp" "$ROOT/linktmp"
+GIT_TMP=$ROOT/linktmp ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
+((rc == 1)) && not_posted && ok "тека тимчасових репозиторіїв — симлінк → 1" || bad "симлінк tmp: rc=$rc"
+mkdir -m 755 "$ROOT/opentmp"
+GIT_TMP=$ROOT/opentmp ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
+((rc == 1)) && not_posted && ok "тека тимчасових репозиторіїв 0755 → 1" || bad "0755 tmp: rc=$rc"
 pr_head 30 "$REV"
 fix POST "$RS/statuses/$REV" 201 "" '{"state":"success"}'
 run review-status 30 "$REV"
@@ -638,6 +671,12 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "review: статус не від App дозволено" 's/ or login\(st.get\("creator"\)\) != APP_LOGIN:/:/'
   mutate "review: будь-який success, не останній" 's/        if isinstance\(st, dict\) and st.get\("context"\) == REVIEW_CONTEXT:\n            return st/        if isinstance(st, dict) and st.get("context") == REVIEW_CONTEXT and st.get("state") == "success":\n            return st/'
   mutate "review: main з git не звіряється з API" 's/ or rev\(gdir, "refs\/orch\/main"\) != main_sha:/:/'
+  mutate "review: refs/pull не звіряється з API" 's/        if rev\(gdir, "refs\/orch\/pr"\) != sha or /        if /'
+  mutate "review: немає статусу на R — не відмова" 's/    if not st or st.get\("state"\) != "success"/    if st and st.get("state") != "success"/'
+  mutate "review: закритий PR чи інша база" 's/    if pr.get\("state"\) != "open" or obj\(pr.get\("base"\)\).get\("ref"\) != "main":\n        raise Unmet\([^\n]*\n//'
+  mutate "review: failure на голові перекривається" 's/    if cur is not None and cur.get\("state"\) != "success":\n        raise Unmet\([^\n]*\n//'
+  mutate "review: git без тайм-ауту" 's/, timeout=GIT_TIMEOUT\n/\n/'
+  mutate "review: тека tmp без перевірки" 's/    if stat.S_ISLNK\(st.st_mode\) or not stat.S_ISDIR\(st.st_mode\) or st.st_uid != os.geteuid\(\) or st.st_mode & 0o077:\n        raise ApiError\([^\n]*\n//'
   mutate "review: тимчасовий репозиторій не прибирається" 's/        shutil.rmtree\(tmp, ignore_errors=True\)/        pass/'
   mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
   mutate "ready без перевірки нового стану" 's/    if obj\(pr_after\).get\("isDraft"\) is not want_draft:/    if False:/'

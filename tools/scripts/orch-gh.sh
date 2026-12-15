@@ -23,7 +23,9 @@
   orch-gh.sh review-status <n> <sha> [--after-update <sha-рецензованої>]
 
 `review-status` ставить статус `review` = success на голові PR `n` (ADR-044 п.6, Hydrogen
-п.7). Без `--after-update` — після рецензії саме цієї голови. З `--after-update R` — лише для
+п.7). Це СИГНАЛ оркестратора, не шлюз безпеки: без `--after-update` двері не знають, чи
+рецензія справді була (модель кличе їх сама); шлюз — Approve code owner. Чужий review ≠
+success на голові двері не перекривають; PR має бути відкритим з базою main. Без `--after-update` — після рецензії саме цієї голови. З `--after-update R` — лише для
 злиття `main` у PR без ручних змін: останній статус `review` на R — success від App; `sha` —
 merge-коміт з батьками (R, M); M — предок `main`; `git merge-tree --write-tree R M` чисте і
 його дерево = дерево `sha`. Об'єкти git — свіжим `fetch` у тимчасовий голий репозиторій (не
@@ -53,6 +55,7 @@ merge-коміт з батьками (R, M); M — предок `main`; `git mer
 import json
 import os
 import shutil
+import stat
 import tempfile
 import pwd
 import re
@@ -87,6 +90,8 @@ def seam(name: str, default: str) -> str:
 
 LIBEXEC = seam("ORCH_LIBEXEC", "/usr/local/libexec/a8-orch")
 CURL = seam("ORCH_CURL", "/usr/bin/curl")
+GIT_BIN = seam("ORCH_GIT_BIN", "/usr/bin/git")
+GIT_TIMEOUT = int(seam("ORCH_GIT_TIMEOUT", "300"))
 HOME = pwd.getpwuid(os.geteuid()).pw_dir
 CLEAN_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": HOME}
 if SEAMS:
@@ -539,10 +544,16 @@ def git(gdir: str, *args: str, check: bool = True) -> subprocess.CompletedProces
         "PATH": "/usr/bin:/bin", "LANG": "C", "HOME": "/nonexistent",
         "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
     }  # fmt: skip
-    cmd = ["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
-           "-c", "credential.helper=", *proto, "--git-dir", gdir, *args]  # fmt: skip
+    # fsckObjects: отримані об'єкти перевіряються на цілісність; gc.auto=0 — без фонового gc.
+    cmd = [GIT_BIN, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+           "-c", "credential.helper=", "-c", "fetch.fsckObjects=true", "-c", "gc.auto=0",
+           *proto, "--git-dir", gdir, *args]  # fmt: skip
     try:
-        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, env=env, check=False)
+        r = subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, env=env, check=False, timeout=GIT_TIMEOUT
+        )
+    except subprocess.TimeoutExpired:
+        raise ApiError(f"git {args[0]} не вклався в {GIT_TIMEOUT} с") from None
     except OSError:
         raise ApiError("git не запустився") from None
     if check and r.returncode != 0:
@@ -581,6 +592,9 @@ def check_merge_update(n: str, sha: str, reviewed: str) -> None:
     # перераховує хеш об'єкта при читанні, тож підмінений файл об'єкта обдурив би merge-tree.
     base = seam("ORCH_GIT_TMP", os.path.join(HOME, ".cache", "orch-gh-git"))
     os.makedirs(base, mode=0o700, exist_ok=True)
+    st = os.lstat(base)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        raise ApiError("тека тимчасових репозиторіїв — симлінк, чужа чи відкрита групі/іншим")
     tmp = tempfile.mkdtemp(prefix="run.", dir=base)
     try:
         gdir = os.path.join(tmp, "objects.git")
@@ -623,9 +637,16 @@ def v_review_status(args: list[str]) -> object:
     sha = args[1]
     if not SHA.match(sha) or (reviewed is not None and not SHA.match(reviewed)):
         refuse("sha — лише 40 hex")
-    head = str(obj(get_pr(n).get("head")).get("sha", ""))
+    pr = get_pr(n)
+    if pr.get("state") != "open" or obj(pr.get("base")).get("ref") != "main":
+        raise Unmet("PR не відкритий чи база — не main")
+    head = str(obj(pr.get("head")).get("sha", ""))
     if head != sha:
         raise Unmet("sha — не поточна голова PR")
+    # Рішення людини чи рецензента на цій голові (failure/error) не перекриваємо своїм success.
+    cur = last_review_status(sha)
+    if cur is not None and cur.get("state") != "success":
+        raise Unmet("на голові вже стоїть review ≠ success — не перекриваю")
     if reviewed is not None:
         check_merge_update(n, sha, reviewed)
     desc = "рецензію розібрано" if reviewed is None else "злиття main без ручних змін"
