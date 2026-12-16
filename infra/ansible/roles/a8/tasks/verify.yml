@@ -841,7 +841,9 @@
     that:
       - item.stat.exists
       - not item.stat.islnk
-      - item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg
+      # Дужки обов'язкові: Ansible загортає умову в `{% if … %}`, а там Jinja не приймає
+      # вбудований `x if y else z` без дужок (інваріант 23 check-ansible-a8).
+      - (item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg)
       - item.stat.pw_name == item.item.owner
       - item.stat.gr_name == item.item.group
       - item.stat.mode == item.item.mode
