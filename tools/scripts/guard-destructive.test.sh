@@ -436,6 +436,13 @@ done <<'EOF'
 пропуск|ls tools/scripts | xargs grep -l orch-gh.sh
 блок|git commit -m "див. /usr/local/libexec/a8-orch/orch-gh.sh"
 блок|bash -n tools/scripts/orch-queue.sh
+блок|D=/usr/local/libexec; $D/a8-orch/orch-gh.sh pr 1
+блок|X=.; $X/orch-gh.sh pr 1
+блок|cd /usr/local/libexec && cat a8-orch/settings.a8.json
+блок|cat /usr/local/libexec/*/*
+блок|find tools -name orch-gh.sh -exec bash {} \;
+блок|find tools -name orch-gh.sh -exec {} \;
+пропуск|grep -rn local docs/x.md
 EOF
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\nrm -f x'
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\\\n && true'
@@ -533,7 +540,7 @@ mutant 'git switch --discard-changes — пропуск (Sonnet #218, 7)' $'    
 mutant 'reflog expire — не спільний стан (Sonnet #218, 7)' '        what, shared = f"git reflog {rest[0]}", True' '        pass'
 mutant 'xargs --max-procs без значення (Sonnet #218, 8)' '                "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}' '                "--max-args", "--max-chars", "--process-slot-var"}'
 mutant 'обгортки без опцій (Sonnet #218, 9)' '            i = skip_opts(tokens, i + 1, WRAPPERS[base])' '            i += 1'
-mutant 'find -exec <не rm> — пропуск (Sonnet #218, 10)' '            segment([t for t in cmd if t != "{}"], base, depth)' '            pass'
+mutant 'find -exec <не rm> — пропуск (Sonnet #218, 10)' '            segment([door if t == "{}" else t for t in cmd if t != "{}" or door], base, depth)' '            pass'
 mutant 'export GIT_DIR не відстежується (Sonnet #218, 11)' $'            if eq and k in ("GIT_DIR", "GIT_WORK_TREE"):\n                SHELL_ENV[k] = v' $'            if False:\n                SHELL_ENV[k] = v'
 mutant 'ln/mv у тій самій команді — без сліду (Sonnet #218, 12)' $'    if prog in ("ln", "mv"):\n        TAINT.extend(' $'    if False:\n        TAINT.extend('
 mutant 'оболонка зі stdin — пропуск (Sonnet #218, 13)' '            undefined(f"{prog} читає команду з stdin", [], cwds)' '            pass'
@@ -567,11 +574,14 @@ mutant '\\+перенос і після парного \\ (#351, п.11)' 'CONT =
 mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
 mutant 'двері: сирий шлях libexec не тригер (S3b′-3)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS:'
 mutant 'двері: лапки не знято перед тригером (#377, C)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):'
-mutant 'двері: тригер — лише повний шлях (#377, C)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")' 'LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))'
-mutant 'двері: тригер — будь-яка згадка слова (дельта #377, п. 1)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")' 'LIBEXEC_RAW = re.compile(r"libexec|a8-orch")'
+mutant 'двері: тригер — лише повний шлях (#377, C)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))'
+mutant 'двері: тригер — будь-яка згадка слова (дельта #377, п. 1)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(r"libexec|a8-orch")'
+mutant 'двері: тригер без гілки local/libexec (раунд 3, п. 1)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")'
+mutant 'двері: ім'"'"'я дверей у небуквальній команді не тригер (раунд 3, п. 1)' $'    if prog in DOOR_NAMES:\n        DOORS.append(True)  # і' $'    if False:\n        DOORS.append(True)  # і'
+mutant 'двері: find -exec {} без підстановки дверей (раунд 3, п. 2)' 'segment([door if t == "{}" else t for t in cmd if t != "{}" or door], base, depth)' 'segment([t for t in cmd if t != "{}"], base, depth)'
 mutant 'двері: find і xargs знову виконавці (дельта #377, п. 8)' 'DOOR_RUNNERS = {"source", "."}' 'DOOR_RUNNERS = {"source", ".", "xargs", "find"}'
 mutant 'a8-ctl: strip() зрізає юнікодні пробіли (дельта #377, п. 6)' '    c = cmd.strip(" \t\n")' '    c = cmd.strip()'
-mutant 'двері: виконання не відстежується (S3b′-3)' '        DOORS.append(True)' '        pass'
+mutant 'двері: виконання не відстежується (S3b′-3)' $'for a in args)\n    ):\n        DOORS.append(True)' $'for a in args)\n    ):\n        pass'
 mutant 'двері: збіг з початку, не цілим рядком (S3b′-3)' '        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):' '        if not DOOR_FORM.match(cmd.strip(" \t\n")):'
 mutant 'двері: strip() зрізає юнікодні пробіли (#377, E)' '        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):' '        if not DOOR_FORM.fullmatch(cmd.strip()):'
 mutant 'двері: $ і лапки в аргументах (S3b′-3)' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"' 'DOOR_ARG = r"[^\s;&|<>]+"'

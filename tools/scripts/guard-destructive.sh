@@ -147,8 +147,8 @@ A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.j
 
 # Двері оркестратора на A8 (S3b′-3; ADR-044 п.5, умова 1). Двері з секретами йдуть поза
 # пісочницею, а allow `Bash(<двері> *)` бачить лише початок рядка: дописане `&& …`, `$(…)`,
-# перенаправлення чи `ЗМІННА=…` попереду виконалось би теж поза пісочницею. Тому рядок, що
-# згадує libexec (сирий тригер), чи будь-яка команда, що виконує двері (розбір: програма або
+# перенаправлення чи `ЗМІННА=…` попереду виконалось би теж поза пісочницею. Тому рядок зі
+# шляхом libexec (сирий тригер, нижче), чи будь-яка команда, що виконує двері (розбір: програма або
 # скрипт оболонки/python з такою назвою), проходить лише цілою формою: весь рядок — один
 # виклик дверей за абсолютним шляхом, аргументи через одинарний пробіл і без символів, які
 # bash розкрив би чи інтерпретував поза пісочницею. Двері кроку, карбування токена й читач
@@ -163,9 +163,10 @@ A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.j
 # (рецензія дельти #377, п. 1): allow і excludedCommands звіряють початок рядка, а рядок, що
 # починається з дверей libexec, цей шлях містить буквально. Тексти зі шляхом — через файл.
 # Тригер ловить лише буквальний запис; розкриття оболонки він не відтворює — межа тут
-# пісочниця (умова 3) і проба S3f, не цей вираз.
+# пісочниця (умова 3) і проба S3f, не цей вираз. Друга гілка — сам `…/local/libexec`:
+# `D=/usr/local/libexec; $D/a8-orch/…` і `cd /usr/local/libexec && …` (раунд 3, п. 1).
 LIBEXEC = "/usr/local/libexec/a8-orch"
-LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")
+LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")
 DOOR_NAMES = {"orch-gh.sh", "orch-queue.sh", "orch-step-gh.sh", "gh-app-token.sh", "orch-outbox-read.py"}
 # Програми, що виконують скрипт з аргументу (рецензія #377, п. D): оболонки, python, а ще
 # `source`/`.`. Обгортки (`exec`, `command`, `env`) знімає unwrap, `xargs` і `find -exec`
@@ -649,7 +650,9 @@ def find_check(args, cwds, depth):
         elif cmd:
             # -exec — у теці виклику find; -execdir — у теці кожного знайденого файла.
             base = cwds if a in ("-exec", "-ok") else [r for s in (starts or ["."]) for r in chdir(cwds, s)]
-            segment([t for t in cmd if t != "{}"], base, depth)
+            # `{}` — знайдений файл; якщо шукають двері, `-exec bash {}` їх виконує (раунд 3, п. 2).
+            door = next((t for t in args if os.path.basename(t) in DOOR_NAMES), None)
+            segment([door if t == "{}" else t for t in cmd if t != "{}" or door], base, depth)
 
 
 XARGS_VALUED = {"-I", "-n", "-L", "-P", "-d", "-a", "-E", "-s", "--arg-file", "--delimiter",
@@ -731,6 +734,8 @@ def segment(tokens, cwds, depth):
     if not tokens:
         return None
     prog, args = os.path.basename(tokens[0]), tokens[1:]
+    if prog in DOOR_NAMES:
+        DOORS.append(True)  # і `$D/orch-gh.sh`: ім'я видно без розкриття (раунд 3, п. 1)
     if not literal(tokens[0]):
         undefined(f"команда «{tokens[0]}»", args, cwds)
         return None

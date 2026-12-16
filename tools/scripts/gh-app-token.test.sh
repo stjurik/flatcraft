@@ -394,6 +394,14 @@ rc=0
 shebang "BASH_FUNC_openssl%%=() { touch $ROOT/sh-ran; command openssl \"\$@\"; }" || rc=$?
 ((rc == 0)) && [[ ! -e "$ROOT/sh-ran" ]] && ok "BASH_FUNC_openssl — функцію не імпортовано" ||
   bad "BASH_FUNC_*: rc=$rc, виконано: $([[ -e "$ROOT/sh-ran" ]] && echo так || echo ні)"
+# Негативний контроль (раунд 3, п. 3): `bash <файл>` обходить шебанг `-p` — і ті самі змінні
+# діють. Без цього «ефекту немає» вище могло б означати лише, що тест нічого не міряє.
+rm -f "$ROOT/sh-ran"
+run SHELLOPTS=xtrace -- flatcraft || true
+[[ -s "$ROOT/err" ]] && ok "контроль: без -p SHELLOPTS=xtrace трасує в stderr" || bad "контроль SHELLOPTS: трасування немає"
+run "BASH_FUNC_openssl%%=() { touch $ROOT/sh-ran; command openssl \"\$@\"; }" -- flatcraft || true
+[[ -e "$ROOT/sh-ran" ]] && ok "контроль: без -p BASH_FUNC_openssl імпортовано" || bad "контроль BASH_FUNC: функцію не виконано"
+rm -f "$ROOT/sh-ran"
 
 # Термінал: токен у термінал не друкується.
 rm -rf "$LOG"
