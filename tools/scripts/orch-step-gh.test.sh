@@ -354,7 +354,7 @@ elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
   }
   mutate "перший спринт замість єдиного" 's/if len\(found\) == 1 and/if len(found) >= 1 and/'
   mutate "STOP лише на записі спринту" 's/stop = any\("stop" in labels\(i\) for i in issues\)/stop = False/'
-  mutate "серцебиття від будь-кого" 's/ not in \(APP_LOGIN, HUMAN_LOGIN\):/ is None:/'
+  mutate "серцебиття від будь-кого" 's/ not in \(gh.APP_LOGIN, HUMAN_LOGIN\):/ is None:/'
   mutate "host не перевіряється при читанні" 's/    if host not in HOSTS or not iso_ok\(at\):/    if not iso_ok(at):/'
   mutate "останнє за створенням, не за at" 's/hb = max\(\(h for _, h in found\), key=lambda h: h\["at"\]\)/hb = found[-1][1]/'
   mutate "STOP-файл не дивимось" 's/    if local_stop:\n/    if False:\n/'
@@ -362,7 +362,7 @@ elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
   mutate "host файла не перевіряється" 's/if fields\["host"\] not in HOSTS or not iso_ok\(fields\["at"\]\):/if not iso_ok(fields["at"]):/'
   mutate "result без формату" 's/    if not RESULT.match\(fields\["result"\]\):\n        gh.refuse\([^\n]*\n//'
   mutate "зайві рядки дозволено" 's/        if not m or m.group\(1\) in fields:\n            gh.refuse\([^\n]*\n/        if not m:\n            continue\n/'
-  mutate "PATCH чужого серцебиття" 's/mine = \[c for c, _ in heartbeats\(sprint, key\) if gh.login\(c.get\("user"\)\) == APP_LOGIN\]/mine = [c for c, _ in heartbeats(sprint, key)]/'
+  mutate "PATCH чужого серцебиття" 's/mine = \[c for c, _ in heartbeats\(sprint, key\) if gh.login\(c.get\("user"\)\) == gh.APP_LOGIN\]/mine = [c for c, _ in heartbeats(sprint, key)]/'
   mutate "перше серцебиття, не найновіше" 's/hb = max\(\(h for _, h in found\), key=lambda h: h\["at"\]\)/hb = found[0][1]/'
   mutate "bool як id коментаря" 's/    if type\(cid\) is int:/    if isinstance(cid, int):/'
   mutate "не-UTF-8 файл — traceback" 's/    except UnicodeDecodeError:\n        gh.refuse\("файл серцебиття не в UTF-8"\)\n/    except ValueError:\n        raise\n/'
