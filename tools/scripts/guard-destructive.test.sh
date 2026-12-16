@@ -306,6 +306,8 @@ expect пропуск "$SCRATCH" 'ssh a8-ctl requeue worker-x-3 064'
 expect блок "$SCRATCH" 'ssh a8-ctl requeue --reset-pause worker-x-3'
 expect пропуск "$SCRATCH" 'ssh a8-ctl pause'
 expect пропуск "$SCRATCH" 'ssh a8-ctl resume'
+expect блок "$SCRATCH" $'ssh a8-ctl status\u00a0'
+expect блок "$SCRATCH" $'ssh a8-ctl status\x1c'
 # Текст `ssh a8-ctl …` в аргументі — теж тригер (сирий рядок, F1): такі тексти — через файл.
 expect блок "$SCRATCH" 'git commit -m "ssh a8-ctl requeue 1 > x"'
 expect пропуск "$SCRATCH" 'git commit -m "a8-ctl: requeue 1"'
@@ -349,7 +351,8 @@ grep -q 'ssh a8-ctl requeue <id>' "$T/err" && grep -q 'Відмова → STOP' 
 
 # ─── 14. Двері оркестратора з libexec — лише цілим рядком (S3b′-3, ADR-044 п.5, умова 1) ──
 # Двері йдуть поза пісочницею; allow `Bash(<двері> *)` бачить лише початок рядка. Тригер — шлях
-# libexec у сирому рядку або виконання дверей (розбір); згадка назви в тексті — не тригер.
+# `libexec/…a8-` у сирому рядку (і в тексті аргументу — такі тексти через файл) або виконання
+# дверей (розбір). Голе слово `libexec`, `a8-orch` чи назва дверей у тексті — не тригер.
 L=/usr/local/libexec/a8-orch
 while IFS='|' read -r want cmd; do
   expect "$want" "$SCRATCH" "${cmd//@L@/$L}"
@@ -412,6 +415,7 @@ done <<'EOF'
 блок|source tools/scripts/orch-queue.sh status
 блок|. tools/scripts/orch-queue.sh status
 блок|echo 1 | xargs tools/scripts/orch-gh.sh pr
+блок|echo 1 | xargs -I{} tools/scripts/orch-gh.sh pr {}
 блок|exec tools/scripts/orch-gh.sh pr 1
 блок|command ./orch-gh.sh pr 1
 блок|env tools/scripts/orch-gh.sh pr 1
@@ -422,6 +426,16 @@ done <<'EOF'
 блок|@L@/orch-gh.sh pr %1
 пропуск|git show HEAD:tools/scripts/orch-gh.sh
 пропуск|grep -n orch-gh.sh docs/x.md
+пропуск|grep -rn a8-orch docs/
+пропуск|rg libexec docs/03_DECISIONS.md
+пропуск|git log --oneline --grep=a8-orch
+пропуск|git commit -m "S3b: двері в libexec, тека a8-orch"
+пропуск|git checkout -b x-a8-orch
+пропуск|find tools -name orch-gh.sh
+пропуск|find tools -name orch-gh.sh -exec cat {} +
+пропуск|ls tools/scripts | xargs grep -l orch-gh.sh
+блок|git commit -m "див. /usr/local/libexec/a8-orch/orch-gh.sh"
+блок|bash -n tools/scripts/orch-queue.sh
 EOF
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\nrm -f x'
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\\\n && true'
@@ -553,7 +567,10 @@ mutant '\\+перенос і після парного \\ (#351, п.11)' 'CONT =
 mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
 mutant 'двері: сирий шлях libexec не тригер (S3b′-3)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS:'
 mutant 'двері: лапки не знято перед тригером (#377, C)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):'
-mutant 'двері: тригер — лише повний шлях (#377, C)' 'LIBEXEC_RAW = re.compile(r"libexec|a8-orch")' 'LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))'
+mutant 'двері: тригер — лише повний шлях (#377, C)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")' 'LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))'
+mutant 'двері: тригер — будь-яка згадка слова (дельта #377, п. 1)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")' 'LIBEXEC_RAW = re.compile(r"libexec|a8-orch")'
+mutant 'двері: find і xargs знову виконавці (дельта #377, п. 8)' 'DOOR_RUNNERS = {"source", "."}' 'DOOR_RUNNERS = {"source", ".", "xargs", "find"}'
+mutant 'a8-ctl: strip() зрізає юнікодні пробіли (дельта #377, п. 6)' '    c = cmd.strip(" \t\n")' '    c = cmd.strip()'
 mutant 'двері: виконання не відстежується (S3b′-3)' '        DOORS.append(True)' '        pass'
 mutant 'двері: збіг з початку, не цілим рядком (S3b′-3)' '        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):' '        if not DOOR_FORM.match(cmd.strip(" \t\n")):'
 mutant 'двері: strip() зрізає юнікодні пробіли (#377, E)' '        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):' '        if not DOOR_FORM.fullmatch(cmd.strip()):'
@@ -563,7 +580,7 @@ mutant 'двері: керівні символи в аргументах (#377,
 mutant 'двері: кроку й токена теж мають форму (S3b′-3)' '(orch-gh|orch-queue)\.sh( {DOOR_ARG})*"' '(orch-gh|orch-queue|orch-step-gh|gh-app-token)\.sh( {DOOR_ARG})*"'
 mutant 'двері: check-agy-scope без конвеєра (#377, A)' 'rf"|git status --porcelain \| {re.escape(LIBEXEC)}/check-agy-scope' 'rf"|(git status --porcelain \| )?{re.escape(LIBEXEC)}/check-agy-scope'
 mutant 'двері: оболонка зі скриптом дверей не тригер (S3b′-3)' '(prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))' 'False'
-mutant 'двері: source, xargs, env, find не тригер (#377, D)' '(prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))' '(prog in SHELLS or prog.startswith("python"))'
+mutant 'двері: source і . не тригер (#377, D)' '(prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))' '(prog in SHELLS or prog.startswith("python"))'
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
   M="$(mktemp -d)"

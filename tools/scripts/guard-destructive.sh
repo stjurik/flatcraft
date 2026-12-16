@@ -157,15 +157,21 @@ A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.j
 # `check-agy-scope.sh` — не двері: його немає в excludedCommands, він іде в пісочниці. Його
 # libexec-копія має одну форму — конвеєр з `git status --porcelain`, як у
 # orchestrator-autonomy.md: без stdin скрипт завжди «OK» (рецензія #377, п. A).
-# Сирий тригер — будь-яка згадка `libexec` чи `a8-orch` після зняття лапок, `\` і
-# переносу: `libexec//a8-orch`, `/./`, `'a8-orch'`, `a8-$(…)` теж згадка (рецензія #377,
-# п. C). Хибний блок тут дешевший за пропуск. Справжня межа читання — пісочниця (умова 3).
+# Сирий тригер — шлях `libexec/…a8-` у рядку після зняття лапок, `\` і переносу:
+# `libexec//a8-orch`, `/./`, `x/../`, `'a8-orch'`, `a8-$(…)` — теж шлях (рецензія #377, п. C).
+# Голе слово `libexec` чи `a8-orch` у тексті (`grep`, повідомлення коміту) — не тригер
+# (рецензія дельти #377, п. 1): allow і excludedCommands звіряють початок рядка, а рядок, що
+# починається з дверей libexec, цей шлях містить буквально. Тексти зі шляхом — через файл.
+# Тригер ловить лише буквальний запис; розкриття оболонки він не відтворює — межа тут
+# пісочниця (умова 3) і проба S3f, не цей вираз.
 LIBEXEC = "/usr/local/libexec/a8-orch"
-LIBEXEC_RAW = re.compile(r"libexec|a8-orch")
+LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")
 DOOR_NAMES = {"orch-gh.sh", "orch-queue.sh", "orch-step-gh.sh", "gh-app-token.sh", "orch-outbox-read.py"}
 # Програми, що виконують скрипт з аргументу (рецензія #377, п. D): оболонки, python, а ще
-# `source`/`.`, `xargs`, `env`, `find` (`-exec`). Обгортки (`exec`, `command`…) знімає unwrap.
-DOOR_RUNNERS = {"source", ".", "xargs", "env", "find"}
+# `source`/`.`. Обгортки (`exec`, `command`, `env`) знімає unwrap, `xargs` і `find -exec`
+# розбирають xargs_check і find_check — тут вони дали б лише хибні блоки (`find -name`).
+# Відомий хибний блок: `bash -n <двері>` — оболонка з файлом дверей.
+DOOR_RUNNERS = {"source", "."}
 # Аргумент: без пробілів (\s у str-шаблоні — і юнікодні), керівних символів і всього, що
 # bash чи zsh розкрили б: `$`, лапки, `;&|<>(){}`, glob, `~`, `\`, `#`, `!^=%` (п. E).
 DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'\";&|<>(){}*?\[\]~\\#!^=%]+"
@@ -822,7 +828,7 @@ def enqueue_source_ok(path, cwd):
 
 
 def a8ctl_gate(cmd, cwd):
-    c = cmd.strip()
+    c = cmd.strip(" \t\n")  # юнікодних пробілів bash не зрізає (рецензія дельти #377, п. 6)
     if any(f.fullmatch(c) for f in A8_FORMS):
         return
     m = A8_ENQUEUE.fullmatch(c)
@@ -886,8 +892,8 @@ except DoorBlock:
         "абсолютним шляхом, аргументи через один пробіл, без `$`, зворотних і звичайних лапок, "
         "`;`, `&`, `|`, `<`, `>`, `( )`, `{ }`, `*`, `?`, `[ ]`, `~`, `\\`, `#`, `!`, `^`, `=`, `%` і "
         "нового рядка, без `ЗМІННА=…` попереду; або `git status --porcelain | "
-        f"{LIBEXEC}/check-agy-scope.sh <baseline>`. Згадка libexec чи a8-orch в іншій формі — "
-        "теж блок. Двері кроку й токена моделі не "
+        f"{LIBEXEC}/check-agy-scope.sh <baseline>`. Шлях libexec/…a8- в іншій формі (і в "
+        "тексті: `-m`, `--title`, heredoc) — теж блок; такий текст — через файл. Двері кроку й токена моделі не "
         "належать. Відмова → STOP і звіт, не інша форма (ADR-044 п.5, умова 1).",
         file=sys.stderr,
     )

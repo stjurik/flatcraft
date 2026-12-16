@@ -333,8 +333,8 @@ grep -q 'curl не знайдено' "$ROOT/err" && ok "діагноз — «cur
 refuse "GH_APP_CURL — тека" 2 GH_APP_CURL="$ROOT" -- flatcraft
 refuse "GH_APP_CURL відносний" 2 GH_APP_CURL=curl -- flatcraft
 
-# Змінні довіри TLS викликача до curl не доходять. (BASH_ENV bash виконує ще до
-# скрипта — від нього захищає лише чисте середовище дверей, orch-gh.sh, тут не перевіряється.)
+# Змінні довіри TLS викликача до curl не доходять. (BASH_ENV і ENV — нижче, запуском за
+# шебангом `-p`; `bash <файл>` у run() шебанг обходить.)
 rc=0
 run SSL_CERT_FILE="$ROOT/evil.pem" SSL_CERT_DIR="$ROOT" CURL_HOME="$ROOT" OPENSSL_CONF="$ROOT/evil.cnf" -- flatcraft || rc=$?
 if ((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$TOKEN" ]] &&
@@ -369,6 +369,31 @@ for v in BASH_ENV ENV; do
     bad "$v: rc=$rc, виконано: $([[ -e "$ROOT/bash-env-ran" ]] && echo так || echo ні)"
   fi
 done
+
+# За шебангом (як кличе orch-gh.sh): щасливий шлях, а SHELLOPTS+PS4 і BASH_FUNC_* — не діють
+# (рецензія дельти #377, пп. 2 і 9; `-p` ігнорує SHELLOPTS і не імпортує функцій).
+shebang() { # shebang [VAR=…]…; stdout → $ROOT/out, stderr → $ROOT/err
+  rm -f "$ROOT/sh-ran" "$ROOT/out" "$ROOT/err"
+  rm -rf "$LOG"
+  mkdir "$LOG"
+  chmod +x "$UNDER"
+  env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" GH_APP_CURL="$BIN/curl" \
+    "$@" "$UNDER" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null
+}
+rc=0
+shebang || rc=$?
+((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$TOKEN" ]] && ok "за шебангом: щасливий шлях, токен у stdout" ||
+  bad "за шебангом: rc=$rc $(cat "$ROOT/err")"
+rc=0
+# xtrace надрукував би в stderr і JWT, і токен. (PS4 від root bash і без -p не бере.)
+shebang SHELLOPTS=xtrace || rc=$?
+((rc == 0)) && [[ ! -s "$ROOT/err" ]] && ok "SHELLOPTS=xtrace — не діє, stderr порожній" ||
+  bad "SHELLOPTS=xtrace: rc=$rc, stderr: $(head -c 200 "$ROOT/err")"
+rc=0
+# openssl, бо заглушка curl — bash без -p і функцію з середовища імпортувала б сама.
+shebang "BASH_FUNC_openssl%%=() { touch $ROOT/sh-ran; command openssl \"\$@\"; }" || rc=$?
+((rc == 0)) && [[ ! -e "$ROOT/sh-ran" ]] && ok "BASH_FUNC_openssl — функцію не імпортовано" ||
+  bad "BASH_FUNC_*: rc=$rc, виконано: $([[ -e "$ROOT/sh-ran" ]] && echo так || echo ні)"
 
 # Термінал: токен у термінал не друкується.
 rm -rf "$LOG"
