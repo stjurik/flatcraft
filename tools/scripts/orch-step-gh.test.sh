@@ -253,6 +253,10 @@ for kv in LD_PRELOAD=/nonexistent.so PYTHONSTARTUP=/tmp/x GIT_DIR=/tmp/x BASH_EN
   ((rc == 126)) && [[ "$(calls)" == 0 && ! -e "$ROOT/log/tokens" ]] && ok "state із ${kv%%=*} → 126 без запиту" ||
     bad "state ${kv%%=*}: rc=$rc"
 done
+EXTRA=(LD_LIBRARY_PATH= PYTHONPATH= GIT_DIR=)
+run state
+grep -q 'середовище з' "$ROOT/err" && bad "порожні змінні дали відмову середовища" ||
+  ok "порожні LD_LIBRARY_PATH, PYTHONPATH, GIT_DIR — не відмова середовища (рецензія #377, G)"
 EXTRA=()
 
 # --- heartbeat --------------------------------------------------------------------------

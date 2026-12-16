@@ -348,6 +348,27 @@ fi
 for kv in GIT_DIR=/tmp/x PYTHONPATH=/tmp LD_LIBRARY_PATH=/tmp; do
   refuse "середовище з ${kv%%=*}" 2 "$kv" -- flatcraft
 done
+rc=0
+run LD_LIBRARY_PATH= GIT_DIR= -- flatcraft || rc=$?
+((rc == 0)) && ok "порожні LD_LIBRARY_PATH і GIT_DIR — не відмова" || bad "порожні змінні: rc=$rc $(cat "$ROOT/err")"
+
+# BASH_ENV і ENV: шебанг `#!/bin/bash -p` не виконує їх до перевірки (рецензія #377, п. B).
+# Запуск — за шебангом, не `bash <файл>`: інакше шебанг не діє.
+printf 'touch %q\n' "$ROOT/bash-env-ran" >"$ROOT/bash-env.sh"
+for v in BASH_ENV ENV; do
+  rm -f "$ROOT/bash-env-ran" "$ROOT/out" "$ROOT/err"
+  rm -rf "$LOG"
+  mkdir "$LOG"
+  chmod +x "$UNDER"
+  rc=0
+  env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" GH_APP_CURL="$BIN/curl" \
+    "$v=$ROOT/bash-env.sh" "$UNDER" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+  if ((rc == 2)) && [[ ! -e "$ROOT/bash-env-ran" ]] && ! curl_called; then
+    ok "$v не виконано, відмова 2 без curl"
+  else
+    bad "$v: rc=$rc, виконано: $([[ -e "$ROOT/bash-env-ran" ]] && echo так || echo ні)"
+  fi
+done
 
 # Термінал: токен у термінал не друкується.
 rm -rf "$LOG"
@@ -420,6 +441,8 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "тіло помилки у stderr" 's/die 3 "GitHub не видав токен \(HTTP \$code\)\$\{msg:\+: \$msg\}"/die 3 "GitHub не видав токен (HTTP \$code): \$json"/'
   mutate "токен віддано і без 201" 's/\[\[ "\$code" != 201 \|\| -z "\$token" \]\]/[[ -z "\$token" ]]/'
   mutate "id без перевірки на цифри" 's/\[\[ "\$v" =~ \^\[0-9\]\{1,12\}\$ \]\]/true/'
+  mutate "шебанг без -p" 's{\A#!/bin/bash -p\n}{#!/usr/bin/env bash\n}'
+  mutate "середовище: і порожні змінні" 's/      \[\[ -z "\$\{!_v\}" \]\] \|\| die 2/      die 2/'
   mutate "без перевірки середовища" 's/      \[\[ -z "\$\{!_v\}" \]\] \|\| die 2/      true || die 2/'
   mutate "лише https знято" "s/--proto '=https' //"
   mutate "кінцевий / не знято" 's/while \[\[ "\$DIR" == \*\/ && "\$DIR" != \/ \]\]; do DIR=\$\{DIR%\/\}; done\n//'

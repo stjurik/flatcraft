@@ -154,11 +154,25 @@ A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.j
 # bash розкрив би чи інтерпретував поза пісочницею. Двері кроку, карбування токена й читач
 # outbox моделі не належать — для них форми немає. `agy-call.sh` додасться, коли стане
 # дверима в libexec (зараз його на T470 кличуть інакше).
+# `check-agy-scope.sh` — не двері: його немає в excludedCommands, він іде в пісочниці. Його
+# libexec-копія має одну форму — конвеєр з `git status --porcelain`, як у
+# orchestrator-autonomy.md: без stdin скрипт завжди «OK» (рецензія #377, п. A).
+# Сирий тригер — будь-яка згадка `libexec` чи `a8-orch` після зняття лапок, `\` і
+# переносу: `libexec//a8-orch`, `/./`, `'a8-orch'`, `a8-$(…)` теж згадка (рецензія #377,
+# п. C). Хибний блок тут дешевший за пропуск. Справжня межа читання — пісочниця (умова 3).
 LIBEXEC = "/usr/local/libexec/a8-orch"
-LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))
+LIBEXEC_RAW = re.compile(r"libexec|a8-orch")
 DOOR_NAMES = {"orch-gh.sh", "orch-queue.sh", "orch-step-gh.sh", "gh-app-token.sh", "orch-outbox-read.py"}
-DOOR_ARG = r"[^\s$`'\";&|<>(){}*?\[\]~\\#]+"
-DOOR_FORM = re.compile(rf"{re.escape(LIBEXEC)}/(orch-gh|orch-queue|check-agy-scope)\.sh( {DOOR_ARG})*")
+# Програми, що виконують скрипт з аргументу (рецензія #377, п. D): оболонки, python, а ще
+# `source`/`.`, `xargs`, `env`, `find` (`-exec`). Обгортки (`exec`, `command`…) знімає unwrap.
+DOOR_RUNNERS = {"source", ".", "xargs", "env", "find"}
+# Аргумент: без пробілів (\s у str-шаблоні — і юнікодні), керівних символів і всього, що
+# bash чи zsh розкрили б: `$`, лапки, `;&|<>(){}`, glob, `~`, `\`, `#`, `!^=%` (п. E).
+DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'\";&|<>(){}*?\[\]~\\#!^=%]+"
+DOOR_FORM = re.compile(
+    rf"{re.escape(LIBEXEC)}/(orch-gh|orch-queue)\.sh( {DOOR_ARG})*"
+    rf"|git status --porcelain \| {re.escape(LIBEXEC)}/check-agy-scope\.sh {DOOR_ARG}"
+)
 
 
 def literal(word):
@@ -730,7 +744,8 @@ def segment(tokens, cwds, depth):
     if prog == "ssh" and any(a == "a8-ctl" or a.endswith("@a8-ctl") for a in args):
         A8CTL.append(True)
     if prog in DOOR_NAMES or (
-        (prog in SHELLS or prog.startswith("python")) and any(os.path.basename(a) in DOOR_NAMES for a in args)
+        (prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))
+        and any(os.path.basename(a) in DOOR_NAMES for a in args)
     ):
         DOORS.append(True)
     if prog in ("ln", "mv"):
@@ -848,8 +863,9 @@ def main():
     check(cmd, [cwd])
     if A8CTL or A8_RAW.search(re.sub(r"\\\n", "", cmd)):
         a8ctl_gate(cmd, cwd)
-    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):
-        if not DOOR_FORM.fullmatch(cmd.strip()):
+    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['\"\\\\]", "", cmd)):
+        # strip лише пробілу, табуляції й переносу — юнікодних пробілів bash не зрізає (п. E)
+        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):
             raise DoorBlock()
 
 
@@ -866,10 +882,12 @@ except Block as e:
 except DoorBlock:
     print(
         "guard-destructive: заблоковано — двері оркестратора не цілим рядком. Дозволено лише "
-        f"весь рядок — один виклик `{LIBEXEC}/orch-gh.sh …`, `…/orch-queue.sh …` чи "
-        "`…/check-agy-scope.sh …` за абсолютним шляхом, аргументи через один пробіл, без `$`, "
-        "зворотних і звичайних лапок, `;`, `&`, `|`, `<`, `>`, `( )`, `{ }`, `*`, `?`, `[ ]`, `~`, "
-        "`\\`, `#` і нового рядка, без `ЗМІННА=…` попереду. Двері кроку й токена моделі не "
+        f"весь рядок — один виклик `{LIBEXEC}/orch-gh.sh …` чи `…/orch-queue.sh …` за "
+        "абсолютним шляхом, аргументи через один пробіл, без `$`, зворотних і звичайних лапок, "
+        "`;`, `&`, `|`, `<`, `>`, `( )`, `{ }`, `*`, `?`, `[ ]`, `~`, `\\`, `#`, `!`, `^`, `=`, `%` і "
+        "нового рядка, без `ЗМІННА=…` попереду; або `git status --porcelain | "
+        f"{LIBEXEC}/check-agy-scope.sh <baseline>`. Згадка libexec чи a8-orch в іншій формі — "
+        "теж блок. Двері кроку й токена моделі не "
         "належать. Відмова → STOP і звіт, не інша форма (ADR-044 п.5, умова 1).",
         file=sys.stderr,
     )

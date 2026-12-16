@@ -79,6 +79,9 @@ for kv in LD_PRELOAD=/nonexistent.so PYTHONPATH=/tmp GIT_DIR=/tmp/x ENV=/tmp/x; 
   run "$kv" -- status
   [[ $rc == 126 ]] && ! called && ok "середовище з ${kv%%=*} → 126, ssh не викликано" || bad "середовище ${kv%%=*}: rc=$rc $out"
 done
+run LD_LIBRARY_PATH= PYTHONPATH= GIT_DIR= -- status
+[[ $rc == 0 ]] && called && ok "порожні LD_LIBRARY_PATH, PYTHONPATH, GIT_DIR — не відмова (рецензія #377, G)" ||
+  bad "порожні змінні: rc=$rc $out"
 printf 'echo ran >>"%s"\n' "$W/bashenv.log" >"$W/bashenv.sh"
 run BASH_ENV="$W/bashenv.sh" -- status
 [[ $rc == 126 ]] && ! called && [[ ! -e "$W/bashenv.log" ]] &&
@@ -243,6 +246,9 @@ PY
 if [[ -z "${ORCH_QUEUE_UNDER_TEST:-}${ORCH_READER_UNDER_TEST:-}" && $fail == 0 ]]; then
   mutant Q "дієслово pause пропускається" '  *) deny "дієслово' '  pause) exec "${T[@]}" pause ;; *) deny "дієслово'
   mutant Q "двері без перевірки середовища" '      if [[ -n "${!_v}" ]]; then' '      if false; then'
+  mutant Q "середовище: і порожні змінні" '      if [[ -n "${!_v}" ]]; then' '      if true; then'
+  mutant Q "середовище: лише LD_*" '    LD_* | BASH_ENV | ENV | PYTHON* | GIT_*)' '    LD_*)'
+  mutant Q "середовище: без GIT_*" '    LD_* | BASH_ENV | ENV | PYTHON* | GIT_*)' '    LD_* | BASH_ENV | ENV | PYTHON*)'
   mutant Q "id без перевірки" '      [[ "$id" =~ $ID_RE ]] || deny' '      true || deny'
   mutant Q "перевірка лише першого id" '    for id in "$@"; do' '    for id in "$1"; do'
   mutant Q "status з аргументами" '    (($# == 0)) || deny "status без аргументів"' '    :'

@@ -360,7 +360,12 @@ done <<'EOF'
 пропуск|@L@/orch-gh.sh issue hart-inbox 53 --since 2026-12-15T00:00:00Z
 пропуск|@L@/orch-queue.sh status
 пропуск|@L@/orch-queue.sh requeue worker-x-3
-пропуск|@L@/check-agy-scope.sh /home/orchestrator/hart-wt/tmp-1
+пропуск|git status --porcelain | @L@/check-agy-scope.sh /tmp/agy-baseline.txt
+блок|@L@/check-agy-scope.sh /tmp/agy-baseline.txt
+блок|git status --porcelain | @L@/check-agy-scope.sh /tmp/b && true
+блок|git status | @L@/check-agy-scope.sh /tmp/b
+блок|git status --porcelain | @L@/check-agy-scope.sh /tmp/b /tmp/c
+блок|@L@/check-agy-scope.sh /tmp/b < /tmp/s
 блок|@L@/orch-gh.sh pr 1 && true
 блок|@L@/orch-gh.sh pr 1; rm -f x
 блок|@L@/orch-gh.sh pr 1 | tail -n 1
@@ -394,12 +399,43 @@ done <<'EOF'
 блок|bash tools/scripts/orch-gh.sh pr 1
 блок|python3 tools/scripts/orch-step-gh.sh state
 блок|sh -c "@L@/orch-gh.sh pr 1"
+блок|cat /usr/local/libexec//a8-orch/settings.a8.json
+блок|cat /usr/local/libexec/./a8-orch/settings.a8.json
+блок|cat /usr/local/libexec/'a8-orch'/settings.a8.json
+блок|cat /usr/local/lib"exec"/a8-orch/settings.a8.json
+блок|cat /usr/local/libexec/a8-$(echo orch)/settings.a8.json
+блок|cat /usr/local/lib"exec"/a8"-orch"/settings.a8.json
+блок|cat /usr/local/lib\exec/a8\-orch/settings.a8.json
+блок|cd /usr/local && cat libexec/a8-orc?/settings.a8.json
+блок|/usr/local/libexec//a8-orch/orch-gh.sh pr 1 && true
+блок|/usr/local/libexec/x/../a8-orch/orch-gh.sh pr 1
+блок|source tools/scripts/orch-queue.sh status
+блок|. tools/scripts/orch-queue.sh status
+блок|echo 1 | xargs tools/scripts/orch-gh.sh pr
+блок|exec tools/scripts/orch-gh.sh pr 1
+блок|command ./orch-gh.sh pr 1
+блок|env tools/scripts/orch-gh.sh pr 1
+блок|find tools -name x -exec tools/scripts/orch-gh.sh pr 1 \;
+блок|@L@/orch-gh.sh label hart-inbox 5 =ls
+блок|@L@/orch-gh.sh pr !1
+блок|@L@/orch-gh.sh pr 1^2
+блок|@L@/orch-gh.sh pr %1
 пропуск|git show HEAD:tools/scripts/orch-gh.sh
 пропуск|grep -n orch-gh.sh docs/x.md
 EOF
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\nrm -f x'
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\\\n && true'
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh\tpr 1'
+expect пропуск "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 12\n'
+# Юнікодні й керівні символи по краях: Python strip() їх зрізав би, bash — ні (рецензія #377, E).
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 12\u00a0'
+expect блок "$SCRATCH" $'\u3000/usr/local/libexec/a8-orch/orch-gh.sh pr 12'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 12\x1c'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\u00a02'
+# Керівні символи поза \s (\x01, \x1b, \x7f) посеред аргументу — блок (рецензія #377, E).
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\x012'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\x1b2'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\x7f2'
 hook "$SCRATCH" '/usr/local/libexec/a8-orch/orch-gh.sh pr 1 && true'
 grep -q 'цілим рядком' "$T/err" && grep -q 'Відмова → STOP' "$T/err" &&
   ok "відмова для дверей називає форму і STOP" || bad "відмова для дверей без форми чи STOP: $(<"$T/err")"
@@ -515,12 +551,19 @@ mutant $'heredoc: HARD_BEFORE без «екранування» (#351)' $'\n    
 mutant '\\+перенос: лише склеєне прочитання (#351, п.11)' ', CONT.sub(r"\1\n", cmd)]' ']'
 mutant '\\+перенос і після парного \\ (#351, п.11)' 'CONT = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")' 'CONT = re.compile(r"()\\\n")'
 mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
-mutant 'двері: сирий шлях libexec не тригер (S3b′-3)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):' '    if DOORS:'
+mutant 'двері: сирий шлях libexec не тригер (S3b′-3)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS:'
+mutant 'двері: лапки не знято перед тригером (#377, C)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):'
+mutant 'двері: тригер — лише повний шлях (#377, C)' 'LIBEXEC_RAW = re.compile(r"libexec|a8-orch")' 'LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))'
 mutant 'двері: виконання не відстежується (S3b′-3)' '        DOORS.append(True)' '        pass'
-mutant 'двері: збіг з початку, не цілим рядком (S3b′-3)' '        if not DOOR_FORM.fullmatch(cmd.strip()):' '        if not DOOR_FORM.match(cmd.strip()):'
-mutant 'двері: $ і лапки в аргументах (S3b′-3)' 'DOOR_ARG = r"[^\s$`'"'"'\";&|<>(){}*?\[\]~\\#]+"' 'DOOR_ARG = r"[^\s;&|<>]+"'
-mutant 'двері: кроку й токена теж мають форму (S3b′-3)' '(orch-gh|orch-queue|check-agy-scope)\.sh' '(orch-gh|orch-queue|check-agy-scope|orch-step-gh|gh-app-token)\.sh'
-mutant 'двері: оболонка зі скриптом дверей не тригер (S3b′-3)' '(prog in SHELLS or prog.startswith("python")) and any(' 'False and any('
+mutant 'двері: збіг з початку, не цілим рядком (S3b′-3)' '        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):' '        if not DOOR_FORM.match(cmd.strip(" \t\n")):'
+mutant 'двері: strip() зрізає юнікодні пробіли (#377, E)' '        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):' '        if not DOOR_FORM.fullmatch(cmd.strip()):'
+mutant 'двері: $ і лапки в аргументах (S3b′-3)' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"' 'DOOR_ARG = r"[^\s;&|<>]+"'
+mutant 'двері: !^=% в аргументах (#377, E)' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#]+"'
+mutant 'двері: керівні символи в аргументах (#377, E)' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"' 'DOOR_ARG = r"[^\s$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"'
+mutant 'двері: кроку й токена теж мають форму (S3b′-3)' '(orch-gh|orch-queue)\.sh( {DOOR_ARG})*"' '(orch-gh|orch-queue|orch-step-gh|gh-app-token)\.sh( {DOOR_ARG})*"'
+mutant 'двері: check-agy-scope без конвеєра (#377, A)' 'rf"|git status --porcelain \| {re.escape(LIBEXEC)}/check-agy-scope' 'rf"|(git status --porcelain \| )?{re.escape(LIBEXEC)}/check-agy-scope'
+mutant 'двері: оболонка зі скриптом дверей не тригер (S3b′-3)' '(prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))' 'False'
+mutant 'двері: source, xargs, env, find не тригер (#377, D)' '(prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))' '(prog in SHELLS or prog.startswith("python"))'
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
   M="$(mktemp -d)"
