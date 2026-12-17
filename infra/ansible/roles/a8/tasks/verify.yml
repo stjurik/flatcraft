@@ -1155,7 +1155,8 @@
 # `env -u` знімає змінну лише з процесу дверей: модуль Ansible від orchestrator і далі йде
 # зі змінною, інваріант 22 цілий. Крок кличе двері без неї — так само. Інваріант 24.
 - name: V29f — as orchestrator — the queue door from libexec answers status
-  # Двері запускаються бодай раз — тим шляхом, яким їх кличе крок (напряму, за шебангом).
+  # Двері запускаються бодай раз — тим шляхом, яким їх кличе крок: копія з libexec за
+  # шебангом, без змінних play (`env -u` знімає лише PYTHONNOUSERSITE).
   ansible.builtin.command:
     argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]
     chdir: /

@@ -1609,62 +1609,112 @@ fi
 # відмовляють на будь-яку непорожню `PYTHON*` (ADR-044 п.5, умова 2). Проба, що кличе
 # двері напряму, отримувала відмову середовища: V29f впала, а V29f5–f6 (чекають 126 і
 # «ВІДХИЛЕНО») проходили саме нею, нічого не довівши. Тому:
-#   • задача, що ЗАПУСКАЄ /usr/local/libexec/a8-orch/… (перший елемент argv, `cmd:` чи
-#     вільна форма), робить це через `/usr/bin/env -u PYTHONNOUSERSITE` — інакше порушення;
-#     виняток — задача з «dirty environment» у name: вона навмисно бере брудне середовище;
-#   • якщо такі задачі є в verify.yml, там є й проба «dirty environment», а її register
-#     assert звіряє з `'середовище з' in <reg>.stderr` — перевірка середовища жива на
-#     встановленій копії;
-#   • register чистої проби, від якої assert чекає `rc == 126`, звіряється й з
+#   • задача, що ЗАПУСКАЄ /usr/local/libexec/a8-orch/… (перший елемент argv, `cmd:`, вільна
+#     форма `command`/`shell`/`raw`, зокрема багаторядкова `>-`/`|`, і кожна команда
+#     `shell` після `&&`, `||`, `;`, `|`), робить це через `env -u PYTHONNOUSERSITE`
+#     (`/usr/bin/env`, `/bin/env` чи `env`; `-u` — ПЕРЕД дверима) — інакше порушення;
+#     виняток — задача з «dirty environment» у name, і лише в verify.yml: вона навмисно
+#     бере брудне середовище;
+#   • якщо такі задачі є в verify.yml, там є й проба «dirty environment», а `that:`
+#     assert-задачі verify.yml вимагає від її register і `rc == 126`, і
+#     `'середовище з' in <reg>.stderr` — перевірка середовища жива на встановленій копії;
+#   • register чистої проби, від якої `that:` чекає `rc == 126`, звіряється й з
 #     `'середовище з' not in <reg>.stderr`: 126 дає і відмова середовища.
-# argv — у трьох формах: `[…]` в рядку, `[` з наступного рядка (так його переносить
-# prettier) і блоковий список. Межа: перевірка текстова — шлях дверей через змінну,
-# `shell` з `cd` чи інша форма пройде.
-door_runs="$(for f in "$TASKS"/*.yml; do
-  [[ -f "$f" ]] || continue
+# Читаємо tasks/ і handlers/ з підтеками, `*.yml` і `*.yaml`, без коментарів
+# (strip_comments); умови assert беремо лише з елементів `that:` задач `assert`, тож
+# коментар чи `fail_msg` з тим самим текстом вимогу не закриває. argv — у трьох формах:
+# `[…]` в рядку, `[` з елементами на наступних рядках (так його переносить prettier) і
+# блоковий список; порожній рядок усередині списку його не обриває.
+# Межа: перевірка текстова. Пройде: шлях дверей через змінну, `cd` у `chdir` з відносним
+# шляхом, `that:` flow-списком чи одним рядком з `and`, assert з `when:`, що його
+# вимикає, проба, винесена в include з іншої ролі, `script:`, чужа колекція.
+door_files=()
+for d in "$TASKS" "$ROLE/handlers"; do
+  [[ -d "$d" ]] || continue
+  while IFS= read -r -d '' f; do door_files+=("$f"); done < <(find "$d" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 | sort -z)
+done
+door_runs="$(for f in "${door_files[@]}"; do
   strip_comments "$f" | awk -F'\t' -v file="${f#"$ROOT"/}" '
     function trim(x) { gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", x); return x }
-    function judge(list,   n, a, i, j, k) {
+    function isdoor(x) { return x ~ /^\/usr\/local\/libexec\/a8-orch\/./ }
+    function isenv(x) { return x == "env" || x == "/usr/bin/env" || x == "/bin/env" }
+    function ind(x) { match(x, /^[ \t]*/); return RLENGTH }
+    # judge — один виклик: список слів через кому. Двері першим словом — брудно; env
+    # перед дверима — чисто лише з `-u PYTHONNOUSERSITE` між env і дверима.
+    function judge(list,   n, a, i, j, k, v) {
       n = split(list, a, ",")
       for (i = 1; i <= n; i++) a[i] = trim(a[i])
-      if (a[1] ~ /^\/usr\/local\/libexec\/a8-orch\//) { kind = "dirty"; return }
-      if (a[1] != "/usr/bin/env") return
-      for (j = 2; j <= n; j++) if (a[j] ~ /^\/usr\/local\/libexec\/a8-orch\//) break
+      if (isdoor(a[1])) { mark("dirty"); return }
+      if (!isenv(a[1])) return
+      for (j = 2; j <= n; j++) if (isdoor(a[j])) break
       if (j > n) return
-      kind = "badenv"
-      for (k = 2; k < j; k++) if (a[k] == "-u" && a[k + 1] == "PYTHONNOUSERSITE") kind = "clean"
+      v = "badenv"
+      for (k = 2; k < j - 1; k++) if (a[k] == "-u" && a[k + 1] == "PYTHONNOUSERSITE") v = "clean"
+      mark(v)
     }
-    function flush() { if (kind != "") print start "\t" kind "\t" reg "\t" file "\t" name
-      kind = ""; reg = ""; name = ""; blk = 0; flow = 0; items = "" }
+    # judge_sh — рядок shell: кожна команда між &&, ||, ;, | судиться окремо.
+    function judge_sh(s,   n, c, i) {
+      n = split(s, c, /(&&|\|\||;|\|)/)
+      for (i = 1; i <= n; i++) { gsub(/^[ \t]+|[ \t]+$/, "", c[i]); gsub(/[ \t]+/, ",", c[i]); judge(c[i]) }
+    }
+    # Найгірший вирок задачі лишається: dirty > badenv > clean.
+    function mark(v) { if (kind == "dirty" || (kind == "badenv" && v == "clean")) return; kind = v }
+    # Порожній register — «-»: таб для read — пробільний IFS, два таби поспіль злилися б,
+    # і шлях файла зсунувся б у поле register (так було до рецензії #391).
+    function flush() { if (kind != "") print start "\t" kind "\t" (reg == "" ? "-" : reg) "\t" file "\t" name
+      kind = ""; reg = ""; name = ""; blk = 0; flow = 0; scal = 0; items = "" }
+    scal && ($2 ~ /^[ \t]*$/ || ind($2) > sind) { items = items ssep $2; next }
+    scal { scal = 0; judge_sh(items); items = "" }
     $2 ~ /^[ \t]*- name:/ { flush(); start = $1; name = $2; sub(/^[ \t]*- name:[ \t]*/, "", name); next }
     $2 ~ /^[ \t]+register:/ { reg = $2; sub(/^[ \t]+register:[ \t]*/, "", reg); reg = trim(reg) }
-    flow { l = $2; done = (l ~ /\]/); sub(/\].*$/, "", l); items = items " " l
-      if (done) { flow = 0; gsub(/,[ \t]*$/, "", items); judge(items) }; next }
+    flow { l = $2; done = (l ~ /\]/); sub(/\].*$/, "", l); items = items (items == "" ? "" : ",") l
+      if (done) { flow = 0; gsub(/,[ \t]*,/, ",", items); judge(items) }; next }
+    blk && $2 ~ /^[ \t]*$/ { next }
     blk && items == "" && $2 ~ /^[ \t]+\[/ { blk = 0; flow = 1; l = $2; sub(/^[ \t]+\[/, "", l)
       done = (l ~ /\]/); sub(/\].*$/, "", l); items = l
       if (done) { flow = 0; judge(items) }; next }
     blk && $2 ~ /^[ \t]+- / { it = $2; sub(/^[ \t]+- /, "", it); items = items (items == "" ? "" : ",") it; next }
     blk { blk = 0; judge(items) }
-    $2 ~ /^[ \t]+argv:[ \t]*\[/ { l = $2; sub(/^[ \t]+argv:[ \t]*\[/, "", l); sub(/\][ \t]*$/, "", l); judge(l); next }
+    $2 ~ /^[ \t]+argv:[ \t]*\[/ { l = $2; sub(/^[ \t]+argv:[ \t]*\[/, "", l)
+      if (l ~ /\]/) { sub(/\].*$/, "", l); judge(l) } else { flow = 1; items = l }; next }
     $2 ~ /^[ \t]+argv:[ \t]*$/ { blk = 1; items = ""; next }
-    $2 ~ /^[ \t]+(cmd:|(ansible\.builtin\.)?(command|shell):[ \t]*[^ \t])/ {
-      l = $2; sub(/^[ \t]+[a-z._]+:[ \t]*/, "", l); gsub(/[ \t]+/, ",", l); judge(l) }
-    END { if (blk) judge(items); flush() }'
+    $2 ~ /^[ \t]+(cmd|(ansible\.builtin\.)?(command|shell|raw)):[ \t]*[^ \t]/ {
+      l = $2; sub(/^[ \t]+[a-z._]+:[ \t]*/, "", l)
+      # `|` зберігає рядки — кожен рядок окрема команда; `>` складає їх в одну.
+      if (l ~ /^[|>][-+0-9]*[ \t]*$/) { scal = 1; sind = ind($2); ssep = (l ~ /^\|/) ? ";" : " "; items = ""; next }
+      judge_sh(l) }
+    END { if (blk) judge(items); if (flow) judge(items); if (scal) judge_sh(items); flush() }'
 done)"
+# Елементи `that:` усіх assert-задач verify.yml, без лапок і зайвих пробілів.
+assert_that="$(strip_comments "$VERIFY_Y" | awk -F'\t' '
+  function norm(x) { gsub(/^[ \t]+|[ \t]+$/, "", x)
+    if (x ~ /^".*"$/ || x ~ /^\047.*\047$/) x = substr(x, 2, length(x) - 2)
+    gsub(/[ \t]+/, " ", x); return x }
+  $2 ~ /^[ \t]*- name:/ { asrt = 0; that = 0; next }
+  that && $2 ~ /^[ \t]*$/ { next }
+  that && $2 ~ /^[ \t]+- / { l = $2; sub(/^[ \t]+- /, "", l); print norm(l); next }
+  that { that = 0 }
+  $2 ~ /^[ \t]+(ansible\.builtin\.)?assert:[ \t]*$/ { asrt = 1; next }
+  asrt && $2 ~ /^[ \t]+that:[ \t]*$/ { that = 1; next }
+  asrt && $2 ~ /^[ \t]+that:[ \t]*[^ \t[]/ { l = $2; sub(/^[ \t]+that:[ \t]*/, "", l); print norm(l) }')"
+has_that() { grep -qxF -- "$1" <<<"$assert_that"; }
 dirty_probe=""
 while IFS=$'\t' read -r dl dk dreg dfile dname; do
   [[ -z "$dl" ]] && continue
+  [[ "$dreg" == "-" ]] && dreg=""
   case "$dk" in
     dirty)
-      if [[ "$dname" == *"dirty environment"* ]]; then
-        [[ "$dfile" == */verify.yml ]] && dirty_probe="$dreg"
-      else
+      if [[ "$dname" != *"dirty environment"* ]]; then
         violations+=("$dfile:$dl: двері з libexec запускаються зі змінними play — потрібно /usr/bin/env -u PYTHONNOUSERSITE (інваріант 24)")
+      elif [[ "$dfile" != */verify.yml ]]; then
+        violations+=("$dfile:$dl: «dirty environment» поза verify.yml — брудний запуск дверей дозволено лише пробі (інваріант 24)")
+      else
+        dirty_probe="$dreg"
       fi ;;
-    badenv) violations+=("$dfile:$dl: /usr/bin/env перед дверима без -u PYTHONNOUSERSITE (інваріант 24)") ;;
+    badenv) violations+=("$dfile:$dl: env перед дверима без -u PYTHONNOUSERSITE (інваріант 24)") ;;
     clean)
-      if [[ -n "$dreg" && "$dfile" == */verify.yml ]] && grep -qE "^[[:space:]]+- ${dreg}\.rc == 126[[:space:]]*$" "$VERIFY_Y" &&
-        ! grep -qF "\"'середовище з' not in ${dreg}.stderr\"" "$VERIFY_Y"; then
+      if [[ -n "$dreg" && "$dfile" == */verify.yml ]] && has_that "${dreg}.rc == 126" &&
+        ! has_that "'середовище з' not in ${dreg}.stderr"; then
         violations+=("verify.yml:$dl: assert чекає від ${dreg} 126, але не відрізняє відмову середовища — потрібно 'середовище з' not in ${dreg}.stderr (інваріант 24)")
       fi ;;
   esac
@@ -1672,8 +1722,11 @@ done <<<"$door_runs"
 if grep -qP '\tclean\t[^\t]*\t[^\t]*verify\.yml\t' <<<"$door_runs"; then
   if [[ -z "$dirty_probe" ]]; then
     violations+=("verify.yml: двері запускаються, але проби «dirty environment» немає — перевірку середовища на встановленій копії ніщо не доводить (інваріант 24)")
-  elif ! grep -qF "\"'середовище з' in ${dirty_probe}.stderr\"" "$VERIFY_Y"; then
-    violations+=("verify.yml: проба «dirty environment» (${dirty_probe}) без assert 'середовище з' in ${dirty_probe}.stderr (інваріант 24)")
+  else
+    has_that "'середовище з' in ${dirty_probe}.stderr" ||
+      violations+=("verify.yml: проба «dirty environment» (${dirty_probe}) без assert 'середовище з' in ${dirty_probe}.stderr (інваріант 24)")
+    has_that "${dirty_probe}.rc == 126" ||
+      violations+=("verify.yml: проба «dirty environment» (${dirty_probe}) без assert ${dirty_probe}.rc == 126 (інваріант 24)")
   fi
 fi
 
