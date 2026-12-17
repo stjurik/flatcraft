@@ -56,8 +56,9 @@
 #   - Розбір рядка не повторює bash. Хук «заморожено» (рішення yurii 2026-12-04, hart-inbox
 #     #34, «1»): нові форми, що обходять розбір, записуються як відомі обмеження, а не
 #     латаються — п'ять хвиль у #218 і #351 показали, що латки не збігаються. Жорстку межу
-#     дасть пісочниця Claude Code для оркестратора на A8 (постановка S3, ADR-044). Виняток —
-#     форми `ssh a8-ctl`: їх хук тримає цілим рядком, незалежно від розбору.
+#     дасть пісочниця Claude Code для оркестратора на A8 (постановка S3, ADR-044). Винятки —
+#     форми `ssh a8-ctl` і виклики дверей оркестратора з libexec (ADR-044 п.5, умова 1): їх
+#     хук тримає цілим рядком, незалежно від розбору.
 #
 # Протокол Claude Code: stdin — JSON події (`tool_name`, `tool_input.command`, `cwd`);
 # exit 2 + причина в stderr — виклик заблоковано; exit 0 — пропущено. Будь-який
@@ -110,9 +111,14 @@ WRAPPERS = {
 TAINT = []  # шляхи, створені чи переміщені `ln`/`mv` у цій самій команді
 SHELL_ENV = {}  # GIT_DIR / GIT_WORK_TREE, присвоєні будь-де в команді
 A8CTL = []  # непорожній, якщо десь у команді є `ssh … a8-ctl` (перевірка — у main)
+DOORS = []  # непорожній, якщо якась команда виконує двері оркестратора (перевірка — у main)
 
 
 class Block(Exception):
+    pass
+
+
+class DoorBlock(Exception):
     pass
 
 
@@ -138,6 +144,42 @@ A8_FORMS = [
     re.compile(rf"ssh a8-ctl requeue( {A8_ID})+"),
 ]
 A8_ENQUEUE = re.compile(r"ssh a8-ctl enqueue( --urgent)? < ([A-Za-z0-9._/~-]+\.json)")
+
+# Двері оркестратора на A8 (S3b′-3; ADR-044 п.5, умова 1). Двері з секретами йдуть поза
+# пісочницею, а allow `Bash(<двері> *)` бачить лише початок рядка: дописане `&& …`, `$(…)`,
+# перенаправлення чи `ЗМІННА=…` попереду виконалось би теж поза пісочницею. Тому рядок зі
+# шляхом libexec (сирий тригер, нижче), чи будь-яка команда, що виконує двері (розбір: програма або
+# скрипт оболонки/python з такою назвою), проходить лише цілою формою: весь рядок — один
+# виклик дверей за абсолютним шляхом, аргументи через одинарний пробіл і без символів, які
+# bash розкрив би чи інтерпретував поза пісочницею. Двері кроку, карбування токена й читач
+# outbox моделі не належать — для них форми немає. `agy-call.sh` додасться, коли стане
+# дверима в libexec (зараз його на T470 кличуть інакше).
+# `check-agy-scope.sh` — не двері: його немає в excludedCommands, він іде в пісочниці. Його
+# libexec-копія має одну форму — конвеєр з `git status --porcelain`, як у
+# orchestrator-autonomy.md: без stdin скрипт завжди «OK» (рецензія #377, п. A).
+# Сирий тригер — шлях `libexec/…a8-` у рядку після зняття лапок, `\` і переносу:
+# `libexec//a8-orch`, `/./`, `x/../`, `'a8-orch'`, `a8-$(…)` — теж шлях (рецензія #377, п. C).
+# Голе слово `libexec` чи `a8-orch` у тексті (`grep`, повідомлення коміту) — не тригер
+# (рецензія дельти #377, п. 1): allow і excludedCommands звіряють початок рядка, а рядок, що
+# починається з дверей libexec, цей шлях містить буквально. Тексти зі шляхом — через файл.
+# Тригер ловить лише буквальний запис; розкриття оболонки він не відтворює — межа тут
+# пісочниця (умова 3) і проба S3f, не цей вираз. Друга гілка — сам `…/local/libexec`:
+# `D=/usr/local/libexec; $D/a8-orch/…` і `cd /usr/local/libexec && …` (раунд 3, п. 1).
+LIBEXEC = "/usr/local/libexec/a8-orch"
+LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")
+DOOR_NAMES = {"orch-gh.sh", "orch-queue.sh", "orch-step-gh.sh", "gh-app-token.sh", "orch-outbox-read.py"}
+# Програми, що виконують скрипт з аргументу (рецензія #377, п. D): оболонки, python, а ще
+# `source`/`.`. Обгортки (`exec`, `command`, `env`) знімає unwrap, `xargs` і `find -exec`
+# розбирають xargs_check і find_check — тут вони дали б лише хибні блоки (`find -name`).
+# Відомий хибний блок: `bash -n <двері>` — оболонка з файлом дверей.
+DOOR_RUNNERS = {"source", "."}
+# Аргумент: без пробілів (\s у str-шаблоні — і юнікодні), керівних символів і всього, що
+# bash чи zsh розкрили б: `$`, лапки, `;&|<>(){}`, glob, `~`, `\`, `#`, `!^=%` (п. E).
+DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'\";&|<>(){}*?\[\]~\\#!^=%]+"
+DOOR_FORM = re.compile(
+    rf"{re.escape(LIBEXEC)}/(orch-gh|orch-queue)\.sh( {DOOR_ARG})*"
+    rf"|git status --porcelain \| {re.escape(LIBEXEC)}/check-agy-scope\.sh {DOOR_ARG}"
+)
 
 
 def literal(word):
@@ -608,7 +650,9 @@ def find_check(args, cwds, depth):
         elif cmd:
             # -exec — у теці виклику find; -execdir — у теці кожного знайденого файла.
             base = cwds if a in ("-exec", "-ok") else [r for s in (starts or ["."]) for r in chdir(cwds, s)]
-            segment([t for t in cmd if t != "{}"], base, depth)
+            # `{}` — знайдений файл; якщо шукають двері, `-exec bash {}` їх виконує (раунд 3, п. 2).
+            door = next((t for t in args if os.path.basename(t) in DOOR_NAMES), None)
+            segment([door if t == "{}" else t for t in cmd if t != "{}" or door], base, depth)
 
 
 XARGS_VALUED = {"-I", "-n", "-L", "-P", "-d", "-a", "-E", "-s", "--arg-file", "--delimiter",
@@ -690,6 +734,8 @@ def segment(tokens, cwds, depth):
     if not tokens:
         return None
     prog, args = os.path.basename(tokens[0]), tokens[1:]
+    if prog in DOOR_NAMES:
+        DOORS.append(True)  # і `$D/orch-gh.sh`: ім'я видно без розкриття (раунд 3, п. 1)
     if not literal(tokens[0]):
         undefined(f"команда «{tokens[0]}»", args, cwds)
         return None
@@ -708,6 +754,11 @@ def segment(tokens, cwds, depth):
         return [None]
     if prog == "ssh" and any(a == "a8-ctl" or a.endswith("@a8-ctl") for a in args):
         A8CTL.append(True)
+    if prog in DOOR_NAMES or (
+        (prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))
+        and any(os.path.basename(a) in DOOR_NAMES for a in args)
+    ):
+        DOORS.append(True)
     if prog in ("ln", "mv"):
         TAINT.extend(resolve(a, c) for a in args if not a.startswith("-") for c in cwds)
     elif prog in SHELLS:
@@ -782,7 +833,7 @@ def enqueue_source_ok(path, cwd):
 
 
 def a8ctl_gate(cmd, cwd):
-    c = cmd.strip()
+    c = cmd.strip(" \t\n")  # юнікодних пробілів bash не зрізає (рецензія дельти #377, п. 6)
     if any(f.fullmatch(c) for f in A8_FORMS):
         return
     m = A8_ENQUEUE.fullmatch(c)
@@ -823,6 +874,10 @@ def main():
     check(cmd, [cwd])
     if A8CTL or A8_RAW.search(re.sub(r"\\\n", "", cmd)):
         a8ctl_gate(cmd, cwd)
+    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['\"\\\\]", "", cmd)):
+        # strip лише пробілу, табуляції й переносу — юнікодних пробілів bash не зрізає (п. E)
+        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):
+            raise DoorBlock()
 
 
 try:
@@ -832,6 +887,19 @@ except Block as e:
         f"guard-destructive: заблоковано — {e}. Захищені ~/hart і постійні worktree "
         "~/hart-wt/<гілка>; руйнівні команди дозволені лише в ~/hart-wt/tmp-*. "
         "Відмова → STOP і звіт, не інша форма команди (orchestrator-autonomy.md §6, #216).",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+except DoorBlock:
+    print(
+        "guard-destructive: заблоковано — двері оркестратора не цілим рядком. Дозволено лише "
+        f"весь рядок — один виклик `{LIBEXEC}/orch-gh.sh …` чи `…/orch-queue.sh …` за "
+        "абсолютним шляхом, аргументи через один пробіл, без `$`, зворотних і звичайних лапок, "
+        "`;`, `&`, `|`, `<`, `>`, `( )`, `{ }`, `*`, `?`, `[ ]`, `~`, `\\`, `#`, `!`, `^`, `=`, `%` і "
+        "нового рядка, без `ЗМІННА=…` попереду; або `git status --porcelain | "
+        f"{LIBEXEC}/check-agy-scope.sh <baseline>`. Шлях libexec/…a8- в іншій формі (і в "
+        "тексті: `-m`, `--title`, heredoc) — теж блок; такий текст — через файл. Двері кроку й токена моделі не "
+        "належать. Відмова → STOP і звіт, не інша форма (ADR-044 п.5, умова 1).",
         file=sys.stderr,
     )
     sys.exit(2)

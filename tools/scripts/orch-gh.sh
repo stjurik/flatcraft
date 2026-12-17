@@ -143,6 +143,21 @@ def obj(x: object) -> dict:
     return x if isinstance(x, dict) else {}
 
 
+def dirty_env() -> list[str]:
+    """Змінні, через які інтерпретатор чи git виконали б чужий код (ADR-044 п.5, умова 2).
+
+    Сигналізатор, не бар'єр (рецензія #377, п. I). Конструктор бібліотеки з LD_PRELOAD
+    виконується ще на старті інтерпретатора, до цієї перевірки, під тим самим uid. Тож проти
+    нього відмова запізно: вона лише показує, що середовище брудне, і не дає дверям далі
+    читати ключ і йти в мережу. `PYTHON*` шебанг `-I` і так ігнорує, а git дверей іде з
+    власним середовищем. Бар'єр — не пустити змінну в процес: хук (умова 1) не пускає
+    `ЗМІННА=…` перед дверима, а `export` у сесії має виключити проба S3f."""
+    return sorted(
+        k for k, v in os.environ.items()
+        if v and (k.startswith(("LD_", "PYTHON", "GIT_")) or k in ("BASH_ENV", "ENV"))
+    )  # fmt: skip
+
+
 def refuse(why: str) -> None:
     raise Refused(why)
 
@@ -690,6 +705,8 @@ VERBS = {
 
 def main(argv: list[str]) -> int:
     try:
+        if dirty_env():
+            refuse("середовище з LD_*, BASH_ENV, ENV, PYTHON* чи GIT_* — двері не запускаються")
         if len(argv) < 2 or argv[1] not in VERBS:
             refuse("дієслово — лише " + ", ".join(VERBS))
         out = VERBS[argv[1]](argv[2:])

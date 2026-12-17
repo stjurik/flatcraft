@@ -89,10 +89,11 @@ fix() { # fix <МЕТОД> <адреса> <код> <link> <тіло>
   name=$(python3 -I -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1 $2")
   printf '%s %s\n%s' "$3" "$4" "$5" >"$ROOT/fix/$name"
 }
+EXTRA=() # додаткові змінні середовища для одного run (умова 2)
 run() { # run <аргументи дверей>; stdout → out, stderr → err, код → $rc
   rm -f "$ROOT/log/"*
   rc=0
-  env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
+  env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "${EXTRA[@]}" ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
     STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" ORCH_GIT_TMP="${GIT_TMP:-$ROOT/gittmp}" \
     ${ORCH_GIT_BIN:+ORCH_GIT_BIN="$ORCH_GIT_BIN"} ${ORCH_GIT_TIMEOUT:+ORCH_GIT_TIMEOUT="$ORCH_GIT_TIMEOUT"} \
     ${ORCH_GIT_URL:+ORCH_GIT_URL="$ORCH_GIT_URL"} \
@@ -184,6 +185,33 @@ refused "comment: n з ;" comment hart-inbox '35;id' note.md
 refused "comment: n з \$(…)" comment hart-inbox '$(id)' note.md
 refused "comment: n — шлях" comment hart-inbox '../1' note.md
 refused "comment: зайвий аргумент" comment hart-inbox 35 note.md x
+
+# --- умова 2: чисте середовище дверей (ADR-044 п.5) ------------------------------------
+# Маркер-бібліотека для умови 2: конструктор пише рядок у $MARK_FILE — доказ, що LD_PRELOAD
+# справді завантажився; двері після цього мусять відмовити, нічого не зробивши.
+build_marker() { # build_marker <шлях.so> — 0, якщо зібрано
+  command -v cc >/dev/null || return 1
+  printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' \
+    '__attribute__((constructor)) static void m(void){const char*p=getenv("MARK_FILE");if(p){FILE*f=fopen(p,"a");if(f){fputs("loaded\n",f);fclose(f);}}}' |
+    cc -shared -fPIC -o "$1" -x c - 2>/dev/null
+}
+for kv in LD_PRELOAD=/nonexistent.so LD_LIBRARY_PATH=/tmp BASH_ENV=/tmp/x ENV=/tmp/x PYTHONPATH=/tmp \
+  PYTHONSTARTUP=/tmp/x GIT_DIR=/tmp/x GIT_EDITOR=true; do
+  EXTRA=("$kv")
+  refused "середовище з ${kv%%=*}" pr 7
+done
+EXTRA=(LD_LIBRARY_PATH=)
+run pr 999999
+((rc == 1)) && ok "порожня LD_LIBRARY_PATH — не підстава для відмови" || bad "порожня змінна: rc=$rc $(cat "$ROOT/err")"
+if build_marker "$ROOT/marker.so"; then
+  EXTRA=(LD_PRELOAD="$ROOT/marker.so" MARK_FILE="$ROOT/marker.log")
+  refused "LD_PRELOAD з маркер-бібліотекою" pr 7
+  [[ -s "$ROOT/marker.log" ]] && ok "маркер-бібліотека справді завантажилась — двері після неї нічого не зробили" ||
+    bad "маркер-бібліотека не завантажилась — сценарій нічого не довів"
+else
+  say "· LD_PRELOAD з маркер-бібліотекою — пропущено (немає cc)"
+fi
+EXTRA=()
 
 # --- дієслова поза переліком ---------------------------------------------------------
 refused "без дієслова"
@@ -700,6 +728,9 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "review: git без тайм-ауту" 's/out, err = p.communicate\(timeout=GIT_TIMEOUT\)/out, err = p.communicate()/'
   mutate "review: тека tmp без перевірки" 's/        if bad_base:\n            raise ApiError\([^\n]*\n//'
   mutate "review: тимчасовий репозиторій не прибирається" 's/        shutil.rmtree\(tmp, ignore_errors=True\)/        pass/'
+  mutate "двері без перевірки середовища" 's/        if dirty_env\(\):\n            refuse\([^\n]*\n//'
+  mutate "середовище: лише LD_*" 's/k.startswith\(\("LD_", "PYTHON", "GIT_"\)\) or k in \("BASH_ENV", "ENV"\)/k.startswith("LD_")/'
+  mutate "середовище: і порожні змінні" 's/        if v and \(k.startswith/        if (k.startswith/'
   mutate "next у незнайомій формі мовчки" 's/            raise ApiError\("заголовок Link з next у незнайомій формі"\)/            pass/'
   mutate "ready без перевірки нового стану" 's/    if obj\(pr_after\).get\("isDraft"\) is not want_draft:/    if False:/'
   mutate "issue з не-об\x27єктом — успіх" 's/    if not isinstance\(doc, dict\):\n        raise ApiError\("запис — не об\x27єкт"\)\n    d = doc/    d = doc if isinstance(doc, dict) else {}/'
