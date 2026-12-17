@@ -1437,6 +1437,22 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_orch_user:' "$DEFAULTS_Y"; then
   if [[ -z "$vimp" || -z "$vj" ]] || ((vimp > vj)); then
     violations+=("verify.yml: import orchestrator-key.yml (${vimp:-—}) не перед V22j (${vj:-—}) — \`--tags verify\` звірить authorized_keys без ключа оркестратора (контрприклад E)")
   fi
+  # Інваріант 21 — помічник довіри оркестратора виконується від orchestrator, не від
+  # root (hart-inbox #35, 05.12): root-задача в теці користувача йшла за симлінком; від
+  # власника ОС не пустить далі його власних прав. Кожна задача, що ЗАПУСКАЄ
+  # a8-orch-trust (не встановлює — з dest:), мусить мати become_user a8_orch_user і не
+  # мати `become: false` (рецензія дельти #355 44f200e..b11560e, п.1). Коментарі —
+  # без впливу (strip_comments).
+  while IFS= read -r bad_trust; do
+    [[ -n "$bad_trust" ]] && violations+=("tasks/main.yml:$bad_trust: a8-orch-trust запускається не від orchestrator (інваріант 21)")
+  done < <(strip_comments "$TASKS/main.yml" | awk -F'\t' '
+    function flush() { if (run && !dest && (!bu || bfalse)) print start; run = 0; bu = 0; bfalse = 0; dest = 0 }
+    $2 ~ /^- / { flush(); start = $1 }
+    $2 ~ /^[[:space:]]+dest:/ { dest = 1 }
+    $2 ~ /a8-orch-trust/ { run = 1 }
+    $2 ~ /^[[:space:]]+become_user:[[:space:]]*"\{\{ a8_orch_user \}\}"[[:space:]]*$/ { bu = 1 }
+    $2 ~ /^[[:space:]]+become:[[:space:]]*(false|no|False)[[:space:]]*$/ { bfalse = 1 }
+    END { flush() }')
   for f in "$ROOT"/infra/ansible/group_vars/*.yml; do
     [[ -f "$f" ]] || continue
     while IFS= read -r hit; do
@@ -1520,10 +1536,13 @@ while IFS= read -r -d '' tf; do
       if (child) { cset = 1; cagent = agent; cnonroot = nonroot }
       else { pset = 1; pagent = agent; pnonroot = nonroot }
     }
-    function scan_refs(l,   t) {
-      if (l ~ vars || l ~ /\/home\/agent\// || l ~ /~agent/) refs = 1
-      if (l ~ /a8_agent_home/) {
-        t = l; gsub(/\{\{-? ?a8_agent_home ?-?\}\}["\047]?[ \t]*$/, "", t)
+    function scan_refs(l,   t, v) {
+      # Судимо ЗНАЧЕННЯ: ключ рядка (`a8_repo_dir: …` у vars:, що перевизначає змінну для
+      # іншої теки, як у шаблоні помічника для orchestrator) — не згадка теки agent.
+      v = l; sub(/^[ \t]+(- )?[A-Za-z_][A-Za-z0-9_]*:[ \t]*/, "", v)
+      if (v ~ vars || v ~ /\/home\/agent\// || v ~ /~agent/) refs = 1
+      if (v ~ /a8_agent_home/) {
+        t = v; gsub(/\{\{-? ?a8_agent_home ?-?\}\}["\047]?[ \t]*$/, "", t)
         if (t ~ /a8_agent_home/) refs = 1
       }
       if (l ~ /^[ \t]+user:[ \t]*["\047]?(\{\{-? ?a8_agent_user ?-?\}\}|agent)["\047]?[ \t]*$/) refs = 1
@@ -1583,6 +1602,177 @@ if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! strip_comments "$ROOT/infra/ansibl
   violations+=("infra/ansible/a8.yml: play без environment PYTHONNOUSERSITE: \"1\" — модулі від agent виконають ~agent/.local/…/usercustomize.py (інваріант 22)")
 fi
 fi
+
+# Інваріант 23 — кожна умова задачі розбирається Jinja так, як її загортає Ansible.
+#
+# Ansible перетворює `that:` у assert, `when:`, `failed_when:`, `changed_when:` і `until:` на
+# `{% if <умова> %}`. Там Jinja не приймає вбудований `x if y else z` без дужок: `expected token
+# 'end of statement block', got 'if'`. Ні `--syntax-check`, ні `ansible-lint` умов не розбирають,
+# тож V27d у verify.yml (S3a, #354) падав лише на живому `--tags verify` на A8 (15.12) і зупиняв
+# усі перевірки після себе.
+#
+# Умови беремо з розібраного YAML (модуль `yaml`): так блокові скаляри (`- >-`), YAML-лапки
+# (`''`) й інлайн-списки читаються точно. Без `yaml` — обережний рядковий розбір лише
+# однорядкових умов (блокові скаляри й інлайн-списки пропускаються, а не вгадуються). Перевірки:
+# завжди — `if` на нульовій глибині дужок і поза лапками (лише стандартний Python); де є
+# `jinja2` — ще й точний розбір у `{% if %}`. Умови з `{{`/`{%` Ansible сам попереджає — їх тут
+# не судимо. Перевірка з `jinja2` залежить від середовища (у задачі CI «Guard-скрипти» вона є),
+# тож обов'язкова частина — перша.
+read -ra a8_py <<<"${CHECK_A8_PYTHON:-python3}"
+while IFS= read -r v; do
+  [[ -n "$v" ]] && violations+=("$v")
+done < <("${a8_py[@]}" -I - "$ROLE" "$ROOT" <<'PY' 2>&1
+import os, re, sys
+role, root = sys.argv[1], sys.argv[2]
+KEYS = ("when", "failed_when", "changed_when", "until")
+try:
+    import yaml
+except ImportError:
+    yaml = None
+try:
+    import jinja2
+except ImportError:
+    jinja2 = None
+
+def files():
+    for d in ("tasks", "handlers"):
+        for dirpath, _, names in os.walk(os.path.join(role, d)):
+            for n in sorted(names):
+                if n.endswith((".yml", ".yaml")):
+                    f = os.path.join(dirpath, n)
+                    yield f, os.path.relpath(f, root)
+
+def as_list(v):
+    return v if isinstance(v, list) else [v]
+
+def from_yaml(f, rel, out):
+    class Loader(yaml.SafeLoader):
+        pass
+    Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    try:
+        with open(f, encoding="utf-8") as fh:
+            data = yaml.load(fh, Loader=Loader)
+    except yaml.YAMLError as e:
+        print(f"{rel}: інваріант 23 НЕ ПЕРЕВІРЕНО — YAML не розбирається ({str(e).splitlines()[0]})")
+        return
+    def walk(tasks):
+        for t in tasks if isinstance(tasks, list) else []:
+            if not isinstance(t, dict):
+                continue
+            for blk in ("block", "rescue", "always"):
+                walk(t.get(blk))
+            for k in KEYS:
+                if t.get(k) is not None:
+                    out.extend((rel, k, x) for x in as_list(t[k]))
+            a = t.get("ansible.builtin.assert", t.get("assert"))
+            if isinstance(a, dict) and a.get("that") is not None:
+                out.extend((rel, "that", x) for x in as_list(a["that"]))
+    walk(data)
+
+KEY_RE = re.compile(r"^(\s*)(?:- )?(when|failed_when|changed_when|until|that):(?:\s+(.*))?$")
+ITEM_RE = re.compile(r"^(\s*)-\s+(.*)$")
+BLOCK_RE = re.compile(r"(?:^|:|-)\s*[|>][+-]?\s*$")
+
+def scalar(v):
+    """Однорядковий YAML-скаляр → рядок; блокові й інлайн-списки → None (не вгадуємо)."""
+    v = v.strip()
+    if not v or v[0] in "|>[{&*!":
+        return None
+    if v[0] == "'":
+        return v[1:-1].replace("''", "'") if len(v) >= 2 and v[-1] == "'" else None
+    if v[0] == '"':
+        return v[1:-1].replace('\\"', '"').replace("\\\\", "\\") if len(v) >= 2 and v[-1] == '"' else None
+    return v
+
+def strip_comment(line):
+    q = None
+    for i, c in enumerate(line):
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
+
+def from_lines(f, rel, out):
+    cond = None  # відступ ключа відкритого списку умов
+    skip = None  # відступ рядка, що відкрив чужий блоковий скаляр
+    with open(f, encoding="utf-8") as fh:
+        for raw in fh:
+            line = strip_comment(raw.rstrip("\n"))
+            if not line.strip():
+                continue
+            ind = len(line) - len(line.lstrip())
+            if skip is not None:
+                if ind > skip:
+                    continue
+                skip = None
+            if cond is not None:
+                m = ITEM_RE.match(line)
+                if m and len(m.group(1)) >= cond[1]:
+                    x = scalar(m.group(2))
+                    if x is not None:
+                        out.append((rel, cond[0], x))
+                    elif BLOCK_RE.search(line):
+                        skip = ind
+                    continue
+                if ind <= cond[1]:
+                    cond = None
+            m = KEY_RE.match(line)
+            if m:
+                val = (m.group(3) or "").strip()
+                if not val:
+                    cond = (m.group(2), len(m.group(1)))
+                else:
+                    x = scalar(val)
+                    if x is not None:
+                        out.append((rel, m.group(2), x))
+                    elif BLOCK_RE.search(line):
+                        skip = ind
+                continue
+            if BLOCK_RE.search(line):
+                skip = ind
+
+def bare_if(expr):
+    depth, q, i = 0, None, 0
+    while i < len(expr):
+        c = expr[i]
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif depth == 0 and expr.startswith("if", i) and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] == "_")) \
+                and (i + 2 == len(expr) or not (expr[i + 2].isalnum() or expr[i + 2] == "_")):
+            return True
+        i += 1
+    return False
+
+found = []
+for f, rel in files():
+    (from_yaml if yaml else from_lines)(f, rel, found)
+env = jinja2.Environment() if jinja2 else None
+for rel, k, x in found:
+    if isinstance(x, bool) or x is None:
+        continue
+    e = " ".join(str(x).split())
+    if "{{" in e or "{%" in e:
+        continue
+    if bare_if(e):
+        print(f"{rel}: умова {k} з `if` поза дужками — Ansible загорне її в `{{% if %}}`, і Jinja відмовить: {e[:90]}")
+    elif env is not None:
+        try:
+            env.parse("{% if " + e + " %}x{% endif %}")
+        except jinja2.TemplateSyntaxError as err:
+            print(f"{rel}: умова {k} не розбирається Jinja в `{{% if %}}` ({err.message}): {e[:90]}")
+PY
+)
 
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "::error::Інваріанти ролі A8 порушено (${#violations[@]}):" >&2

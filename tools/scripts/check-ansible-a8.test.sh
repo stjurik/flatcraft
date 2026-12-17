@@ -2146,6 +2146,17 @@ mut16 "S3a: задача групи — для іншої групи" "$TASKS_M"
     state: present' '  ansible.builtin.group:
     name: other
     state: present' "без задачі ansible.builtin.group перед ним"
+# Інваріант 21 — помічник довіри оркестратора від orchestrator, не від root (hart-inbox #35).
+TRUST_RUN='  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"
+  become: true
+  become_user: "{{ a8_orch_user }}"'
+mut16 "21: помічник довіри від root" "$TASKS_M" "$TRUST_RUN" '  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"' "a8-orch-trust запускається не від orchestrator"
+mut16 "21: помічник довіри з become: false" "$TASKS_M" "$TRUST_RUN" '  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"
+  become: false
+  become_user: "{{ a8_orch_user }}"' "a8-orch-trust запускається не від orchestrator"
+mut16 "21: помічник довіри від іншого користувача" "$TASKS_M" "$TRUST_RUN" '  changed_when: "'"'"'CHANGED'"'"' in a8_orch_trust.stdout"
+  become: true
+  become_user: "{{ a8_agent_user }}"' "a8-orch-trust запускається не від orchestrator"
 mut16 "S3a: a8_ctl_pubkeys без локального ключа" "$DEF_T" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey, a8_ctl_local_pubkey] | map('trim') | select | list }}\"" \
   "a8_ctl_pubkeys: \"{{ [a8_ctl_pubkey] | map('trim') | select | list }}\"" "a8_ctl_pubkeys не з [a8_ctl_pubkey, a8_ctl_local_pubkey]"
@@ -2309,8 +2320,18 @@ add22 "script від agent" '- name: Lab script
     cmd: x.sh
   become: true
   become_user: "{{ a8_agent_user }}"' "Lab script"
-add22 "a8-orch-trust від root у теці agent" '- name: Lab orch trust
-  ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_repo_dir }}"' "Lab orch trust"
+# Тут законно спрацьовують і інваріант 21 (помічник оркестратора), і 22 — перевіряємо 22.
+python3 - "$mut/$TASKS_M" <<'PY2'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+a = "- name: Look up the agent user\n"
+assert s.count(a) == 1
+open(p, "w").write(s.replace(a, '- name: Lab orch trust\n  ansible.builtin.command: "/usr/local/bin/a8-orch-trust {{ a8_repo_dir }}"\n\n' + a, 1))
+PY2
+assert_exit "22: a8-orch-trust від root у теці agent → 1" 1 "$mut"
+grep -qF "«Lab orch trust» —  (помічник довіри) у теці agent" "$tmproot/out" || { echo "✗ 22: a8-orch-trust — немає порушення 22"; fail=1; }
+cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
 add22 "authorized_key лише з user: agent" '- name: Lab ak user
   ansible.posix.authorized_key:
     user: "{{ a8_agent_user }}"
@@ -2455,6 +2476,19 @@ mut16 "22: PYTHONNOUSERSITE не в environment play" "infra/ansible/a8.yml" '  
 ' '  vars_extra:
     PYTHONNOUSERSITE: "1"
 ' 'play без environment PYTHONNOUSERSITE'
+add22 "vars: перевизначає a8_repo_dir для іншої теки — не згадка теки agent" '- name: Lab vars override
+  ansible.builtin.template:
+    src: x.j2
+    dest: /usr/local/bin/x
+  vars:
+    a8_agent_home: "{{ a8_orch_home }}"
+    a8_repo_dir: "{{ a8_orch_repo_dir }}"' ""
+add22 "vars: значення з теки agent — згадка" '- name: Lab vars agent value
+  ansible.builtin.template:
+    src: x.j2
+    dest: "{{ d }}/x"
+  vars:
+    d: "{{ a8_repo_dir }}"' "Lab vars agent value"
 # Хендлери ролі — теж перевіряються.
 mkdir -p "$mut/infra/ansible/roles/a8/handlers"
 cp "$mut/infra/ansible/roles/a8/handlers/main.yml" "$tmproot/handlers.bak" 2>/dev/null || : >"$tmproot/handlers.bak"
@@ -2481,6 +2515,54 @@ open(p, "w").write(s.replace(a, "- name: Lab note\n  # /usr/local/bin/a8-trust {
 PY2
 assert_exit "22: коментар із a8-trust у root-задачі — не порушення → 0" 0 "$mut"
 cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
+
+# Інваріант 23 — умова з `x if y else z` без дужок (V27d, 15.12) ламає `{% if %}` Ansible.
+# Два режими розбору: з модулем `yaml` (точний) і без нього (`python3 -S`, лише однорядкові умови).
+python3 - "$mut/$VERIFY_Y" <<'PY23'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "      - (item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg)\n"
+assert s.count(a) == 1, "V27d з дужками не знайдено"
+open(p, "w", encoding="utf-8").write(s.replace(a, "      - item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg\n"))
+PY23
+assert_exit "інваріант 23 (умови Jinja): V27d без обох дужок → 1" 1 "$mut" "з \`if\` поза дужками"
+CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 (умови Jinja) без site-пакетів — однорядковий V27d ловить і так → 1" 1 "$mut" "з \`if\` поза дужками"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+# Чисте дерево — нуль в обох режимах (CI 15.12: блокові скаляри й '' давали хибні спрацювання).
+assert_exit "інваріант 23 (умови Jinja): чиста роль → 0" 0 "$mut"
+CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 (умови Jinja) без site-пакетів: чиста роль → 0" 0 "$mut"
+H23="$mut/infra/ansible/roles/a8/handlers/main.yml"
+mkdir -p "$(dirname "$H23")"
+cp "$H23" "$tmproot/handlers23.bak" 2>/dev/null || : >"$tmproot/handlers23.bak"
+lab23() { # lab23 <назва> <очікуваний код без yaml> <очікуваний код з yaml> <рядки задачі…>
+  local name="$1" plain="$2" withyaml="$3"
+  shift 3
+  cp "$tmproot/handlers23.bak" "$H23"
+  printf '%s\n' "$@" >>"$H23"
+  CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 без yaml: $name → $plain" "$plain" "$mut"
+  if python3 -I -c 'import yaml' 2>/dev/null; then
+    assert_exit "інваріант 23 з yaml: $name → $withyaml" "$withyaml" "$mut"
+  else
+    echo "⚠ інваріант 23 з yaml: $name — НЕ ПЕРЕВІРЕНО (немає модуля yaml)"
+  fi
+  cp "$tmproot/handlers23.bak" "$H23"
+}
+lab23 "when без дужок одним рядком" 1 1 '- name: Lab when' '  ansible.builtin.debug:' '    msg: x' '  when: a if b else c'
+lab23 "if у дужках і в лапках" 0 0 '- name: Lab when ok' '  ansible.builtin.debug:' '    msg: x' "  when: (a if b else c) and 'if' in d"
+lab23 "YAML-лапки '' усередині умови" 0 0 '- name: Lab quotes' '  ansible.builtin.debug:' '    msg: x' "  when: \"'x'' y' in z\""
+lab23 "блоковий скаляр - >- з if без дужок (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab folded' '  ansible.builtin.assert:' '    that:' '      - >-' '        a if b' '        else c'
+lab23 "інлайн-список [a if b else c] (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab inline' '  ansible.builtin.assert:' '    that: [a if b else c]'
+lab23 "when: усередині чужого msg: | — не умова" 0 0 '- name: Lab msg' '  ansible.builtin.debug:' '    msg: |' '      when: a if b else c'
+lab23 "багаторядкова умова з дужками — не порушення" 0 0 '- name: Lab multi' '  ansible.builtin.assert:' '    that:' '      - >-' '        (a if b' '        else c)'
+if python3 -I -c 'import yaml, jinja2' 2>/dev/null; then
+  cp "$tmproot/handlers23.bak" "$H23"
+  printf '%s\n' '- name: Lab jinja' '  ansible.builtin.debug:' '    msg: x' '  when: a ==' >>"$H23"
+  assert_exit "інваріант 23 з jinja2: умова, яку не розбирає Jinja (без if) → 1" 1 "$mut" "не розбирається Jinja"
+  cp "$tmproot/handlers23.bak" "$H23"
+else
+  echo "⚠ інваріант 23 з jinja2 — НЕ ПЕРЕВІРЕНО (немає модуля yaml чи jinja2)"
+fi
 
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
