@@ -20,10 +20,10 @@
 #      джерелом Anywhere без прив'язки до інтерфейсу («… on <інтерфейс>»). Адреси
 #      LAN і tailnet у репозиторії не пишемо: дозволене з конкретної адреси чи
 #      інтерфейсу проходить і друкується в рядку ✓ — його видно у verify.
-#   2. docker.service.d/ufw-reload.conf (README ролі, знайдено read-only
-#      2026-09-18): є і робить `ufw reload` у ExecStartPost. На ньому стоїть
-#      порядок drop-in'а zz-a8-egress.conf (a8-egress-dropin.conf.j2).
-#   3. /etc/ufw/after.rules (README ролі): блок `# BEGIN A8 DOCKER-USER` з рядком
+#   2. docker.service.d/ufw-reload.conf (з #117 ставить роль, files/ufw-reload.conf;
+#      до того — рукою з 2026-09): є і робить `ufw reload` у ExecStartPost. На ньому
+#      стоїть порядок drop-in'а zz-a8-egress.conf (a8-egress-dropin.conf.j2).
+#   3. /etc/ufw/after.rules (з #117 — blockinfile ролі): блок `# BEGIN A8 DOCKER-USER` з рядком
 #      `:DOCKER-USER - [0:0]` — звідси ланцюг DOCKER-USER, у який роль вставляє
 #      egress-правила.
 # sshd перевіряє a8-ssh-doors.sh (V22j–k, PR #305), тут — лише в inventory.

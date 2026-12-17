@@ -2564,6 +2564,59 @@ else
   echo "⚠ інваріант 23 з jinja2 — НЕ ПЕРЕВІРЕНО (немає модуля yaml чи jinja2)"
 fi
 
+# Інваріант 25 — ufw-обв'язку docker ставить роль, і безпечно (#117, 17.12): до цього
+# drop-in ufw-reload.conf і блок DOCKER-USER в after.rules стояли на A8 лише руками.
+cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
+assert_exit "інваріант 25 (ufw): чиста роль → 0" 0 "$mut"
+mut25() { # mut25 <назва> <файл> <було> <стало> <фрагмент порушення>
+  python3 - "$mut/$2" "$3" "$4" <<'PY25'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+assert s.count(old) == 1, "фікстура застаріла: " + old[:60]
+open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+PY25
+  assert_exit "мутація 25 (ufw): $1 → 1" 1 "$mut" "$5"
+  cp "$REPO/$2" "$mut/$2"
+}
+mut25 "drop-in не ставиться" "$TASKS_M" "    dest: /etc/systemd/system/docker.service.d/ufw-reload.conf" "    dest: /etc/systemd/system/docker.service.d/ufw-reload.conf.off" "роль не ставить"
+mut25 "egress-drop-in сортується раніше за ufw-reload" "$TASKS_M" "    dest: /etc/systemd/system/docker.service.d/zz-a8-egress.conf
+    owner: root" "    dest: /etc/systemd/system/docker.service.d/a8-egress.conf
+    owner: root" "сортується раніше"
+mut25 "blockinfile не на after.rules" "$TASKS_M" "    path: /etc/ufw/after.rules" "    path: /etc/ufw/before.rules" "немає blockinfile"
+mut25 "інший маркер" "$TASKS_M" '    marker: "# {mark} A8 DOCKER-USER"' '    marker: "# {mark} DOCKER-USER"' "без маркера"
+mut25 "без :DOCKER-USER - [0:0]" "$TASKS_M" "      :DOCKER-USER - [0:0]
+" "" "не оголошує"
+mut25 "create: true" "$TASKS_M" "    create: false
+    backup: true" "    create: true
+    backup: true" "без create: false"
+mut25 "без backup" "$TASKS_M" "    create: false
+    backup: true" "    create: false" "без backup: true"
+mut25 "хендлер ufw reload" "$TASKS_M" "  notify: Reload systemd
+
+- name: Declare the DOCKER-USER chain in ufw after.rules" "  notify: Reload systemd
+
+- name: Lab reload
+  ansible.builtin.command: ufw reload
+  changed_when: true
+
+- name: Declare the DOCKER-USER chain in ufw after.rules" "роль кличе ufw"
+mut25 "модуль ufw" "$TASKS_M" "  notify: Reload systemd
+
+- name: Declare the DOCKER-USER chain in ufw after.rules" "  notify: Reload systemd
+
+- name: Lab module
+  community.general.ufw:
+    state: reloaded
+
+- name: Declare the DOCKER-USER chain in ufw after.rules" "роль кличе ufw"
+cp "$REPO/infra/ansible/roles/a8/files/ufw-reload.conf" "$tmproot/ufw-reload.bak"
+sed -i '/^ExecStartPost=/d' "$mut/infra/ansible/roles/a8/files/ufw-reload.conf"
+assert_exit "мутація 25 (ufw): drop-in без ExecStartPost ufw reload → 1" 1 "$mut" "немає ExecStartPost"
+cp "$tmproot/ufw-reload.bak" "$mut/infra/ansible/roles/a8/files/ufw-reload.conf"
+# Назва задачі з «ufw reload» — не виклик ufw.
+assert_exit "інваріант 25 (ufw): «ufw reload» лише в name — не порушення → 0" 0 "$mut"
+
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
 else
