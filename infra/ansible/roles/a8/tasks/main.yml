@@ -1322,10 +1322,25 @@
 #
 # БЕЗПЕКА ЗАСТОСУВАННЯ БЕЗ КОНСОЛІ. Вміст — той самий, що на машині, тож перше
 # `--check --diff` мусить дати нуль змін на цих задачах; лише тоді застосовувати.
-# `ufw reload` роль НЕ робить: зміна after.rules набуває сили на наступному reload
-# (його робить сам drop-in після кожного старту docker) — так правка ролі не може
-# посеред прогону перебудувати фільтр. Дозволів вхідного ufw (ssh, tailnet) ці
-# файли не стосуються: DOCKER-USER — ланцюг FORWARD у контейнери. Інваріант 25.
+# Сама роль ufw не кличе (інваріант 25). АЛЕ: якщо в тому самому прогоні зміниться
+# daemon.json, хендлер `Restart docker` перезапустить docker, а цей drop-in після
+# старту зробить `ufw reload` — і новий after.rules набуде сили в цьому ж прогоні
+# (рецензії #392: Neon 1.1, Sonnet 2в, Hydrogen 3). Тому зміну блоку і зміну
+# daemon.json не поєднувати в одному застосуванні; гейт — той самий `--check --diff`.
+# Дозволів вхідного ufw (ssh, tailnet) ці файли не стосуються: DOCKER-USER — ланцюг
+# FORWARD у контейнери. Інваріант 25, на машині — V25 (a8-manual-state.sh).
+- name: Assert the LAN interface for the DOCKER-USER drop exists on the machine
+  # Чуже ім'я не зламає after.rules, але DROP мовчки нічого не різатиме — LAN
+  # відкритий без жодної помилки (рецензії #392: Hydrogen 4, Sonnet 3).
+  ansible.builtin.assert:
+    that:
+      - a8_lan_iface is match('^[A-Za-z0-9_.-]{1,15}$')
+      - a8_lan_iface in ansible_facts['interfaces']
+    fail_msg: >-
+      a8_lan_iface='{{ a8_lan_iface }}' — не ім'я інтерфейсу або його немає на машині
+      (є: {{ ansible_facts['interfaces'] | join(', ') }}).
+    quiet: true
+
 - name: Create docker drop-in directory for the ufw reload
   ansible.builtin.file:
     path: /etc/systemd/system/docker.service.d
@@ -1404,8 +1419,8 @@
     mode: "0755"
 
 - name: Install the manual-state check for verify
-  # a8-manual-state.sh (#306) — ручні правки A8, яких роль свідомо не робить (ufw,
-  # docker.service.d/ufw-reload.conf, блок DOCKER-USER в after.rules), проти їхнього
+  # a8-manual-state.sh (#306) — ручний стан A8, якого роль свідомо не робить (правила
+  # ufw, sshd), і ufw-обв'язка docker, яку з #117 ставить роль (розділ 12b), проти
   # опису в docs/19 і README; лише читання. V25 кличе саме цю копію і звіряє суму.
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../../tools/scripts/a8-manual-state.sh"

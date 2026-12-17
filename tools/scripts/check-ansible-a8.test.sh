@@ -2592,7 +2592,7 @@ mut25 "create: true" "$TASKS_M" "    create: false
     backup: true" "без create: false"
 mut25 "без backup" "$TASKS_M" "    create: false
     backup: true" "    create: false" "без backup: true"
-mut25 "хендлер ufw reload" "$TASKS_M" "  notify: Reload systemd
+mut25 "задача ufw reload" "$TASKS_M" "  notify: Reload systemd
 
 - name: Declare the DOCKER-USER chain in ufw after.rules" "  notify: Reload systemd
 
@@ -2616,6 +2616,24 @@ assert_exit "мутація 25 (ufw): drop-in без ExecStartPost ufw reload �
 cp "$tmproot/ufw-reload.bak" "$mut/infra/ansible/roles/a8/files/ufw-reload.conf"
 # Назва задачі з «ufw reload» — не виклик ufw.
 assert_exit "інваріант 25 (ufw): «ufw reload» лише в name — не порушення → 0" 0 "$mut"
+# Рецензії #392: DROP — захист, заради якого блок існує; RETURN — перед ним; інтерфейс — з машини.
+mut25 "блок без DROP" "$TASKS_M" "      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP
+" "" "ніщо не ріже"
+mut25 "DROP з вшитим інтерфейсом замість a8_lan_iface" "$TASKS_M" "      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP" "      -A DOCKER-USER -i eth0 -j DROP" "ніщо не ріже"
+mut25 "RETURN для RELATED,ESTABLISHED після DROP" "$TASKS_M" "      -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP" "      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP
+      -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN" "без RETURN для RELATED,ESTABLISHED перед DROP"
+mut25 "без assert інтерфейсу" "$TASKS_M" "      - a8_lan_iface in ansible_facts['interfaces']
+" "" "немає assert, що a8_lan_iface"
+H25="$mut/infra/ansible/roles/a8/handlers/main.yml"
+cp "$H25" "$tmproot/handlers25.bak"
+printf '%s\n' '' '- name: Lab ufw handler' '  ansible.builtin.command: ufw reload' '  changed_when: true' >>"$H25"
+assert_exit "мутація 25 (ufw): ufw reload у handlers/main.yml → 1" 1 "$mut" "роль кличе ufw"
+cp "$tmproot/handlers25.bak" "$H25"
+mv "$mut/infra/ansible/roles/a8/files/ufw-reload.conf" "$tmproot/ufw-reload.moved"
+assert_exit "мутація 25 (ufw): files/ufw-reload.conf видалено → 1" 1 "$mut" "немає ExecStartPost"
+mv "$tmproot/ufw-reload.moved" "$mut/infra/ansible/roles/a8/files/ufw-reload.conf"
+assert_exit "інваріант 25 (ufw): після мутацій роль знову чиста → 0" 0 "$mut"
 
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"

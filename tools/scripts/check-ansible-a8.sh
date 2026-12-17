@@ -1774,7 +1774,7 @@ for rel, k, x in found:
 PY
 )
 
-# Інваріант 25 — ufw-обв'язку docker ставить роль, і ставить безпечно (#117, 17.12).
+# Інваріант 25 — ufw-обв'язку docker ставить роль, у формі, яку описано (#117, 17.12).
 #
 # ЧОМУ. До 17.12 drop-in ufw-reload.conf і блок DOCKER-USER в /etc/ufw/after.rules
 # стояли на A8 руками: чистий клон машину не відтворював (CLAUDE.md §0 п.5). На них
@@ -1784,11 +1784,17 @@ PY
 #   • tasks/main.yml ставить docker.service.d/ufw-reload.conf, files/ufw-reload.conf
 #     робить `ufw reload` у ExecStartPost, і ім'я egress-drop-in'а сортується після нього;
 #   • blockinfile на /etc/ufw/after.rules з маркером «# {mark} A8 DOCKER-USER» (його ж
-#     шукає a8-manual-state.sh, V25), з `:DOCKER-USER - [0:0]`, `create: false`
-#     (немає ufw — падати, а не писати фільтр з нуля) і `backup: true`;
+#     шукає a8-manual-state.sh, V25), з `:DOCKER-USER - [0:0]`, RETURN для
+#     RELATED,ESTABLISHED і ПІСЛЯ нього `-i {{ a8_lan_iface }} -j DROP` (захист, заради
+#     якого блок існує, — рецензії #392), `create: false` (немає ufw — падати, а не
+#     писати фільтр з нуля) і `backup: true`; перед ним — assert, що a8_lan_iface є
+#     серед ansible_facts['interfaces'] (чуже ім'я — DROP мовчки нічого не ріже);
 #   • жодна задача чи хендлер ролі не кличе ufw (reload/enable/allow/… чи модуль ufw;
 #     рядки `name:` — не виклик): правка ролі не перебудовує фільтр посеред прогону.
-# Межа: перевірка текстова — ufw через змінну чи скрипт з files/ пройде.
+# Межа: перевірка текстова. Пройдуть: ufw через змінну чи скрипт з files/; прапорці між
+# `ufw` і дією (`ufw --dry-run reload`); виклик у `argv:` по рядку на елемент; рестарт
+# docker хендлером, після якого drop-in сам робить `ufw reload` (див. коментар 12b);
+# порядок рядків у ядрі — лише у файлі (рецензії #392: Neon 3.1–3.3, 4.1).
 if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_agent_home:' "$DEFAULTS_Y"; then
   M25="$(strip_comments "$TASKS/main.yml" | cut -f2-)"
   UFW_DROPIN='/etc/systemd/system/docker.service.d/ufw-reload.conf'
@@ -1798,7 +1804,7 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_agent_home:' "$DEFAULTS_Y"; then
   if ! grep -qE "^ExecStartPost=.*ufw reload" "$ROLE/files/ufw-reload.conf" 2>/dev/null; then
     violations+=("files/ufw-reload.conf: немає ExecStartPost з \`ufw reload\` (інваріант 25)")
   fi
-  egress_dest="$(grep -oE 'dest:[[:space:]]*"?/etc/systemd/system/docker\.service\.d/[^"[:space:]]*egress[^"[:space:]]*' <<<"$M25" | head -1 | sed -E 's#.*/##')"
+  egress_dest="$(grep -oE 'dest:[[:space:]]*"?/etc/systemd/system/docker\.service\.d/[^"[:space:]]*egress[^"[:space:]]*' <<<"$M25" | head -1 | sed -E 's#.*/##' || true)"
   if [[ -n "$egress_dest" ]] && [[ "$(printf '%s\n' "$egress_dest" ufw-reload.conf | LC_ALL=C sort | tail -1)" != "$egress_dest" ]]; then
     violations+=("tasks/main.yml: egress-drop-in $egress_dest сортується раніше за ufw-reload.conf — ufw reload зітре egress-правила (інваріант 25)")
   fi
@@ -1819,6 +1825,16 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_agent_home:' "$DEFAULTS_Y"; then
       violations+=("tasks/main.yml: blockinfile after.rules без create: false — без ufw роль писала б фільтр з нуля (інваріант 25)")
     grep -qE '^[[:space:]]+backup:[[:space:]]*(true|yes)[[:space:]]*$' <<<"$blk" ||
       violations+=("tasks/main.yml: blockinfile after.rules без backup: true (інваріант 25)")
+    r25="$(grep -nE '^[[:space:]]+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN[[:space:]]*$' <<<"$blk" | head -1 | cut -d: -f1 || true)"
+    d25="$(grep -nE '^[[:space:]]+-A DOCKER-USER -i \{\{ a8_lan_iface \}\} -j DROP[[:space:]]*$' <<<"$blk" | head -1 | cut -d: -f1 || true)"
+    if [[ -z "$d25" ]]; then
+      violations+=("tasks/main.yml: блок after.rules без «-A DOCKER-USER -i {{ a8_lan_iface }} -j DROP» — вхідні з LAN у контейнери ніщо не ріже (інваріант 25)")
+    elif [[ -z "$r25" ]] || ((r25 > d25)); then
+      violations+=("tasks/main.yml: блок after.rules без RETURN для RELATED,ESTABLISHED перед DROP (інваріант 25)")
+    fi
+  fi
+  if ! grep -qE "a8_lan_iface in ansible_facts\[['\"]interfaces['\"]\]" <<<"$M25"; then
+    violations+=("tasks/main.yml: немає assert, що a8_lan_iface є серед ansible_facts['interfaces'] — з чужим ім'ям DROP мовчки нічого не ріже (інваріант 25)")
   fi
   while IFS= read -r -d '' tf; do
     while IFS=$'\t' read -r ln line; do
