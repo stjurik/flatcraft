@@ -2564,6 +2564,65 @@ else
   echo "⚠ інваріант 23 з jinja2 — НЕ ПЕРЕВІРЕНО (немає модуля yaml чи jinja2)"
 fi
 
+# Інваріант 24 — двері з libexec без змінних play (V29g на A8, 17.12): a8.yml дає всім
+# задачам PYTHONNOUSERSITE=1, двері з #377 на нього відмовляють. До 17.12 V29f падала,
+# а V29f5–f6 проходили відмовою середовища.
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+assert_exit "інваріант 24: чиста роль → 0" 0 "$mut"
+mut24() { # mut24 <назва> <було> <стало> <фрагмент повідомлення>
+  python3 - "$mut/$VERIFY_Y" "$2" "$3" <<'PY24'
+import sys
+p, a, b = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+assert s.count(a) == 1, a
+open(p, "w", encoding="utf-8").write(s.replace(a, b))
+PY24
+  assert_exit "мутація 24 (двері): $1 → 1" 1 "$mut" "$4"
+  cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+}
+mut24 "V29f5 напряму, як на main до 17.12" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-gh.sh]" "argv: [/usr/local/libexec/a8-orch/orch-gh.sh]" "зі змінними play"
+mut24 "V29f6: env без -u" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-step-gh.sh]" "argv: [/usr/bin/env, /usr/local/libexec/a8-orch/orch-step-gh.sh]" "без -u PYTHONNOUSERSITE"
+mut24 "V29f6: -u іншої змінної" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-step-gh.sh]" "argv: [/usr/bin/env, -u, LANG, /usr/local/libexec/a8-orch/orch-step-gh.sh]" "без -u PYTHONNOUSERSITE"
+mut24 "V29f: блоковий argv напряму" "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]" "    argv:
+      - /usr/local/libexec/a8-orch/orch-queue.sh
+      - status" "зі змінними play"
+mut24 "V29f: cmd напряму" "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]" "    cmd: /usr/local/libexec/a8-orch/orch-queue.sh status" "зі змінними play"
+mut24 "V29g не відрізняє відмову середовища у f6" "      - \"'середовище з' not in a8_v_step_door.stderr\"
+" "" "не відрізняє відмову середовища"
+mut24 "проба брудного середовища без assert" "      - \"'середовище з' in a8_v_dirty_door.stderr\"
+" "" "без assert 'середовище з'"
+python3 - "$mut/$VERIFY_Y" <<'PY24C'
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+t, n = re.subn(r"- name: V29f7 .*?(?=- name: V29f4 )", "", s, count=1, flags=re.S)
+assert n == 1
+open(p, "w", encoding="utf-8").write(t)
+PY24C
+assert_exit "мутація 24 (двері): проби брудного середовища немає → 1" 1 "$mut" "проби «dirty environment» немає"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+python3 - "$mut/$VERIFY_Y" <<'PY24B'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]\n"
+assert s.count(a) == 1
+open(p, "w", encoding="utf-8").write(s.replace(a, "    argv:\n      - /usr/bin/env\n      - -u\n      - PYTHONNOUSERSITE\n      - /usr/local/libexec/a8-orch/orch-queue.sh\n      - status\n"))
+PY24B
+assert_exit "інваріант 24: блоковий argv з env -u — не порушення → 0" 0 "$mut"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+# `[` з наступного рядка — так flow-список переносить prettier.
+mut24 "V29f3: flow-список з наступного рядка напряму" "    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - /usr/local/libexec/a8-orch/orch-outbox-read.py
+      - \"{{ item }}\"" "    argv:
+      [
+        /usr/local/libexec/a8-orch/orch-outbox-read.py,
+        \"{{ item }}\",
+      ]" "зі змінними play"
+
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
 else

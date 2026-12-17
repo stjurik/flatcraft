@@ -1603,6 +1603,80 @@ if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! strip_comments "$ROOT/infra/ansibl
 fi
 fi
 
+# Інваріант 24 — двері з libexec Ansible запускає без змінних play (V29g на A8, 17.12).
+#
+# ЧОМУ. a8.yml задає всім задачам `PYTHONNOUSERSITE=1` (інваріант 22), а двері з #377
+# відмовляють на будь-яку непорожню `PYTHON*` (ADR-044 п.5, умова 2). Проба, що кличе
+# двері напряму, отримувала відмову середовища: V29f впала, а V29f5–f6 (чекають 126 і
+# «ВІДХИЛЕНО») проходили саме нею, нічого не довівши. Тому:
+#   • задача, що ЗАПУСКАЄ /usr/local/libexec/a8-orch/… (перший елемент argv, `cmd:` чи
+#     вільна форма), робить це через `/usr/bin/env -u PYTHONNOUSERSITE` — інакше порушення;
+#     виняток — задача з «dirty environment» у name: вона навмисно бере брудне середовище;
+#   • якщо такі задачі є в verify.yml, там є й проба «dirty environment», а її register
+#     assert звіряє з `'середовище з' in <reg>.stderr` — перевірка середовища жива на
+#     встановленій копії;
+#   • register чистої проби, від якої assert чекає `rc == 126`, звіряється й з
+#     `'середовище з' not in <reg>.stderr`: 126 дає і відмова середовища.
+# argv — у трьох формах: `[…]` в рядку, `[` з наступного рядка (так його переносить
+# prettier) і блоковий список. Межа: перевірка текстова — шлях дверей через змінну,
+# `shell` з `cd` чи інша форма пройде.
+door_runs="$(for f in "$TASKS"/*.yml; do
+  [[ -f "$f" ]] || continue
+  strip_comments "$f" | awk -F'\t' -v file="${f#"$ROOT"/}" '
+    function trim(x) { gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", x); return x }
+    function judge(list,   n, a, i, j, k) {
+      n = split(list, a, ",")
+      for (i = 1; i <= n; i++) a[i] = trim(a[i])
+      if (a[1] ~ /^\/usr\/local\/libexec\/a8-orch\//) { kind = "dirty"; return }
+      if (a[1] != "/usr/bin/env") return
+      for (j = 2; j <= n; j++) if (a[j] ~ /^\/usr\/local\/libexec\/a8-orch\//) break
+      if (j > n) return
+      kind = "badenv"
+      for (k = 2; k < j; k++) if (a[k] == "-u" && a[k + 1] == "PYTHONNOUSERSITE") kind = "clean"
+    }
+    function flush() { if (kind != "") print start "\t" kind "\t" reg "\t" file "\t" name
+      kind = ""; reg = ""; name = ""; blk = 0; flow = 0; items = "" }
+    $2 ~ /^[ \t]*- name:/ { flush(); start = $1; name = $2; sub(/^[ \t]*- name:[ \t]*/, "", name); next }
+    $2 ~ /^[ \t]+register:/ { reg = $2; sub(/^[ \t]+register:[ \t]*/, "", reg); reg = trim(reg) }
+    flow { l = $2; done = (l ~ /\]/); sub(/\].*$/, "", l); items = items " " l
+      if (done) { flow = 0; gsub(/,[ \t]*$/, "", items); judge(items) }; next }
+    blk && items == "" && $2 ~ /^[ \t]+\[/ { blk = 0; flow = 1; l = $2; sub(/^[ \t]+\[/, "", l)
+      done = (l ~ /\]/); sub(/\].*$/, "", l); items = l
+      if (done) { flow = 0; judge(items) }; next }
+    blk && $2 ~ /^[ \t]+- / { it = $2; sub(/^[ \t]+- /, "", it); items = items (items == "" ? "" : ",") it; next }
+    blk { blk = 0; judge(items) }
+    $2 ~ /^[ \t]+argv:[ \t]*\[/ { l = $2; sub(/^[ \t]+argv:[ \t]*\[/, "", l); sub(/\][ \t]*$/, "", l); judge(l); next }
+    $2 ~ /^[ \t]+argv:[ \t]*$/ { blk = 1; items = ""; next }
+    $2 ~ /^[ \t]+(cmd:|(ansible\.builtin\.)?(command|shell):[ \t]*[^ \t])/ {
+      l = $2; sub(/^[ \t]+[a-z._]+:[ \t]*/, "", l); gsub(/[ \t]+/, ",", l); judge(l) }
+    END { if (blk) judge(items); flush() }'
+done)"
+dirty_probe=""
+while IFS=$'\t' read -r dl dk dreg dfile dname; do
+  [[ -z "$dl" ]] && continue
+  case "$dk" in
+    dirty)
+      if [[ "$dname" == *"dirty environment"* ]]; then
+        [[ "$dfile" == */verify.yml ]] && dirty_probe="$dreg"
+      else
+        violations+=("$dfile:$dl: двері з libexec запускаються зі змінними play — потрібно /usr/bin/env -u PYTHONNOUSERSITE (інваріант 24)")
+      fi ;;
+    badenv) violations+=("$dfile:$dl: /usr/bin/env перед дверима без -u PYTHONNOUSERSITE (інваріант 24)") ;;
+    clean)
+      if [[ -n "$dreg" && "$dfile" == */verify.yml ]] && grep -qE "^[[:space:]]+- ${dreg}\.rc == 126[[:space:]]*$" "$VERIFY_Y" &&
+        ! grep -qF "\"'середовище з' not in ${dreg}.stderr\"" "$VERIFY_Y"; then
+        violations+=("verify.yml:$dl: assert чекає від ${dreg} 126, але не відрізняє відмову середовища — потрібно 'середовище з' not in ${dreg}.stderr (інваріант 24)")
+      fi ;;
+  esac
+done <<<"$door_runs"
+if grep -qP '\tclean\t[^\t]*\t[^\t]*verify\.yml\t' <<<"$door_runs"; then
+  if [[ -z "$dirty_probe" ]]; then
+    violations+=("verify.yml: двері запускаються, але проби «dirty environment» немає — перевірку середовища на встановленій копії ніщо не доводить (інваріант 24)")
+  elif ! grep -qF "\"'середовище з' in ${dirty_probe}.stderr\"" "$VERIFY_Y"; then
+    violations+=("verify.yml: проба «dirty environment» (${dirty_probe}) без assert 'середовище з' in ${dirty_probe}.stderr (інваріант 24)")
+  fi
+fi
+
 # Інваріант 23 — кожна умова задачі розбирається Jinja так, як її загортає Ansible.
 #
 # Ansible перетворює `that:` у assert, `when:`, `failed_when:`, `changed_when:` і `until:` на
@@ -1784,5 +1858,5 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent"
+echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, двері з libexec — без змінних play і з пробою брудного середовища"
 
