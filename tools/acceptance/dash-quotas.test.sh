@@ -37,6 +37,10 @@ if [[ ! -r "$SCRIPT" ]]; then
   exit 1
 fi
 
+# Змінні з середовища запуску не мають підмінити заглушки: інакше на машині з DASH_AGY
+# тест кликав би справжній agy (рецензія #379, Hydrogen).
+unset DASH_AGY DASH_QUOTAS_TIMEOUT_S
+
 T="$(mktemp -d)" || exit 2
 [[ -n "$T" && -d "$T" ]] || exit 2
 trap 'rm -rf "$T"' EXIT
@@ -107,9 +111,9 @@ else
   bad "Claude/GPT, тиждень — $C"
 fi
 G5="$(row "$O" "Gemini Models" 5h)"
-if [[ "$(jq -r '[.remaining_pct, .reset_at] | map(tostring) | join("|")' <<<"$G5" 2>/dev/null)" == "98|2026-12-16T17:01:00Z" ]] &&
-  [[ "$(jq -r 'has("pace")' <<<"$G5" 2>/dev/null)" == false ]]; then
-  ok "Gemini, 5 год: 98%, скидання 17:01Z, поля pace немає (темп — лише для тижня)"
+if [[ "$(jq -r '[.remaining_pct, .used_pct, .reset_at] | map(tostring) | join("|")' <<<"$G5" 2>/dev/null)" == "98|2|2026-12-16T17:01:00Z" ]] &&
+  [[ "$(jq -r '[has("pace"), has("elapsed_pct")] | map(tostring) | join("|")' <<<"$G5" 2>/dev/null)" == "false|false" ]]; then
+  ok "Gemini, 5 год: 98% лишилось, 2% витрачено, скидання 17:01Z, полів pace і elapsed_pct немає (лише для тижня)"
 else
   bad "Gemini, 5 год — $G5"
 fi
@@ -127,6 +131,17 @@ pace_of() { # pace_of <залишок%> → темп тижня Gemini на $NOW
 [[ "$(pace_of 66)" == on ]] && ok "витрачено 34 при 49 — межа, ще on" || bad "витрачено 34 при 49 — очікував on, отримав «$(pace_of 66)»"
 [[ "$(pace_of 36)" == on ]] && ok "витрачено 64 при 49 — межа, ще on" || bad "витрачено 64 при 49 — очікував on, отримав «$(pace_of 36)»"
 [[ "$(pace_of 35)" == over ]] && ok "витрачено 65 при 49 — over (65 > 49 + 15)" || bad "витрачено 65 при 49 — очікував over, отримав «$(pace_of 35)»"
+
+# ─── 2а. elapsed_pct обмежене 0..100 ────────────────────────────────────────
+# Після скидання (вивід застарів) — 100; до початку тижневого вікна — 0.
+elapsed_at() { # elapsed_at <now> → elapsed_pct|pace тижня Gemini
+  run "$T/e.json" -- --from "$T/usage.txt" --now "$1"
+  jq -r '.data.pools[] | select(.pool == "Gemini Models" and .window == "week") | "\(.elapsed_pct)|\(.pace)"' "$T/e.json" 2>/dev/null
+}
+got="$(elapsed_at 2026-12-23T00:00:00Z)"
+[[ "$got" == "100|under" ]] && ok "now після скидання — elapsed_pct 100 (не більше), темп under" || bad "now після скидання — очікував «100|under», отримав «$got»"
+got="$(elapsed_at 2026-12-14T00:00:00Z)"
+[[ "$got" == "0|on" ]] && ok "now до початку тижневого вікна — elapsed_pct 0 (не менше), темп on" || bad "now до початку вікна — очікував «0|on», отримав «$got»"
 
 # ─── 3. Літній час (CEST) і невідомий пул ───────────────────────────────────
 cat >"$T/summer.txt" <<'EOF'
@@ -157,6 +172,23 @@ if [[ $rc -eq 0 ]] && valid "$O" && [[ "$(jq -r '.status + "|" + .origin' "$O")"
   ok "без --from: викликає agy рівно з «-p /usage», origin measured, 4 рядки"
 else
   bad "без --from — rc=$rc, аргументи agy «$(cat "$T/agy-args" 2>/dev/null)», $(head -c 300 "$O" 2>/dev/null)"
+fi
+
+# DASH_AGY на справжню заглушку поза PATH — скрипт кличе саме її.
+mkdir -p "$T/alt"
+cat >"$T/alt/agy-alt" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >"$T/agy-alt-args"
+cat "$T/usage.txt"
+EOF
+chmod +x "$T/alt/agy-alt"
+O="$T/o4b.json"
+run "$O" DASH_AGY="$T/alt/agy-alt" -- --now "$NOW"
+if [[ $rc -eq 0 ]] && [[ "$(jq -r '.status + "|" + .origin' "$O" 2>/dev/null)" == "ok|measured" ]] &&
+  [[ "$(cat "$T/agy-alt-args" 2>/dev/null)" == "-p /usage" ]]; then
+  ok "DASH_AGY на заглушку поза PATH — скрипт кличе саме її, з «-p /usage»"
+else
+  bad "DASH_AGY — rc=$rc, аргументи «$(cat "$T/agy-alt-args" 2>/dev/null)», $(head -c 300 "$O" 2>/dev/null)"
 fi
 
 # ─── 5. agy немає → not_measured, код 0, валідно ────────────────────────────

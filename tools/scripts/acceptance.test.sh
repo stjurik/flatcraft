@@ -56,10 +56,16 @@ if [[ -f "$PENDING_FILE" ]]; then
   done <"$PENDING_FILE"
 fi
 
+LOG="$(mktemp)" || exit 2
+S=""
+# Прибирання і при сигналі посеред прогону (рецензія #379, Hydrogen п. 9).
+trap 'rm -f "$LOG"; [[ -n "$S" && -d "$S" ]] && rm -rf "$S"' EXIT
 shopt -s nullglob
+ran=0
 for t in "$DIR"/*.test.sh; do
   name="$(basename "$t")"
-  timeout "$TIMEOUT_S" bash "$t" >"${TMPDIR:-/tmp}/acceptance.$$.log" 2>&1
+  ran=$((ran + 1))
+  timeout "$TIMEOUT_S" bash "$t" >"$LOG" 2>&1
   rc=$?
   if [[ -n "${pending[$name]:-}" ]]; then
     case "$rc" in
@@ -67,23 +73,23 @@ for t in "$DIR"/*.test.sh; do
       0) bad "$name — у переліку, але зелений: задачу виконано, приберіть рядок з tools/acceptance-pending.txt" ;;
       *)
         bad "$name — у переліку, код $rc: збій середовища чи тайм-аут, а не «не прийнято»"
-        tail -5 "${TMPDIR:-/tmp}/acceptance.$$.log"
+        tail -5 "$LOG"
         ;;
     esac
   elif [[ $rc -eq 0 ]]; then
     ok "$name — зелений"
   else
     bad "$name — червоний (код $rc), хоча задачу вважають виконаною (рядка в переліку немає)"
-    tail -20 "${TMPDIR:-/tmp}/acceptance.$$.log"
+    tail -20 "$LOG"
   fi
 done
-rm -f "${TMPDIR:-/tmp}/acceptance.$$.log"
+# Порожня тека — не «усе прийнято»: тести зникли, а прогін мовчав би.
+((ran > 0)) || bad "у $DIR немає жодного *.test.sh — нічого не перевірено"
 
 # ─── Самоперевірка: прогін справді розрізняє (лише на справжній теці) ────────
 if [[ -z "${ACCEPTANCE_DIR:-}" ]]; then
   S="$(mktemp -d)" || exit 2
   [[ -n "$S" && -d "$S" ]] || exit 2
-  trap 'rm -rf "$S"' EXIT
   self() { # self <назва> <очікуваний код прогону: 0|1> <перелік> <файл=код>...
     local name="$1" want="$2" pend="$3" d f
     shift 3
@@ -102,6 +108,7 @@ if [[ -z "${ACCEPTANCE_DIR:-}" ]]; then
   self "не в переліку і червоний — прогін червоний" 1 "" a.test.sh=1
   self "не в переліку і зелений — прогін зелений" 0 "# коментар" a.test.sh=0
   self "перелік називає неіснуючий тест — прогін червоний" 1 "b.test.sh #2" a.test.sh=0
+  self "у теці немає жодного тесту — прогін червоний" 1 ""
 fi
 
 exit "$fail"
