@@ -1603,6 +1603,142 @@ if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! strip_comments "$ROOT/infra/ansibl
 fi
 fi
 
+# Інваріант 24 — двері з libexec Ansible запускає без змінних play (V29g на A8, 17.12).
+#
+# ЧОМУ. a8.yml задає всім задачам `PYTHONNOUSERSITE=1` (інваріант 22), а двері з #377
+# відмовляють на будь-яку непорожню `PYTHON*` (ADR-044 п.5, умова 2). Проба, що кличе
+# двері напряму, отримувала відмову середовища: V29f впала, а V29f5–f6 (чекають 126 і
+# «ВІДХИЛЕНО») проходили саме нею, нічого не довівши. Тому:
+#   • задача, що ЗАПУСКАЄ /usr/local/libexec/a8-orch/… (перший елемент argv, `cmd:`, вільна
+#     форма `command`/`shell`/`raw`, зокрема багаторядкова `>-`/`|`, і кожна команда
+#     `shell` після `&&`, `||`, `;`, `|`), робить це через `env -u PYTHONNOUSERSITE`
+#     (`/usr/bin/env`, `/bin/env` чи `env`; `-u` — ПЕРЕД дверима) — інакше порушення;
+#     виняток — задача з «dirty environment» у name, і лише в verify.yml: вона навмисно
+#     бере брудне середовище;
+#   • якщо такі задачі є в verify.yml, там є й проба «dirty environment», а `that:`
+#     assert-задачі verify.yml вимагає від її register і `rc == 126`, і
+#     `'середовище з' in <reg>.stderr` — перевірка середовища жива на встановленій копії;
+#   • register чистої проби, від якої `that:` чекає `rc == 126`, звіряється й з
+#     `'середовище з' not in <reg>.stderr`: 126 дає і відмова середовища.
+# Читаємо tasks/ і handlers/ з підтеками, `*.yml` і `*.yaml`, без коментарів
+# (strip_comments); умови assert беремо лише з елементів `that:` задач `assert`, тож
+# коментар чи `fail_msg` з тим самим текстом вимогу не закриває. argv — у трьох формах:
+# `[…]` в рядку, `[` з елементами на наступних рядках (так його переносить prettier) і
+# блоковий список; порожній рядок усередині списку його не обриває.
+# Межа: перевірка текстова. Пройде непоміченим: шлях дверей через змінну; двері не першим
+# словом команди (`VAR=1 <двері>`, `$(…)`, `( … )`, `sh -c "…"`, `sudo`, `timeout`); кома в
+# лапках усередині `argv: […]`; значення `command:` на наступному рядку без `>`/`|`; assert
+# з `when:`, що його вимикає; проба, винесена в include з іншої ролі; `script:`; чужа
+# колекція. `that:` у формі, якої розбір не знає (`that: >-`, flow `[…]`, `a and b`,
+# `rc==126` без пробілів, `assert: {…}`): для брудної проби це ПОРУШЕННЯ (умови не знайдено —
+# fail closed), а для чистої вимога `not in` мовчки не вмикається.
+door_files=()
+for d in "$TASKS" "$ROLE/handlers"; do
+  [[ -d "$d" ]] || continue
+  while IFS= read -r -d '' f; do door_files+=("$f"); done < <(find "$d" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 | sort -z)
+done
+door_runs="$(for f in "${door_files[@]}"; do
+  strip_comments "$f" | awk -F'\t' -v file="${f#"$ROOT"/}" '
+    function trim(x) { gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", x); return x }
+    function isdoor(x) { return x ~ /^\/usr\/local\/libexec\/a8-orch\/./ }
+    function isenv(x) { return x == "env" || x == "/usr/bin/env" || x == "/bin/env" }
+    function ind(x) { match(x, /^[ \t]*/); return RLENGTH }
+    # judge — один виклик: список слів через кому. Двері першим словом — брудно; env
+    # перед дверима — чисто лише з `-u PYTHONNOUSERSITE` між env і дверима.
+    # Порожні елементи відкидаються: порожній чи закоментований рядок у списку, кома в
+    # кінці рядка дають їх, а порожній a[1] мовчки знімав би вирок (дельта-рецензія #391).
+    function judge(list,   t, m, n, a, i, j, k, v, x) {
+      m = split(list, t, ","); n = 0
+      for (i = 1; i <= m; i++) { x = trim(t[i]); if (x != "") a[++n] = x }
+      if (n == 0) return
+      if (isdoor(a[1])) { mark("dirty"); return }
+      if (!isenv(a[1])) return
+      for (j = 2; j <= n; j++) if (isdoor(a[j])) break
+      if (j > n) return
+      v = "badenv"
+      for (k = 2; k < j - 1; k++) if (a[k] == "-u" && a[k + 1] == "PYTHONNOUSERSITE") v = "clean"
+      mark(v)
+    }
+    # judge_sh — рядок shell: кожна команда між &&, ||, ;, | судиться окремо.
+    function judge_sh(s,   n, c, i) {
+      n = split(s, c, /(&&|\|\||;|\|)/)
+      for (i = 1; i <= n; i++) { gsub(/^[ \t]+|[ \t]+$/, "", c[i]); gsub(/[ \t]+/, ",", c[i]); judge(c[i]) }
+    }
+    # Найгірший вирок задачі лишається: dirty > badenv > clean.
+    function mark(v) { if (kind == "dirty" || (kind == "badenv" && v == "clean")) return; kind = v }
+    # Порожній register — «-»: таб для read — пробільний IFS, два таби поспіль злилися б,
+    # і шлях файла зсунувся б у поле register (так було до рецензії #391).
+    function flush() { if (kind != "") print (start == "" ? 0 : start) "\t" kind "\t" (reg == "" ? "-" : reg) "\t" file "\t" name
+      kind = ""; reg = ""; name = ""; blk = 0; flow = 0; scal = 0; items = "" }
+    scal && ($2 ~ /^[ \t]*$/ || ind($2) > sind) { items = items ssep $2; next }
+    scal { scal = 0; judge_sh(items); items = "" }
+    $2 ~ /^[ \t]*- name:/ { flush(); start = $1; name = $2; sub(/^[ \t]*- name:[ \t]*/, "", name); next }
+    $2 ~ /^[ \t]+register:/ { reg = $2; sub(/^[ \t]+register:[ \t]*/, "", reg); reg = trim(reg) }
+    # Кінець списку — `]` наприкінці рядка, не будь-яка: `{{ x[0] }}` усередині елемента
+    # не обриває список (дельта-рецензія #391: однорядковий список обрізався за першою `]`).
+    flow { l = $2; done = (l ~ /\][ \t]*$/); sub(/\][ \t]*$/, "", l); items = items "," l
+      if (done) { flow = 0; judge(items) }; next }
+    blk && $2 ~ /^[ \t]*$/ { next }
+    blk && items == "" && $2 ~ /^[ \t]+\[/ { blk = 0; flow = 1; l = $2; sub(/^[ \t]+\[/, "", l)
+      done = (l ~ /\][ \t]*$/); sub(/\][ \t]*$/, "", l); items = l
+      if (done) { flow = 0; judge(items) }; next }
+    blk && $2 ~ /^[ \t]+- / { it = $2; sub(/^[ \t]+- /, "", it); items = items (items == "" ? "" : ",") it; next }
+    blk { blk = 0; judge(items) }
+    $2 ~ /^[ \t]+argv:[ \t]*\[/ { l = $2; sub(/^[ \t]+argv:[ \t]*\[/, "", l)
+      if (l ~ /\][ \t]*$/) { sub(/\][ \t]*$/, "", l); judge(l) } else { flow = 1; items = l }; next }
+    $2 ~ /^[ \t]+argv:[ \t]*$/ { blk = 1; items = ""; next }
+    $2 ~ /^[ \t]+(cmd|(ansible\.builtin\.)?(command|shell|raw)):[ \t]*[^ \t]/ {
+      l = $2; sub(/^[ \t]+[a-z._]+:[ \t]*/, "", l)
+      # `|` зберігає рядки — кожен рядок окрема команда; `>` складає їх в одну.
+      if (l ~ /^[|>][-+0-9]*[ \t]*$/) { scal = 1; sind = ind($2); ssep = (l ~ /^\|/) ? ";" : " "; items = ""; next }
+      judge_sh(l) }
+    END { if (blk) judge(items); if (flow) judge(items); if (scal) judge_sh(items); flush() }'
+done)"
+# Елементи `that:` усіх assert-задач verify.yml, без лапок і зайвих пробілів.
+assert_that="$(strip_comments "$VERIFY_Y" | awk -F'\t' '
+  function norm(x) { gsub(/^[ \t]+|[ \t]+$/, "", x)
+    if (x ~ /^".*"$/ || x ~ /^\047.*\047$/) x = substr(x, 2, length(x) - 2)
+    gsub(/[ \t]+/, " ", x); return x }
+  $2 ~ /^[ \t]*- name:/ { asrt = 0; that = 0; next }
+  that && $2 ~ /^[ \t]*$/ { next }
+  that && $2 ~ /^[ \t]+- / { l = $2; sub(/^[ \t]+- /, "", l); print norm(l); next }
+  that { that = 0 }
+  $2 ~ /^[ \t]+(ansible\.builtin\.)?assert:[ \t]*$/ { asrt = 1; next }
+  asrt && $2 ~ /^[ \t]+that:[ \t]*$/ { that = 1; next }
+  asrt && $2 ~ /^[ \t]+that:[ \t]*[^ \t[]/ { l = $2; sub(/^[ \t]+that:[ \t]*/, "", l); print norm(l) }')"
+has_that() { grep -qxF -- "$1" <<<"$assert_that"; }
+dirty_probe=""
+while IFS=$'\t' read -r dl dk dreg dfile dname; do
+  [[ -z "$dl" ]] && continue
+  [[ "$dreg" == "-" ]] && dreg=""
+  case "$dk" in
+    dirty)
+      if [[ "$dname" != *"dirty environment"* ]]; then
+        violations+=("$dfile:$dl: двері з libexec запускаються зі змінними play — потрібно /usr/bin/env -u PYTHONNOUSERSITE (інваріант 24)")
+      elif [[ "$dfile" != */verify.yml ]]; then
+        violations+=("$dfile:$dl: «dirty environment» поза verify.yml — брудний запуск дверей дозволено лише пробі (інваріант 24)")
+      else
+        dirty_probe="$dreg"
+      fi ;;
+    badenv) violations+=("$dfile:$dl: env перед дверима без -u PYTHONNOUSERSITE (інваріант 24)") ;;
+    clean)
+      if [[ -n "$dreg" && "$dfile" == */verify.yml ]] && has_that "${dreg}.rc == 126" &&
+        ! has_that "'середовище з' not in ${dreg}.stderr"; then
+        violations+=("verify.yml:$dl: assert чекає від ${dreg} 126, але не відрізняє відмову середовища — потрібно 'середовище з' not in ${dreg}.stderr (інваріант 24)")
+      fi ;;
+  esac
+done <<<"$door_runs"
+if grep -qP '\tclean\t[^\t]*\t[^\t]*verify\.yml\t' <<<"$door_runs"; then
+  if [[ -z "$dirty_probe" ]]; then
+    violations+=("verify.yml: двері запускаються, але проби «dirty environment» немає — перевірку середовища на встановленій копії ніщо не доводить (інваріант 24)")
+  else
+    has_that "'середовище з' in ${dirty_probe}.stderr" ||
+      violations+=("verify.yml: проба «dirty environment» (${dirty_probe}) без assert 'середовище з' in ${dirty_probe}.stderr (інваріант 24)")
+    has_that "${dirty_probe}.rc == 126" ||
+      violations+=("verify.yml: проба «dirty environment» (${dirty_probe}) без assert ${dirty_probe}.rc == 126 (інваріант 24)")
+  fi
+fi
+
 # Інваріант 23 — кожна умова задачі розбирається Jinja так, як її загортає Ansible.
 #
 # Ansible перетворює `that:` у assert, `when:`, `failed_when:`, `changed_when:` і `until:` на
@@ -1854,5 +1990,5 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, ufw-обв'язку docker ставить роль без ufw reload"
+echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, ufw-обв'язку docker ставить роль без ufw reload, двері з libexec — без змінних play і з пробою брудного середовища"
 
