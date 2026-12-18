@@ -1603,6 +1603,247 @@ if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! strip_comments "$ROOT/infra/ansibl
 fi
 fi
 
+# Інваріант 23 — кожна умова задачі розбирається Jinja так, як її загортає Ansible.
+#
+# Ansible перетворює `that:` у assert, `when:`, `failed_when:`, `changed_when:` і `until:` на
+# `{% if <умова> %}`. Там Jinja не приймає вбудований `x if y else z` без дужок: `expected token
+# 'end of statement block', got 'if'`. Ні `--syntax-check`, ні `ansible-lint` умов не розбирають,
+# тож V27d у verify.yml (S3a, #354) падав лише на живому `--tags verify` на A8 (15.12) і зупиняв
+# усі перевірки після себе.
+#
+# Умови беремо з розібраного YAML (модуль `yaml`): так блокові скаляри (`- >-`), YAML-лапки
+# (`''`) й інлайн-списки читаються точно. Без `yaml` — обережний рядковий розбір лише
+# однорядкових умов (блокові скаляри й інлайн-списки пропускаються, а не вгадуються). Перевірки:
+# завжди — `if` на нульовій глибині дужок і поза лапками (лише стандартний Python); де є
+# `jinja2` — ще й точний розбір у `{% if %}`. Умови з `{{`/`{%` Ansible сам попереджає — їх тут
+# не судимо. Перевірка з `jinja2` залежить від середовища (у задачі CI «Guard-скрипти» вона є),
+# тож обов'язкова частина — перша.
+read -ra a8_py <<<"${CHECK_A8_PYTHON:-python3}"
+while IFS= read -r v; do
+  [[ -n "$v" ]] && violations+=("$v")
+done < <("${a8_py[@]}" -I - "$ROLE" "$ROOT" <<'PY' 2>&1
+import os, re, sys
+role, root = sys.argv[1], sys.argv[2]
+KEYS = ("when", "failed_when", "changed_when", "until")
+try:
+    import yaml
+except ImportError:
+    yaml = None
+try:
+    import jinja2
+except ImportError:
+    jinja2 = None
+
+def files():
+    for d in ("tasks", "handlers"):
+        for dirpath, _, names in os.walk(os.path.join(role, d)):
+            for n in sorted(names):
+                if n.endswith((".yml", ".yaml")):
+                    f = os.path.join(dirpath, n)
+                    yield f, os.path.relpath(f, root)
+
+def as_list(v):
+    return v if isinstance(v, list) else [v]
+
+def from_yaml(f, rel, out):
+    class Loader(yaml.SafeLoader):
+        pass
+    Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    try:
+        with open(f, encoding="utf-8") as fh:
+            data = yaml.load(fh, Loader=Loader)
+    except yaml.YAMLError as e:
+        print(f"{rel}: інваріант 23 НЕ ПЕРЕВІРЕНО — YAML не розбирається ({str(e).splitlines()[0]})")
+        return
+    def walk(tasks):
+        for t in tasks if isinstance(tasks, list) else []:
+            if not isinstance(t, dict):
+                continue
+            for blk in ("block", "rescue", "always"):
+                walk(t.get(blk))
+            for k in KEYS:
+                if t.get(k) is not None:
+                    out.extend((rel, k, x) for x in as_list(t[k]))
+            a = t.get("ansible.builtin.assert", t.get("assert"))
+            if isinstance(a, dict) and a.get("that") is not None:
+                out.extend((rel, "that", x) for x in as_list(a["that"]))
+    walk(data)
+
+KEY_RE = re.compile(r"^(\s*)(?:- )?(when|failed_when|changed_when|until|that):(?:\s+(.*))?$")
+ITEM_RE = re.compile(r"^(\s*)-\s+(.*)$")
+BLOCK_RE = re.compile(r"(?:^|:|-)\s*[|>][+-]?\s*$")
+
+def scalar(v):
+    """Однорядковий YAML-скаляр → рядок; блокові й інлайн-списки → None (не вгадуємо)."""
+    v = v.strip()
+    if not v or v[0] in "|>[{&*!":
+        return None
+    if v[0] == "'":
+        return v[1:-1].replace("''", "'") if len(v) >= 2 and v[-1] == "'" else None
+    if v[0] == '"':
+        return v[1:-1].replace('\\"', '"').replace("\\\\", "\\") if len(v) >= 2 and v[-1] == '"' else None
+    return v
+
+def strip_comment(line):
+    q = None
+    for i, c in enumerate(line):
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
+
+def from_lines(f, rel, out):
+    cond = None  # відступ ключа відкритого списку умов
+    skip = None  # відступ рядка, що відкрив чужий блоковий скаляр
+    with open(f, encoding="utf-8") as fh:
+        for raw in fh:
+            line = strip_comment(raw.rstrip("\n"))
+            if not line.strip():
+                continue
+            ind = len(line) - len(line.lstrip())
+            if skip is not None:
+                if ind > skip:
+                    continue
+                skip = None
+            if cond is not None:
+                m = ITEM_RE.match(line)
+                if m and len(m.group(1)) >= cond[1]:
+                    x = scalar(m.group(2))
+                    if x is not None:
+                        out.append((rel, cond[0], x))
+                    elif BLOCK_RE.search(line):
+                        skip = ind
+                    continue
+                if ind <= cond[1]:
+                    cond = None
+            m = KEY_RE.match(line)
+            if m:
+                val = (m.group(3) or "").strip()
+                if not val:
+                    cond = (m.group(2), len(m.group(1)))
+                else:
+                    x = scalar(val)
+                    if x is not None:
+                        out.append((rel, m.group(2), x))
+                    elif BLOCK_RE.search(line):
+                        skip = ind
+                continue
+            if BLOCK_RE.search(line):
+                skip = ind
+
+def bare_if(expr):
+    depth, q, i = 0, None, 0
+    while i < len(expr):
+        c = expr[i]
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif depth == 0 and expr.startswith("if", i) and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] == "_")) \
+                and (i + 2 == len(expr) or not (expr[i + 2].isalnum() or expr[i + 2] == "_")):
+            return True
+        i += 1
+    return False
+
+found = []
+for f, rel in files():
+    (from_yaml if yaml else from_lines)(f, rel, found)
+env = jinja2.Environment() if jinja2 else None
+for rel, k, x in found:
+    if isinstance(x, bool) or x is None:
+        continue
+    e = " ".join(str(x).split())
+    if "{{" in e or "{%" in e:
+        continue
+    if bare_if(e):
+        print(f"{rel}: умова {k} з `if` поза дужками — Ansible загорне її в `{{% if %}}`, і Jinja відмовить: {e[:90]}")
+    elif env is not None:
+        try:
+            env.parse("{% if " + e + " %}x{% endif %}")
+        except jinja2.TemplateSyntaxError as err:
+            print(f"{rel}: умова {k} не розбирається Jinja в `{{% if %}}` ({err.message}): {e[:90]}")
+PY
+)
+
+# Інваріант 25 — ufw-обв'язку docker ставить роль, у формі, яку описано (#117, 17.12).
+#
+# ЧОМУ. До 17.12 drop-in ufw-reload.conf і блок DOCKER-USER в /etc/ufw/after.rules
+# стояли на A8 руками: чистий клон машину не відтворював (CLAUDE.md §0 п.5). На них
+# тримається egress: ланцюг DOCKER-USER оголошує блок, а zz-a8-egress.conf повертає
+# правила ПІСЛЯ `ufw reload` з ufw-reload.conf — лише якщо його ім'я сортується пізніше.
+# Застосовують роль віддалено (консоль A8 — окремий клопіт, yurii 17.12), тож:
+#   • tasks/main.yml ставить docker.service.d/ufw-reload.conf, files/ufw-reload.conf
+#     робить `ufw reload` у ExecStartPost, і ім'я egress-drop-in'а сортується після нього;
+#   • blockinfile на /etc/ufw/after.rules з маркером «# {mark} A8 DOCKER-USER» (його ж
+#     шукає a8-manual-state.sh, V25), з `:DOCKER-USER - [0:0]`, RETURN для
+#     RELATED,ESTABLISHED і ПІСЛЯ нього `-i {{ a8_lan_iface }} -j DROP` (захист, заради
+#     якого блок існує, — рецензії #392), `create: false` (немає ufw — падати, а не
+#     писати фільтр з нуля) і `backup: true`; перед ним — assert, що a8_lan_iface є
+#     серед ansible_facts['interfaces'] (чуже ім'я — DROP мовчки нічого не ріже);
+#   • жодна задача чи хендлер ролі не кличе ufw (reload/enable/allow/… чи модуль ufw;
+#     рядки `name:` — не виклик): правка ролі не перебудовує фільтр посеред прогону.
+# Межа: перевірка текстова. Пройдуть: ufw через змінну чи скрипт з files/; прапорці між
+# `ufw` і дією (`ufw --dry-run reload`); виклик у `argv:` по рядку на елемент; рестарт
+# docker хендлером, після якого drop-in сам робить `ufw reload` (див. коментар 12b);
+# порядок рядків у ядрі — лише у файлі (рецензії #392: Neon 3.1–3.3, 4.1).
+if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_agent_home:' "$DEFAULTS_Y"; then
+  M25="$(strip_comments "$TASKS/main.yml" | cut -f2-)"
+  UFW_DROPIN='/etc/systemd/system/docker.service.d/ufw-reload.conf'
+  if ! grep -qE "^[[:space:]]+dest:[[:space:]]*\"?${UFW_DROPIN//./\\.}\"?[[:space:]]*$" <<<"$M25"; then
+    violations+=("tasks/main.yml: роль не ставить $UFW_DROPIN — ufw-обв'язка знову лише рукою (інваріант 25)")
+  fi
+  if ! grep -qE "^ExecStartPost=.*ufw reload" "$ROLE/files/ufw-reload.conf" 2>/dev/null; then
+    violations+=("files/ufw-reload.conf: немає ExecStartPost з \`ufw reload\` (інваріант 25)")
+  fi
+  egress_dest="$(grep -oE 'dest:[[:space:]]*"?/etc/systemd/system/docker\.service\.d/[^"[:space:]]*egress[^"[:space:]]*' <<<"$M25" | head -1 | sed -E 's#.*/##' || true)"
+  if [[ -n "$egress_dest" ]] && [[ "$(printf '%s\n' "$egress_dest" ufw-reload.conf | LC_ALL=C sort | tail -1)" != "$egress_dest" ]]; then
+    violations+=("tasks/main.yml: egress-drop-in $egress_dest сортується раніше за ufw-reload.conf — ufw reload зітре egress-правила (інваріант 25)")
+  fi
+  blk="$(awk '
+    /^- name:/ { if (bi && path) { print buf; exit } ; bi = 0; path = 0; buf = "" }
+    { buf = buf "\n" $0 }
+    /^[[:space:]]+(ansible\.builtin\.)?blockinfile:[[:space:]]*$/ { bi = 1 }
+    /^[[:space:]]+path:[[:space:]]*"?\/etc\/ufw\/after\.rules"?[[:space:]]*$/ { path = 1 }
+    END { if (bi && path) print buf }' <<<"$M25")"
+  if [[ -z "$blk" ]]; then
+    violations+=("tasks/main.yml: немає blockinfile на /etc/ufw/after.rules — блок DOCKER-USER знову лише рукою (інваріант 25)")
+  else
+    grep -qE "^[[:space:]]+marker:[[:space:]]*[\"']# \{mark\} A8 DOCKER-USER[\"'][[:space:]]*$" <<<"$blk" ||
+      violations+=("tasks/main.yml: blockinfile after.rules без маркера «# {mark} A8 DOCKER-USER» — V25 (a8-manual-state.sh) блоку не знайде (інваріант 25)")
+    grep -qF ':DOCKER-USER - [0:0]' <<<"$blk" ||
+      violations+=("tasks/main.yml: блок after.rules не оголошує :DOCKER-USER - [0:0] (інваріант 25)")
+    grep -qE '^[[:space:]]+create:[[:space:]]*(false|no)[[:space:]]*$' <<<"$blk" ||
+      violations+=("tasks/main.yml: blockinfile after.rules без create: false — без ufw роль писала б фільтр з нуля (інваріант 25)")
+    grep -qE '^[[:space:]]+backup:[[:space:]]*(true|yes)[[:space:]]*$' <<<"$blk" ||
+      violations+=("tasks/main.yml: blockinfile after.rules без backup: true (інваріант 25)")
+    r25="$(grep -nE '^[[:space:]]+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN[[:space:]]*$' <<<"$blk" | head -1 | cut -d: -f1 || true)"
+    d25="$(grep -nE '^[[:space:]]+-A DOCKER-USER -i \{\{ a8_lan_iface \}\} -j DROP[[:space:]]*$' <<<"$blk" | head -1 | cut -d: -f1 || true)"
+    if [[ -z "$d25" ]]; then
+      violations+=("tasks/main.yml: блок after.rules без «-A DOCKER-USER -i {{ a8_lan_iface }} -j DROP» — вхідні з LAN у контейнери ніщо не ріже (інваріант 25)")
+    elif [[ -z "$r25" ]] || ((r25 > d25)); then
+      violations+=("tasks/main.yml: блок after.rules без RETURN для RELATED,ESTABLISHED перед DROP (інваріант 25)")
+    fi
+  fi
+  if ! grep -qE "a8_lan_iface in ansible_facts\[['\"]interfaces['\"]\]" <<<"$M25"; then
+    violations+=("tasks/main.yml: немає assert, що a8_lan_iface є серед ansible_facts['interfaces'] — з чужим ім'ям DROP мовчки нічого не ріже (інваріант 25)")
+  fi
+  while IFS= read -r -d '' tf; do
+    while IFS=$'\t' read -r ln line; do
+      [[ -z "$ln" ]] && continue
+      violations+=("${tf#"$ROOT"/}:$ln: роль кличе ufw — правка ролі не має перебудовувати фільтр (інваріант 25)")
+    done < <(strip_comments "$tf" | grep -vE $'^[0-9]+\t[[:space:]]*(- )?name:' | grep -E $'^[0-9]+\t.*((community\\.general\\.)?ufw:|(^|[[:space:],\'"[/])ufw[[:space:],\'"]+(reload|enable|disable|allow|deny|reject|limit|reset|route|insert|delete|default|logging))')
+  done < <(find "$TASKS" "$ROLE/handlers" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null | sort -z)
+fi
+
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "::error::Інваріанти ролі A8 порушено (${#violations[@]}):" >&2
   for v in "${violations[@]}"; do
@@ -1613,5 +1854,5 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent"
+echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, ufw-обв'язку docker ставить роль без ufw reload"
 

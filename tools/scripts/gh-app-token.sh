@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # gh-app-token.sh <repo> — токен встановлення GitHub App hart-orchestrator,
 # обмежений одним репозиторієм (S3d, ADR-044 п.6).
 #
@@ -47,6 +47,19 @@ die() { # die <код> <повідомлення>
   echo "gh-app-token: $2" >&2
   exit "$1"
 }
+
+# Чисте середовище (ADR-044 п.5, умова 2): з такими змінними — відмова до ключа. Це
+# сигналізатор, не бар'єр: LD_PRELOAD діє ще на старті bash. BASH_ENV і ENV не діють лише
+# завдяки `-p` у шебанзі та абсолютному шляху до bash (рецензія #377, п. B). Бар'єр —
+# не пустити змінну в процес: хук (умова 1) і проба S3f.
+for _v in $(compgen -e); do
+  case "$_v" in
+    LD_* | BASH_ENV | ENV | PYTHON* | GIT_*)
+      [[ -z "${!_v}" ]] || die 2 "середовище з LD_*, BASH_ENV, ENV, PYTHON* чи GIT_*"
+      ;;
+  esac
+done
+unset _v
 
 [[ $# -eq 1 ]] || die 2 "використання: gh-app-token.sh <flatcraft|hart-inbox>"
 case "$1" in

@@ -18,6 +18,11 @@
 # скрипта й вимагає, щоб кожна впала.
 set -euo pipefail
 export LC_ALL=C
+# Сам набір не тягне в скрипт LD_*/PYTHON*/GIT_* середовища, з якого його запущено (у CI й
+# сесіях Claude Code такі є): скрипт на них відмовляє (умова 2) — це перевіряє окремий сценарій.
+for _v in $(compgen -e); do
+  case "$_v" in LD_* | BASH_ENV | ENV | PYTHON* | GIT_*) unset "$_v" ;; esac
+done
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/gh-app-token.sh
@@ -328,8 +333,8 @@ grep -q 'curl не знайдено' "$ROOT/err" && ok "діагноз — «cur
 refuse "GH_APP_CURL — тека" 2 GH_APP_CURL="$ROOT" -- flatcraft
 refuse "GH_APP_CURL відносний" 2 GH_APP_CURL=curl -- flatcraft
 
-# Змінні довіри TLS викликача до curl не доходять. (BASH_ENV bash виконує ще до
-# скрипта — від нього захищає лише чисте середовище дверей, orch-gh.sh, тут не перевіряється.)
+# Змінні довіри TLS викликача до curl не доходять. (BASH_ENV і ENV — нижче, запуском за
+# шебангом `-p`; `bash <файл>` у run() шебанг обходить.)
 rc=0
 run SSL_CERT_FILE="$ROOT/evil.pem" SSL_CERT_DIR="$ROOT" CURL_HOME="$ROOT" OPENSSL_CONF="$ROOT/evil.cnf" -- flatcraft || rc=$?
 if ((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$TOKEN" ]] &&
@@ -338,6 +343,65 @@ if ((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$TOKEN" ]] &&
 else
   bad "вороже середовище: rc=$rc $(grep -E '^(SSL_CERT_|CURL_HOME|OPENSSL_CONF)' "$LOG/env")"
 fi
+
+# Умова 2 (ADR-044 п.5): з LD_*, BASH_ENV, ENV, PYTHON* чи GIT_* — відмова до ключа.
+for kv in GIT_DIR=/tmp/x PYTHONPATH=/tmp LD_LIBRARY_PATH=/tmp; do
+  refuse "середовище з ${kv%%=*}" 2 "$kv" -- flatcraft
+done
+rc=0
+run LD_LIBRARY_PATH= GIT_DIR= -- flatcraft || rc=$?
+((rc == 0)) && ok "порожні LD_LIBRARY_PATH і GIT_DIR — не відмова" || bad "порожні змінні: rc=$rc $(cat "$ROOT/err")"
+
+# BASH_ENV і ENV: шебанг `#!/bin/bash -p` не виконує їх до перевірки (рецензія #377, п. B).
+# Запуск — за шебангом, не `bash <файл>`: інакше шебанг не діє.
+printf 'touch %q\n' "$ROOT/bash-env-ran" >"$ROOT/bash-env.sh"
+for v in BASH_ENV ENV; do
+  rm -f "$ROOT/bash-env-ran" "$ROOT/out" "$ROOT/err"
+  rm -rf "$LOG"
+  mkdir "$LOG"
+  chmod +x "$UNDER"
+  rc=0
+  env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" GH_APP_CURL="$BIN/curl" \
+    "$v=$ROOT/bash-env.sh" "$UNDER" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
+  if ((rc == 2)) && [[ ! -e "$ROOT/bash-env-ran" ]] && ! curl_called; then
+    ok "$v не виконано, відмова 2 без curl"
+  else
+    bad "$v: rc=$rc, виконано: $([[ -e "$ROOT/bash-env-ran" ]] && echo так || echo ні)"
+  fi
+done
+
+# За шебангом (як кличе orch-gh.sh): щасливий шлях, а SHELLOPTS+PS4 і BASH_FUNC_* — не діють
+# (рецензія дельти #377, пп. 2 і 9; `-p` ігнорує SHELLOPTS і не імпортує функцій).
+shebang() { # shebang [VAR=…]…; stdout → $ROOT/out, stderr → $ROOT/err
+  rm -f "$ROOT/sh-ran" "$ROOT/out" "$ROOT/err"
+  rm -rf "$LOG"
+  mkdir "$LOG"
+  chmod +x "$UNDER"
+  env PATH="$BIN:$PATH" STUB_LOG="$LOG" STUB_TOKEN="$TOKEN" GH_APP_DIR="$APPDIR" GH_APP_CURL="$BIN/curl" \
+    "$@" "$UNDER" flatcraft >"$ROOT/out" 2>"$ROOT/err" </dev/null
+}
+rc=0
+shebang || rc=$?
+((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$TOKEN" ]] && ok "за шебангом: щасливий шлях, токен у stdout" ||
+  bad "за шебангом: rc=$rc $(cat "$ROOT/err")"
+rc=0
+# xtrace надрукував би в stderr і JWT, і токен. (PS4 від root bash і без -p не бере.)
+shebang SHELLOPTS=xtrace || rc=$?
+((rc == 0)) && [[ ! -s "$ROOT/err" ]] && ok "SHELLOPTS=xtrace — не діє, stderr порожній" ||
+  bad "SHELLOPTS=xtrace: rc=$rc, stderr: $(head -c 200 "$ROOT/err")"
+rc=0
+# openssl, бо заглушка curl — bash без -p і функцію з середовища імпортувала б сама.
+shebang "BASH_FUNC_openssl%%=() { touch $ROOT/sh-ran; command openssl \"\$@\"; }" || rc=$?
+((rc == 0)) && [[ ! -e "$ROOT/sh-ran" ]] && ok "BASH_FUNC_openssl — функцію не імпортовано" ||
+  bad "BASH_FUNC_*: rc=$rc, виконано: $([[ -e "$ROOT/sh-ran" ]] && echo так || echo ні)"
+# Негативний контроль (раунд 3, п. 3): `bash <файл>` обходить шебанг `-p` — і ті самі змінні
+# діють. Без цього «ефекту немає» вище могло б означати лише, що тест нічого не міряє.
+rm -f "$ROOT/sh-ran"
+run SHELLOPTS=xtrace -- flatcraft || true
+[[ -s "$ROOT/err" ]] && ok "контроль: без -p SHELLOPTS=xtrace трасує в stderr" || bad "контроль SHELLOPTS: трасування немає"
+run "BASH_FUNC_openssl%%=() { touch $ROOT/sh-ran; command openssl \"\$@\"; }" -- flatcraft || true
+[[ -e "$ROOT/sh-ran" ]] && ok "контроль: без -p BASH_FUNC_openssl імпортовано" || bad "контроль BASH_FUNC: функцію не виконано"
+rm -f "$ROOT/sh-ran"
 
 # Термінал: токен у термінал не друкується.
 rm -rf "$LOG"
@@ -410,6 +474,9 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "тіло помилки у stderr" 's/die 3 "GitHub не видав токен \(HTTP \$code\)\$\{msg:\+: \$msg\}"/die 3 "GitHub не видав токен (HTTP \$code): \$json"/'
   mutate "токен віддано і без 201" 's/\[\[ "\$code" != 201 \|\| -z "\$token" \]\]/[[ -z "\$token" ]]/'
   mutate "id без перевірки на цифри" 's/\[\[ "\$v" =~ \^\[0-9\]\{1,12\}\$ \]\]/true/'
+  mutate "шебанг без -p" 's{\A#!/bin/bash -p\n}{#!/usr/bin/env bash\n}'
+  mutate "середовище: і порожні змінні" 's/      \[\[ -z "\$\{!_v\}" \]\] \|\| die 2/      die 2/'
+  mutate "без перевірки середовища" 's/      \[\[ -z "\$\{!_v\}" \]\] \|\| die 2/      true || die 2/'
   mutate "лише https знято" "s/--proto '=https' //"
   mutate "кінцевий / не знято" 's/while \[\[ "\$DIR" == \*\/ && "\$DIR" != \/ \]\]; do DIR=\$\{DIR%\/\}; done\n//'
   mutate "без Content-Type" "s/  -H 'Content-Type: application\/json' \\\\\n//"
