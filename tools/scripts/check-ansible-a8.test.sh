@@ -2797,6 +2797,33 @@ assert_exit "мутація 25 (ufw): files/ufw-reload.conf видалено →
 mv "$tmproot/ufw-reload.moved" "$mut/infra/ansible/roles/a8/files/ufw-reload.conf"
 assert_exit "інваріант 25 (ufw): після мутацій роль знову чиста → 0" 0 "$mut"
 
+# Дельта-рецензія #391 (Hydrogen п. 1, Sonnet 7a; 18.12).
+mut24 "V29f5: однорядковий argv з ] усередині елемента" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-gh.sh]" "argv: [/usr/bin/env, \"{{ a8_x[0] }}\", /usr/local/libexec/a8-orch/orch-gh.sh]" "без -u PYTHONNOUSERSITE"
+mut24 "V29f3: flow-список, перший рядок — коментар" "    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - /usr/local/libexec/a8-orch/orch-outbox-read.py
+      - \"{{ item }}\"" "    argv:
+      [
+        # двері напряму
+        /usr/local/libexec/a8-orch/orch-outbox-read.py,
+        \"{{ item }}\",
+      ]" "зі змінними play"
+mut24 "V29f: argv: [ з коментарем після дужки" "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]" "    argv: [ # двері напряму
+      /usr/local/libexec/a8-orch/orch-queue.sh, status]" "зі змінними play"
+python3 - "$mut/$VERIFY_Y" <<'PY24E'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]\n"
+b = "    argv: [/usr/bin/env, -u,\n\n\n      PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]\n"
+assert s.count(a) == 1
+open(p, "w", encoding="utf-8").write(s.replace(a, b))
+PY24E
+assert_exit "інваріант 24: порожні рядки посеред flow-списку не рвуть пару -u PYTHONNOUSERSITE → 0" 0 "$mut"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
 else

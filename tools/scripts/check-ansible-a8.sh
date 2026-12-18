@@ -1625,9 +1625,13 @@ fi
 # коментар чи `fail_msg` з тим самим текстом вимогу не закриває. argv — у трьох формах:
 # `[…]` в рядку, `[` з елементами на наступних рядках (так його переносить prettier) і
 # блоковий список; порожній рядок усередині списку його не обриває.
-# Межа: перевірка текстова. Пройде: шлях дверей через змінну, `cd` у `chdir` з відносним
-# шляхом, `that:` flow-списком чи одним рядком з `and`, assert з `when:`, що його
-# вимикає, проба, винесена в include з іншої ролі, `script:`, чужа колекція.
+# Межа: перевірка текстова. Пройде непоміченим: шлях дверей через змінну; двері не першим
+# словом команди (`VAR=1 <двері>`, `$(…)`, `( … )`, `sh -c "…"`, `sudo`, `timeout`); кома в
+# лапках усередині `argv: […]`; значення `command:` на наступному рядку без `>`/`|`; assert
+# з `when:`, що його вимикає; проба, винесена в include з іншої ролі; `script:`; чужа
+# колекція. `that:` у формі, якої розбір не знає (`that: >-`, flow `[…]`, `a and b`,
+# `rc==126` без пробілів, `assert: {…}`): для брудної проби це ПОРУШЕННЯ (умови не знайдено —
+# fail closed), а для чистої вимога `not in` мовчки не вмикається.
 door_files=()
 for d in "$TASKS" "$ROLE/handlers"; do
   [[ -d "$d" ]] || continue
@@ -1641,9 +1645,12 @@ door_runs="$(for f in "${door_files[@]}"; do
     function ind(x) { match(x, /^[ \t]*/); return RLENGTH }
     # judge — один виклик: список слів через кому. Двері першим словом — брудно; env
     # перед дверима — чисто лише з `-u PYTHONNOUSERSITE` між env і дверима.
-    function judge(list,   n, a, i, j, k, v) {
-      n = split(list, a, ",")
-      for (i = 1; i <= n; i++) a[i] = trim(a[i])
+    # Порожні елементи відкидаються: порожній чи закоментований рядок у списку, кома в
+    # кінці рядка дають їх, а порожній a[1] мовчки знімав би вирок (дельта-рецензія #391).
+    function judge(list,   t, m, n, a, i, j, k, v, x) {
+      m = split(list, t, ","); n = 0
+      for (i = 1; i <= m; i++) { x = trim(t[i]); if (x != "") a[++n] = x }
+      if (n == 0) return
       if (isdoor(a[1])) { mark("dirty"); return }
       if (!isenv(a[1])) return
       for (j = 2; j <= n; j++) if (isdoor(a[j])) break
@@ -1661,22 +1668,24 @@ door_runs="$(for f in "${door_files[@]}"; do
     function mark(v) { if (kind == "dirty" || (kind == "badenv" && v == "clean")) return; kind = v }
     # Порожній register — «-»: таб для read — пробільний IFS, два таби поспіль злилися б,
     # і шлях файла зсунувся б у поле register (так було до рецензії #391).
-    function flush() { if (kind != "") print start "\t" kind "\t" (reg == "" ? "-" : reg) "\t" file "\t" name
+    function flush() { if (kind != "") print (start == "" ? 0 : start) "\t" kind "\t" (reg == "" ? "-" : reg) "\t" file "\t" name
       kind = ""; reg = ""; name = ""; blk = 0; flow = 0; scal = 0; items = "" }
     scal && ($2 ~ /^[ \t]*$/ || ind($2) > sind) { items = items ssep $2; next }
     scal { scal = 0; judge_sh(items); items = "" }
     $2 ~ /^[ \t]*- name:/ { flush(); start = $1; name = $2; sub(/^[ \t]*- name:[ \t]*/, "", name); next }
     $2 ~ /^[ \t]+register:/ { reg = $2; sub(/^[ \t]+register:[ \t]*/, "", reg); reg = trim(reg) }
-    flow { l = $2; done = (l ~ /\]/); sub(/\].*$/, "", l); items = items (items == "" ? "" : ",") l
-      if (done) { flow = 0; gsub(/,[ \t]*,/, ",", items); judge(items) }; next }
+    # Кінець списку — `]` наприкінці рядка, не будь-яка: `{{ x[0] }}` усередині елемента
+    # не обриває список (дельта-рецензія #391: однорядковий список обрізався за першою `]`).
+    flow { l = $2; done = (l ~ /\][ \t]*$/); sub(/\][ \t]*$/, "", l); items = items "," l
+      if (done) { flow = 0; judge(items) }; next }
     blk && $2 ~ /^[ \t]*$/ { next }
     blk && items == "" && $2 ~ /^[ \t]+\[/ { blk = 0; flow = 1; l = $2; sub(/^[ \t]+\[/, "", l)
-      done = (l ~ /\]/); sub(/\].*$/, "", l); items = l
+      done = (l ~ /\][ \t]*$/); sub(/\][ \t]*$/, "", l); items = l
       if (done) { flow = 0; judge(items) }; next }
     blk && $2 ~ /^[ \t]+- / { it = $2; sub(/^[ \t]+- /, "", it); items = items (items == "" ? "" : ",") it; next }
     blk { blk = 0; judge(items) }
     $2 ~ /^[ \t]+argv:[ \t]*\[/ { l = $2; sub(/^[ \t]+argv:[ \t]*\[/, "", l)
-      if (l ~ /\]/) { sub(/\].*$/, "", l); judge(l) } else { flow = 1; items = l }; next }
+      if (l ~ /\][ \t]*$/) { sub(/\][ \t]*$/, "", l); judge(l) } else { flow = 1; items = l }; next }
     $2 ~ /^[ \t]+argv:[ \t]*$/ { blk = 1; items = ""; next }
     $2 ~ /^[ \t]+(cmd|(ansible\.builtin\.)?(command|shell|raw)):[ \t]*[^ \t]/ {
       l = $2; sub(/^[ \t]+[a-z._]+:[ \t]*/, "", l)
