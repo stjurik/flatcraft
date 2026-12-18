@@ -7,10 +7,12 @@
 # «спроєктовано, НЕ побудовано»). Роль готує запобіжники ДО того, як з'явиться
 # те, що їх потребує — саме такий порядок вимагає docs/19 §7 п.5.
 #
-# ЧОГО РОЛЬ СВІДОМО НЕ ЧІПАЄ: sshd і ufw. Помилка в будь-якому з них на
-# headless-машині без консолі коштує втрати доступу, а виграш нульовий — обидва
-# вже налаштовані вручну з чекпоінтом (docs/19 §B.2, §B.3). Автоматизувати їх
-# варто окремим прогоном, у якому є фізичний доступ до машини.
+# ЧОГО РОЛЬ СВІДОМО НЕ ЧІПАЄ: sshd і правила ufw (дефолти, дозволи вхідного).
+# Помилка в будь-якому з них на машині, до консолі якої треба окремо підключати
+# клавіатуру й монітор, коштує втрати доступу, а виграш нульовий — обидва вже
+# налаштовані вручну з чекпоінтом (docs/19 §B.2, §B.3). Дві частини ufw-обв'язки
+# роль з #117 ставить сама (розділ 12b): drop-in ufw-reload.conf і блок DOCKER-USER
+# в after.rules — з тим самим вмістом, що стояв руками, і без `ufw reload`.
 
 # ─── 0. Передумови: краще впасти зрозуміло, ніж налаштувати не ту машину ────
 - name: Assert target is Ubuntu
@@ -1313,6 +1315,71 @@
     daemon_reload: true
   when: not ansible_check_mode
 
+# ─── 12b. ufw-обв'язка docker (#117, рішення yurii 17.12 — варіант а) ──────
+# Обидві частини до 17.12 стояли на A8 руками (знайдено read-only 18.09); вміст узято
+# з дампу `a8-manual-state.sh inventory` 17.12 (hart-inbox #62). Конфігурація, якої
+# немає в git, не існує (CLAUDE.md §0 п.5).
+#
+# БЕЗПЕКА ЗАСТОСУВАННЯ БЕЗ КОНСОЛІ. Вміст — той самий, що на машині, тож перше
+# `--check --diff` мусить дати нуль змін на цих задачах; лише тоді застосовувати.
+# Сама роль ufw не кличе (інваріант 25). АЛЕ: якщо в тому самому прогоні зміниться
+# daemon.json, хендлер `Restart docker` перезапустить docker, а цей drop-in після
+# старту зробить `ufw reload` — і новий after.rules набуде сили в цьому ж прогоні
+# (рецензії #392: Neon 1.1, Sonnet 2в, Hydrogen 3). Тому зміну блоку і зміну
+# daemon.json не поєднувати в одному застосуванні; гейт — той самий `--check --diff`.
+# Дозволів вхідного ufw (ssh, tailnet) ці файли не стосуються: DOCKER-USER — ланцюг
+# FORWARD у контейнери. Інваріант 25, на машині — V25 (a8-manual-state.sh).
+- name: Assert the LAN interface for the DOCKER-USER drop exists on the machine
+  # Чуже ім'я не зламає after.rules, але DROP мовчки нічого не різатиме — LAN
+  # відкритий без жодної помилки (рецензії #392: Hydrogen 4, Sonnet 3).
+  ansible.builtin.assert:
+    that:
+      - a8_lan_iface is match('^[A-Za-z0-9_.-]{1,15}$')
+      - a8_lan_iface in ansible_facts['interfaces']
+    fail_msg: >-
+      a8_lan_iface='{{ a8_lan_iface }}' — не ім'я інтерфейсу або його немає на машині
+      (є: {{ ansible_facts['interfaces'] | join(', ') }}).
+    quiet: true
+
+- name: Create docker drop-in directory for the ufw reload
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the ufw reload drop-in for docker
+  # Ім'я — частина механізму: drop-in'и виконуються в порядку імен, і zz-a8-egress.conf
+  # (розділ 13) мусить іти ПІСЛЯ цього — спершу ufw перечитує ланцюг, потім egress-правила.
+  ansible.builtin.copy:
+    src: ufw-reload.conf
+    dest: /etc/systemd/system/docker.service.d/ufw-reload.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Declare the DOCKER-USER chain in ufw after.rules
+  # create: false — after.rules дає пакет ufw; немає файла — ufw не налаштовано за
+  # docs/19 §B.3, і роль падає, а не пише фільтр з нуля. backup: true — копія поруч
+  # на випадок, якщо блок колись зміниться.
+  ansible.builtin.blockinfile:
+    path: /etc/ufw/after.rules
+    marker: "# {mark} A8 DOCKER-USER"
+    create: false
+    backup: true
+    block: |
+      # Docker обходить UFW: опубліковані порти доступні з LAN попри deny incoming.
+      # Цей блок ріже вхідні з'єднання з фізичного інтерфейсу в контейнери,
+      # але лишає зворотний трафік для з'єднань, ініційованих самими контейнерами.
+      *filter
+      :DOCKER-USER - [0:0]
+      -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP
+      -A DOCKER-USER -j RETURN
+      COMMIT
+
 # ─── 13. Вікно без egress-фільтра ──────────────────────────────────────────
 - name: Create docker drop-in directory
   ansible.builtin.file:
@@ -1352,8 +1419,8 @@
     mode: "0755"
 
 - name: Install the manual-state check for verify
-  # a8-manual-state.sh (#306) — ручні правки A8, яких роль свідомо не робить (ufw,
-  # docker.service.d/ufw-reload.conf, блок DOCKER-USER в after.rules), проти їхнього
+  # a8-manual-state.sh (#306) — ручний стан A8, якого роль свідомо не робить (правила
+  # ufw, sshd), і ufw-обв'язка docker, яку з #117 ставить роль (розділ 12b), проти
   # опису в docs/19 і README; лише читання. V25 кличе саме цю копію і звіряє суму.
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../../tools/scripts/a8-manual-state.sh"
