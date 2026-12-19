@@ -3,3 +3,5 @@
 dash-ipv6-boundary.test.sh #248
 dash-quotas.test.sh #378
 dash-inbox.test.sh #166
+digest-cron.test.sh #393
+backup-watch.test.sh #394
