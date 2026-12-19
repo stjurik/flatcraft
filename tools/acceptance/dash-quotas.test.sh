@@ -183,10 +183,13 @@ cat "$T/usage.txt"
 EOF
 chmod +x "$T/alt/agy-alt"
 O="$T/o4b.json"
-run "$O" DASH_AGY="$T/alt/agy-alt" -- --now "$NOW"
-if [[ $rc -eq 0 ]] && [[ "$(jq -r '.status + "|" + .origin' "$O" 2>/dev/null)" == "ok|measured" ]] &&
-  [[ "$(cat "$T/agy-alt-args" 2>/dev/null)" == "-p /usage" ]]; then
-  ok "DASH_AGY на заглушку поза PATH — скрипт кличе саме її, з «-p /usage»"
+# У PATH лежить інша робоча заглушка: DASH_AGY має перемогти її, а не бути запасним
+# варіантом після пошуку в PATH (дельта-рецензія #379, Hydrogen п. 3).
+rm -f "$T/agy-args"
+run "$O" PATH="$T/bin:$PATH" DASH_AGY="$T/alt/agy-alt" -- --now "$NOW"
+if [[ $rc -eq 0 ]] && valid "$O" && [[ "$(jq -r '.status + "|" + .origin' "$O" 2>/dev/null)" == "ok|measured" ]] &&
+  [[ "$(cat "$T/agy-alt-args" 2>/dev/null)" == "-p /usage" ]] && [[ ! -e "$T/agy-args" ]]; then
+  ok "DASH_AGY на заглушку поза PATH — скрипт кличе саме її (не agy з PATH), з «-p /usage»"
 else
   bad "DASH_AGY — rc=$rc, аргументи «$(cat "$T/agy-alt-args" 2>/dev/null)», $(head -c 300 "$O" 2>/dev/null)"
 fi
