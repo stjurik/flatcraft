@@ -180,6 +180,43 @@ rc=0
 run A8_EXECUTOR=claude CLAUDE_CODE_OAUTH_TOKEN=tok A8_HOME_SRC="$LANE" || rc=$?
 ((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
   ok "токен Claude з текою задачі gemini → відмова (2), docker не викликано" || bad "claude+токен з LANE: rc=$rc"
+# Контрольна сума lefthook (пілот #248, 20.12): на запис — рівно файл задачі
+# поверх .git/info/lefthook.checksum, а не .git чи .git/info.
+mkdir -p "$ROOT/repo/.git/info" "$ROOT/lhs"
+LHDST="$ROOT/repo/.git/info/lefthook.checksum"
+: >"$LHDST"
+: >"$ROOT/lhs/sum"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 0)) && has_arg "$ROOT/lhs/sum:$LHDST" && has_arg "$ROOT/repo/.git:$ROOT/repo/.git:ro" &&
+  ! mentions "$ROOT/repo/.git/info:" &&
+  ok "gemini: контрольна сума lefthook — файлом задачі поверх .git/info/lefthook.checksum, .git лишається для читання" ||
+  bad "gemini lefthook.checksum (rc=$rc): $(grep -F lefthook "$ROOT/docker-args" 2>/dev/null) $(cat "$ROOT/out")"
+ln -s "$ROOT/lhs/sum" "$ROOT/lhs/link"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/link" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok "A8_LH_SUM — симлінк → відмова (2)" || bad "A8_LH_SUM симлінк: rc=$rc"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/none" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok "A8_LH_SUM — файла немає → відмова (2)" || bad "A8_LH_SUM немає: rc=$rc"
+mv "$LHDST" "$ROOT/lhs/dst-real"
+ln -s "$ROOT/lhs/dst-real" "$LHDST"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok "ціль .git/info/lefthook.checksum — симлінк → відмова (2)" || bad "ціль-симлінк: rc=$rc"
+rm -f "$LHDST"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok "цілі .git/info/lefthook.checksum немає → відмова (2), а не порожнє монтування" || bad "ціль відсутня: rc=$rc"
+: >"$LHDST"
+rc=0
+run A8_EXECUTOR=claude CLAUDE_CODE_OAUTH_TOKEN=tok A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 0)) && ! mentions "$ROOT/lhs/sum" &&
+  ok "смуга Claude (спільний \$HOME, .git на запис) — файл задачі не монтується" || bad "claude з A8_LH_SUM (rc=$rc)"
 rc=0
 run A8_EXECUTOR=claude A8_HOME_SRC="$LANE" || rc=$?
 ((rc == 0)) && has_arg "$LANE:$CH" && ! mentions CLAUDE_CODE_OAUTH_TOKEN &&
@@ -289,6 +326,11 @@ elif [[ -z "${A8_RUNNER_UNDER_TEST:-}" ]]; then
   mutate "A8_WT_ADMIN поза .git/worktrees прийнято" 's/    if \[\[ "\$\{A8_WT_ADMIN%\/\*\}" != "\$GITDIR\/worktrees" \|\| /    if [[ /'
   mutate "A8_WT_ADMIN-симлінк прийнято" 's/      -L "\$A8_WT_ADMIN" \|\| ! -d "\$A8_WT_ADMIN"/      ! -d "\$A8_WT_ADMIN"/'
   mutate "сховище задачі без GIT_OBJECT_DIRECTORY" 's/ -e GIT_OBJECT_DIRECTORY="\$A8_OBJ_DIR"\n/\n/'
+  mutate "контрольну суму lefthook не змонтовано" 's/    OPT_ARGS\+=\(-v "\$A8_LH_SUM:\$lh_dst"\)\n//'
+  mutate "A8_LH_SUM-симлінк прийнято" 's/\[\[ -L "\$A8_LH_SUM" \|\| /[[ /'
+  mutate "ціль lefthook.checksum-симлінк прийнято" 's/ -L "\$lh_dst" \|\|//'
+  mutate "відсутню ціль lefthook.checksum прийнято" 's/ \|\| ! -f "\$lh_dst" \]\]/ ]]/'
+  mutate ".git/info на запис замість одного файла" 's/OPT_ARGS\+=\(-v "\$A8_LH_SUM:\$lh_dst"\)/OPT_ARGS+=(-v "\$A8_LH_SUM:\$lh_dst" -v "\$GITDIR\/info:\$GITDIR\/info")/'
   mutate "головний клон на запис і для задачі gemini" 's/  REPO_RO=":ro"\n//'
   mutate "node_modules/.bin головного клону в PATH задачі gemini" 's/  CPATH="\$WORKTREE\/node_modules\/.bin:\/usr\/local\/sbin/  CPATH="\$WORKTREE\/node_modules\/.bin:{{ a8_repo_dir }}\/node_modules\/.bin:\/usr\/local\/sbin/'
   mutate "worktree = головний клон прийнято" 's/(    echo "a8-run-agent: worktree задачі зі своїм[^\n]*\n)    exit 2\n/$1/'

@@ -673,9 +673,23 @@ snapshot_git
 # (третій погляд Sonnet на безпеку). На запис — ще лише адмінка свого worktree
 # (HEAD, index). Коміт у головний клон тік забирає сам — `fetch` з перевіркою
 # об'єктів (крок 5′). obj.git робить тік, його config контейнер не бачить.
+#
+# І своя контрольна сума lefthook (пілот #248, 20.12: `failed deps`).
+# `prepare: lefthook install` пише хуки в $HOME контейнера, але контрольну суму —
+# у `.git/info/lefthook.checksum` спільного .git, а він для задачі gemini лише для
+# читання. Тому обгортка накриває рівно цей один файл файлом задачі
+# (`A8_LH_SUM`), а сам .git лишається закритим. Ціль монтування мусить існувати
+# на хості: її створює тік (довірений, до контейнера), порожньою — вмісту
+# lefthook не читає, лише порівнює. Симлінк на її місці — відмова: тік писав би
+# за ним у чужий файл.
 if [[ -n "$lane_root" ]]; then
   wt_admin="$A8_REPO_DIR/.git/worktrees/${wt##*/}"
+  lh_host="$A8_REPO_DIR/.git/info/lefthook.checksum"
   if ! herr="$( (umask 077 && rm_tree "$lane_root" && mkdir -p "$lane_root/home" &&
+    : >"$lane_root/lefthook.checksum" &&
+    { [[ -f "$lh_host" && ! -L "$lh_host" ]] ||
+      { [[ ! -e "$lh_host" && ! -L "$lh_host" && -d "${lh_host%/*}" && ! -L "${lh_host%/*}" ]] && : >"$lh_host"; } ||
+      { echo "$lh_host — не звичайний файл або симлінк"; false; }; } &&
     lgit "$lane_root/obj.git" init --quiet --bare &&
     printf '%s\n' "$A8_REPO_DIR/.git/objects" >"$lane_root/obj.git/objects/info/alternates" &&
     { [[ -d "$wt_admin" && ! -L "$wt_admin" &&
@@ -686,6 +700,7 @@ if [[ -n "$lane_root" ]]; then
     exit 0
   fi
   export A8_HOME_SRC="$lane_root/home" A8_WT_ADMIN="$wt_admin" A8_OBJ_DIR="$lane_root/obj.git/objects"
+  export A8_LH_SUM="$lane_root/lefthook.checksum"
 fi
 drc=0
 "$RUNNER" "$wt" pnpm install --frozen-lockfile >>"$log" 2>&1 || drc=$?
