@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# a8-manual-state.sh — ручні правки A8, яких роль не робить, проти їхнього опису (#306).
+# a8-manual-state.sh — ручний і ufw-стан A8 проти його опису (#306, #117).
 #
 # ЧОМУ. 2026-11-07 двері a8-ctl виявились зачиненими через `AllowUsers yurii`,
 # дописаний на A8 руками: рядка не було ні в ролі, ні в docs/19, і зелений verify
 # про нього не знав. CLAUDE.md §0 п.5: «конфігурація, якої немає в git, не існує».
-# Частину стану A8 роль свідомо не чіпає (sshd, ufw — помилка там коштує доступу
-# до машини без консолі), тож для неї лишається одне: описати в git і перевіряти
-# ЧИТАННЯМ, що машина відповідає опису.
+# Частину стану A8 роль свідомо не чіпає (sshd і правила ufw — помилка там коштує
+# доступу до машини, до консолі якої треба окремо підключати клавіатуру й монітор),
+# тож для неї лишається одне: описати в git і перевіряти ЧИТАННЯМ, що машина
+# відповідає опису. ufw-обв'язку docker (пп. 2–3) з #117 ставить роль, а тут
+# перевіряється, що на машині стоїть саме вона.
 #
 # Два режими, обидва лише читають (від root — ufw і sshd -T без root не відповідають):
 #   check      — описане проти фактичного; 0 — збігається, 1 — ні (рядок «✗» на
@@ -20,20 +22,25 @@
 #      джерелом Anywhere без прив'язки до інтерфейсу («… on <інтерфейс>»). Адреси
 #      LAN і tailnet у репозиторії не пишемо: дозволене з конкретної адреси чи
 #      інтерфейсу проходить і друкується в рядку ✓ — його видно у verify.
-#   2. docker.service.d/ufw-reload.conf (README ролі, знайдено read-only
-#      2026-09-18): є і робить `ufw reload` у ExecStartPost. На ньому стоїть
-#      порядок drop-in'а zz-a8-egress.conf (a8-egress-dropin.conf.j2).
-#   3. /etc/ufw/after.rules (README ролі): блок `# BEGIN A8 DOCKER-USER` з рядком
-#      `:DOCKER-USER - [0:0]` — звідси ланцюг DOCKER-USER, у який роль вставляє
-#      egress-правила.
+#   2. docker.service.d/ufw-reload.conf (з #117 ставить роль, files/ufw-reload.conf;
+#      до того — рукою з 2026-09): є і робить `ufw reload` у ExecStartPost. На ньому
+#      стоїть порядок drop-in'а zz-a8-egress.conf (a8-egress-dropin.conf.j2).
+#   3. /etc/ufw/after.rules (з #117 — blockinfile ролі): між маркерами
+#      `# BEGIN/END A8 DOCKER-USER` — `:DOCKER-USER - [0:0]` (ланцюг, у який роль
+#      вставляє egress-правила), RETURN для RELATED,ESTABLISHED і ПІСЛЯ нього
+#      `-A DOCKER-USER -i <інтерфейс> -j DROP`, причому інтерфейс є на машині
+#      (/sys/class/net): саме DROP ріже вхідні з LAN у контейнери, і з чужим ім'ям
+#      інтерфейсу він мовчки нічого не ріже (рецензії #392).
 # sshd перевіряє a8-ssh-doors.sh (V22j–k, PR #305), тут — лише в inventory.
 #
-# ЧОГО НЕ ПЕРЕВІРЯЄ. `99-a8.conf` (sysctl чи journald — опису ніде немає, #284):
-# лише inventory, доки людина не опише вміст. Правила ip6tables/nft поза ufw.
+# ЧОГО НЕ ПЕРЕВІРЯЄ. `99-a8.conf` (logind і journald, опис — docs/19 §B.7, #284):
+# лише inventory. Правила ip6tables/nft поза ufw.
 # Чи справжні правила ufw у ядрі збігаються з `ufw status` (ufw друкує свої
 # файли правил, а не iptables -S).
 #
-# Шви для тесту: A8_UFW (ufw), A8_ETC (/etc), A8_SSHD (sshd).
+# Чи правила з after.rules справді в ядрі (`iptables -S DOCKER-USER`) — лише файл.
+#
+# Шви для тесту: A8_UFW (ufw), A8_ETC (/etc), A8_SSHD (sshd), A8_SYSNET (/sys/class/net).
 set -uo pipefail
 
 UFW="${A8_UFW:-ufw}"
@@ -41,6 +48,7 @@ ETC="${A8_ETC:-/etc}"
 SSHD="${A8_SSHD:-/usr/sbin/sshd}"
 DROPIN="$ETC/systemd/system/docker.service.d/ufw-reload.conf"
 AFTER="$ETC/ufw/after.rules"
+SYSNET="${A8_SYSNET:-/sys/class/net}"
 
 mode="${1:-}"
 case "$mode" in
@@ -100,10 +108,26 @@ check_after_rules() {
     bad+=("$AFTER немає — ланцюг DOCKER-USER для egress-правил ніхто не оголошує")
     return
   fi
-  if grep -qxF '# BEGIN A8 DOCKER-USER' "$AFTER" && grep -qxF ':DOCKER-USER - [0:0]' "$AFTER"; then
-    ok+=("$AFTER: блок «# BEGIN A8 DOCKER-USER» з «:DOCKER-USER - [0:0]» — як в описі")
-  else
+  # Лише рядки МІЖ маркерами: DROP деінде у файлі — не той блок.
+  local blk ret drop iface
+  blk="$(sed -n '/^# BEGIN A8 DOCKER-USER$/,/^# END A8 DOCKER-USER$/p' "$AFTER")"
+  if [[ -z "$blk" ]] || ! grep -qxF ':DOCKER-USER - [0:0]' <<<"$blk"; then
     bad+=("$AFTER без блоку «# BEGIN A8 DOCKER-USER» і рядка «:DOCKER-USER - [0:0]» — розходиться з описом (README ролі)")
+    return
+  fi
+  ret="$(grep -nxE -- '-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN' <<<"$blk" | head -n 1 | cut -d: -f1)"
+  drop="$(grep -nxE -- '-A DOCKER-USER -i [A-Za-z0-9_.-]+ -j DROP' <<<"$blk" | head -n 1)"
+  if [[ -z "$drop" ]]; then
+    bad+=("$AFTER: у блоці A8 немає «-A DOCKER-USER -i <інтерфейс> -j DROP» — вхідні з LAN у контейнери ніщо не ріже")
+    return
+  fi
+  iface="$(sed -E 's/.* -i ([^ ]+) -j DROP$/\1/' <<<"${drop#*:}")"
+  if [[ -z "$ret" ]] || ((ret > ${drop%%:*})); then
+    bad+=("$AFTER: у блоці A8 немає RETURN для RELATED,ESTABLISHED перед DROP — DROP різав би й відповіді на з'єднання самих контейнерів")
+  elif [[ ! -e "$SYSNET/$iface" ]]; then
+    bad+=("$AFTER: DROP з інтерфейсу «$iface», якого на машині немає — правило нічого не ріже (a8_lan_iface)")
+  else
+    ok+=("$AFTER: блок A8 — :DOCKER-USER, RETURN для RELATED,ESTABLISHED, DROP з $iface — як в описі")
   fi
 }
 

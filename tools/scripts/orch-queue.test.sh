@@ -66,6 +66,34 @@ expect_deny() { # expect_deny <назва> <аргументи…>
   if [[ $rc == 126 ]] && ! called; then ok "$name"; else bad "$name — rc=$rc, ssh викликано: $(called && argv): $out"; fi
 }
 
+# ─── Умова 2: чисте середовище дверей (ADR-044 п.5) ─────────────────────────
+# Маркер-бібліотека для умови 2: конструктор пише рядок у $MARK_FILE — доказ, що LD_PRELOAD
+# справді завантажився; двері після цього мусять відмовити, нічого не зробивши.
+build_marker() { # build_marker <шлях.so> — 0, якщо зібрано
+  command -v cc >/dev/null || return 1
+  printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' \
+    '__attribute__((constructor)) static void m(void){const char*p=getenv("MARK_FILE");if(p){FILE*f=fopen(p,"a");if(f){fputs("loaded\n",f);fclose(f);}}}' |
+    cc -shared -fPIC -o "$1" -x c - 2>/dev/null
+}
+for kv in LD_PRELOAD=/nonexistent.so PYTHONPATH=/tmp GIT_DIR=/tmp/x ENV=/tmp/x; do
+  run "$kv" -- status
+  [[ $rc == 126 ]] && ! called && ok "середовище з ${kv%%=*} → 126, ssh не викликано" || bad "середовище ${kv%%=*}: rc=$rc $out"
+done
+run LD_LIBRARY_PATH= PYTHONPATH= GIT_DIR= -- status
+[[ $rc == 0 ]] && called && ok "порожні LD_LIBRARY_PATH, PYTHONPATH, GIT_DIR — не відмова (рецензія #377, G)" ||
+  bad "порожні змінні: rc=$rc $out"
+printf 'echo ran >>"%s"\n' "$W/bashenv.log" >"$W/bashenv.sh"
+run BASH_ENV="$W/bashenv.sh" -- status
+[[ $rc == 126 ]] && ! called && [[ ! -e "$W/bashenv.log" ]] &&
+  ok "BASH_ENV → 126; сам файл не виконано (bash -p)" || bad "BASH_ENV: rc=$rc $(cat "$W/bashenv.log" 2>/dev/null) $out"
+if build_marker "$W/marker.so"; then
+  run LD_PRELOAD="$W/marker.so" MARK_FILE="$W/marker.log" -- status
+  [[ $rc == 126 ]] && ! called && [[ -s "$W/marker.log" ]] &&
+    ok "LD_PRELOAD з маркер-бібліотекою: завантажилась, але двері — 126 без ssh" || bad "маркер: rc=$rc $out"
+else
+  echo "· LD_PRELOAD з маркер-бібліотекою — пропущено (немає cc)"
+fi
+
 # ─── Дозволене ─────────────────────────────────────────────────────────────
 run -- status
 [[ $rc == 0 && "$(argv)" == "-F $W/etc/ssh_config a8-local status" ]] &&
@@ -88,9 +116,10 @@ run -- enqueue "$OUT/task.json"
 [[ $rc == 0 ]] && called && ok "enqueue <outbox>/<ім'я> — теж" || bad "enqueue повним шляхом: $out"
 run -- requeue a1 b-2.x
 [[ $rc == 0 && "$(argv)" == "-F $W/etc/ssh_config a8-local requeue a1 b-2.x" ]] && ok "requeue кількох id" || bad "requeue: $(called && argv)"
-run FROM_MODEL=1 LD_PRELOAD=/nonexistent.so -- status
-called && ! grep -qE '^(FROM_MODEL|LD_PRELOAD)=' "$W/ssh.env" && ok "ssh стартує з чистим середовищем (env -i)" ||
-  bad "середовище моделі дійшло до ssh: $(grep -E 'FROM_MODEL|LD_PRELOAD' "$W/ssh.env" 2>/dev/null)"
+# LD_PRELOAD тепер — відмова ще до ssh (умова 2, вище); тут — решта середовища моделі.
+run FROM_MODEL=1 -- status
+called && ! grep -q '^FROM_MODEL=' "$W/ssh.env" && ok "ssh стартує з чистим середовищем (env -i)" ||
+  bad "середовище моделі дійшло до ssh: $(grep -E 'FROM_MODEL' "$W/ssh.env" 2>/dev/null)"
 
 run ORCH_CTL_DIR="$W/none" FROM_MODEL=1 -- status
 called && ! grep -q '^FROM_MODEL=' "$W/ssh.env" && ok "T470: ssh теж з чистим середовищем" || bad "T470: середовище моделі дійшло до ssh"
@@ -216,6 +245,10 @@ PY
 }
 if [[ -z "${ORCH_QUEUE_UNDER_TEST:-}${ORCH_READER_UNDER_TEST:-}" && $fail == 0 ]]; then
   mutant Q "дієслово pause пропускається" '  *) deny "дієслово' '  pause) exec "${T[@]}" pause ;; *) deny "дієслово'
+  mutant Q "двері без перевірки середовища" '      if [[ -n "${!_v}" ]]; then' '      if false; then'
+  mutant Q "середовище: і порожні змінні" '      if [[ -n "${!_v}" ]]; then' '      if true; then'
+  mutant Q "середовище: лише LD_*" '    LD_* | BASH_ENV | ENV | PYTHON* | GIT_*)' '    LD_*)'
+  mutant Q "середовище: без GIT_*" '    LD_* | BASH_ENV | ENV | PYTHON* | GIT_*)' '    LD_* | BASH_ENV | ENV | PYTHON*)'
   mutant Q "id без перевірки" '      [[ "$id" =~ $ID_RE ]] || deny' '      true || deny'
   mutant Q "перевірка лише першого id" '    for id in "$@"; do' '    for id in "$1"; do'
   mutant Q "status з аргументами" '    (($# == 0)) || deny "status без аргументів"' '    :'

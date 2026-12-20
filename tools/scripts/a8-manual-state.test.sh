@@ -33,12 +33,15 @@ setup() { # setup <тека> <вивід ufw status verbose>
   printf '#!/usr/bin/env bash\necho "passwordauthentication no"\necho "allowusers yurii"\n' >"$d/bin/sshd"
   chmod +x "$d/bin/"*
   printf '[Service]\nExecStartPost=/usr/sbin/ufw reload\n' >"$d/etc/systemd/system/docker.service.d/ufw-reload.conf"
-  printf '%s\n' '# rules.input-after' '# BEGIN A8 DOCKER-USER' '*filter' ':DOCKER-USER - [0:0]' 'COMMIT' '# END A8 DOCKER-USER' >"$d/etc/ufw/after.rules"
+  printf '%s\n' '# rules.input-after' '# BEGIN A8 DOCKER-USER' '*filter' ':DOCKER-USER - [0:0]' \
+    '-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN' '-A DOCKER-USER -i lan0 -j DROP' \
+    '-A DOCKER-USER -j RETURN' 'COMMIT' '# END A8 DOCKER-USER' >"$d/etc/ufw/after.rules"
+  mkdir -p "$d/sys/lan0"
 }
 
 run() { # run <тека> <режим>
   rc=0
-  A8_UFW="$1/bin/ufw" A8_ETC="$1/etc" A8_SSHD="$1/bin/sshd" "$SCRIPT" "$2" >"$tmp/out" 2>&1 || rc=$?
+  A8_UFW="$1/bin/ufw" A8_ETC="$1/etc" A8_SSHD="$1/bin/sshd" A8_SYSNET="$1/sys" "$SCRIPT" "$2" >"$tmp/out" 2>&1 || rc=$?
 }
 
 expect() { # expect <назва> <код> <підрядок або ""> <тека> [режим]
@@ -62,6 +65,30 @@ d="$tmp/d"
 setup "$d" "$HEAD
 $LAN"
 expect "docs/19 §B.3: лише 22/tcp з LAN, drop-in і блок after.rules як в описі → 0" 0 "вхідних дозволів 1: 22/tcp ← 192.0.2.0/24" "$d"
+expect "блок after.rules: RETURN, DROP з наявного інтерфейсу — друкується → 0" 0 "DROP з lan0" "$d"
+# Рецензії #392 (Hydrogen, Neon 3.5, Sonnet 2а): захист, заради якого блок існує, — DROP.
+sed -i '/-j DROP$/d' "$d/etc/ufw/after.rules"
+expect "after.rules без DROP у блоці → 1" 1 "немає «-A DOCKER-USER -i <інтерфейс> -j DROP»" "$d"
+setup "$d" "$HEAD
+$LAN"
+rmdir "$d/sys/lan0"
+expect "DROP з інтерфейсу, якого немає на машині → 1" 1 "якого на машині немає" "$d"
+setup "$d" "$HEAD
+$LAN"
+sed -i '/RELATED,ESTABLISHED/d' "$d/etc/ufw/after.rules"
+expect "after.rules без RETURN для RELATED,ESTABLISHED → 1" 1 "немає RETURN для RELATED,ESTABLISHED перед DROP" "$d"
+setup "$d" "$HEAD
+$LAN"
+sed -i '/RELATED,ESTABLISHED/d' "$d/etc/ufw/after.rules"
+sed -i 's/^-A DOCKER-USER -i lan0 -j DROP$/&\n-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN/' "$d/etc/ufw/after.rules"
+expect "RETURN після DROP → 1" 1 "немає RETURN для RELATED,ESTABLISHED перед DROP" "$d"
+setup "$d" "$HEAD
+$LAN"
+sed -i '/-j DROP$/d' "$d/etc/ufw/after.rules"
+printf '%s\n' '-A DOCKER-USER -i lan0 -j DROP' >>"$d/etc/ufw/after.rules"
+expect "DROP поза маркерами блоку A8 → 1" 1 "немає «-A DOCKER-USER -i <інтерфейс> -j DROP»" "$d"
+setup "$d" "$HEAD
+$LAN"
 setup "$d" "$HEAD
 $LAN
 $TS"
@@ -139,7 +166,7 @@ open(dst, "w").write(s.replace(old, new, 1))
 PY
   chmod +x "$tmp/mut.sh"
   local mrc=0
-  A8_UFW="$4/bin/ufw" A8_ETC="$4/etc" A8_SSHD="$4/bin/sshd" "$tmp/mut.sh" check >"$tmp/out" 2>&1 || mrc=$?
+  A8_UFW="$4/bin/ufw" A8_ETC="$4/etc" A8_SSHD="$4/bin/sshd" A8_SYSNET="$4/sys" "$tmp/mut.sh" check >"$tmp/out" 2>&1 || mrc=$?
   if [[ "$mrc" -eq 0 ]]; then echo "✓ мутація «$1» ловиться сценарієм"; else
     echo "✗ мутація «$1»: мутант теж дав $mrc"
     sed 's/^/    /' "$tmp/out"
@@ -160,6 +187,10 @@ mut "коментар правила не зрізається" '    line="${lin
 ' '' "$d"
 setup "$d" "${HEAD/Status: active/Status: inactive}"
 mut "вимкнений ufw не помічається" "grep -qx 'Status: active' <<<\"\$st\" ||" 'true ||' "$d"
+setup "$d" "$HEAD
+$LAN"
+rmdir "$d/sys/lan0"
+mut "інтерфейс DROP не звіряється з машиною" 'elif [[ ! -e "$SYSNET/$iface" ]]; then' 'elif false; then' "$d"
 
 if [[ "$fail" -eq 0 ]]; then
   echo "a8-manual-state: усі сценарії пройдено"

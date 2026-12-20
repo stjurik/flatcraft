@@ -2516,6 +2516,314 @@ PY2
 assert_exit "22: коментар із a8-trust у root-задачі — не порушення → 0" 0 "$mut"
 cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
 
+# Інваріант 23 — умова з `x if y else z` без дужок (V27d, 15.12) ламає `{% if %}` Ansible.
+# Два режими розбору: з модулем `yaml` (точний) і без нього (`python3 -S`, лише однорядкові умови).
+python3 - "$mut/$VERIFY_Y" <<'PY23'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "      - (item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg)\n"
+assert s.count(a) == 1, "V27d з дужками не знайдено"
+open(p, "w", encoding="utf-8").write(s.replace(a, "      - item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg\n"))
+PY23
+assert_exit "інваріант 23 (умови Jinja): V27d без обох дужок → 1" 1 "$mut" "з \`if\` поза дужками"
+CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 (умови Jinja) без site-пакетів — однорядковий V27d ловить і так → 1" 1 "$mut" "з \`if\` поза дужками"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+# Чисте дерево — нуль в обох режимах (CI 15.12: блокові скаляри й '' давали хибні спрацювання).
+assert_exit "інваріант 23 (умови Jinja): чиста роль → 0" 0 "$mut"
+CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 (умови Jinja) без site-пакетів: чиста роль → 0" 0 "$mut"
+H23="$mut/infra/ansible/roles/a8/handlers/main.yml"
+mkdir -p "$(dirname "$H23")"
+cp "$H23" "$tmproot/handlers23.bak" 2>/dev/null || : >"$tmproot/handlers23.bak"
+lab23() { # lab23 <назва> <очікуваний код без yaml> <очікуваний код з yaml> <рядки задачі…>
+  local name="$1" plain="$2" withyaml="$3"
+  shift 3
+  cp "$tmproot/handlers23.bak" "$H23"
+  printf '%s\n' "$@" >>"$H23"
+  CHECK_A8_PYTHON="python3 -S" assert_exit "інваріант 23 без yaml: $name → $plain" "$plain" "$mut"
+  if python3 -I -c 'import yaml' 2>/dev/null; then
+    assert_exit "інваріант 23 з yaml: $name → $withyaml" "$withyaml" "$mut"
+  else
+    echo "⚠ інваріант 23 з yaml: $name — НЕ ПЕРЕВІРЕНО (немає модуля yaml)"
+  fi
+  cp "$tmproot/handlers23.bak" "$H23"
+}
+lab23 "when без дужок одним рядком" 1 1 '- name: Lab when' '  ansible.builtin.debug:' '    msg: x' '  when: a if b else c'
+lab23 "if у дужках і в лапках" 0 0 '- name: Lab when ok' '  ansible.builtin.debug:' '    msg: x' "  when: (a if b else c) and 'if' in d"
+lab23 "YAML-лапки '' усередині умови" 0 0 '- name: Lab quotes' '  ansible.builtin.debug:' '    msg: x' "  when: \"'x'' y' in z\""
+lab23 "блоковий скаляр - >- з if без дужок (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab folded' '  ansible.builtin.assert:' '    that:' '      - >-' '        a if b' '        else c'
+lab23 "інлайн-список [a if b else c] (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab inline' '  ansible.builtin.assert:' '    that: [a if b else c]'
+lab23 "when: усередині чужого msg: | — не умова" 0 0 '- name: Lab msg' '  ansible.builtin.debug:' '    msg: |' '      when: a if b else c'
+lab23 "багаторядкова умова з дужками — не порушення" 0 0 '- name: Lab multi' '  ansible.builtin.assert:' '    that:' '      - >-' '        (a if b' '        else c)'
+if python3 -I -c 'import yaml, jinja2' 2>/dev/null; then
+  cp "$tmproot/handlers23.bak" "$H23"
+  printf '%s\n' '- name: Lab jinja' '  ansible.builtin.debug:' '    msg: x' '  when: a ==' >>"$H23"
+  assert_exit "інваріант 23 з jinja2: умова, яку не розбирає Jinja (без if) → 1" 1 "$mut" "не розбирається Jinja"
+  cp "$tmproot/handlers23.bak" "$H23"
+else
+  echo "⚠ інваріант 23 з jinja2 — НЕ ПЕРЕВІРЕНО (немає модуля yaml чи jinja2)"
+fi
+
+# Інваріант 24 — двері з libexec без змінних play (V29g на A8, 17.12): a8.yml дає всім
+# задачам PYTHONNOUSERSITE=1, двері з #377 на нього відмовляють. До 17.12 V29f падала,
+# а V29f5–f6 проходили відмовою середовища.
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+assert_exit "інваріант 24: чиста роль → 0" 0 "$mut"
+mut24() { # mut24 <назва> <було> <стало> <фрагмент повідомлення>
+  python3 - "$mut/$VERIFY_Y" "$2" "$3" <<'PY24'
+import sys
+p, a, b = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+assert s.count(a) == 1, a
+open(p, "w", encoding="utf-8").write(s.replace(a, b))
+PY24
+  assert_exit "мутація 24 (двері): $1 → 1" 1 "$mut" "$4"
+  cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+}
+mut24 "V29f5 напряму, як на main до 17.12" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-gh.sh]" "argv: [/usr/local/libexec/a8-orch/orch-gh.sh]" "зі змінними play"
+mut24 "V29f6: env без -u" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-step-gh.sh]" "argv: [/usr/bin/env, /usr/local/libexec/a8-orch/orch-step-gh.sh]" "без -u PYTHONNOUSERSITE"
+mut24 "V29f6: -u іншої змінної" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-step-gh.sh]" "argv: [/usr/bin/env, -u, LANG, /usr/local/libexec/a8-orch/orch-step-gh.sh]" "без -u PYTHONNOUSERSITE"
+mut24 "V29f: блоковий argv напряму" "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]" "    argv:
+      - /usr/local/libexec/a8-orch/orch-queue.sh
+      - status" "зі змінними play"
+mut24 "V29f: cmd напряму" "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]" "    cmd: /usr/local/libexec/a8-orch/orch-queue.sh status" "зі змінними play"
+mut24 "V29g не відрізняє відмову середовища у f6" "      - \"'середовище з' not in a8_v_step_door.stderr\"
+" "" "не відрізняє відмову середовища"
+mut24 "проба брудного середовища без assert" "      - \"'середовище з' in a8_v_dirty_door.stderr\"
+" "" "без assert 'середовище з'"
+python3 - "$mut/$VERIFY_Y" <<'PY24C'
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+t, n = re.subn(r"- name: V29f7 .*?(?=- name: V29f4 )", "", s, count=1, flags=re.S)
+assert n == 1
+open(p, "w", encoding="utf-8").write(t)
+PY24C
+assert_exit "мутація 24 (двері): проби брудного середовища немає → 1" 1 "$mut" "проби «dirty environment» немає"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+python3 - "$mut/$VERIFY_Y" <<'PY24B'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]\n"
+assert s.count(a) == 1
+open(p, "w", encoding="utf-8").write(s.replace(a, "    argv:\n      - /usr/bin/env\n      - -u\n      - PYTHONNOUSERSITE\n      - /usr/local/libexec/a8-orch/orch-queue.sh\n      - status\n"))
+PY24B
+assert_exit "інваріант 24: блоковий argv з env -u — не порушення → 0" 0 "$mut"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+# `[` з наступного рядка — так flow-список переносить prettier.
+mut24 "V29f3: flow-список з наступного рядка напряму" "    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - /usr/local/libexec/a8-orch/orch-outbox-read.py
+      - \"{{ item }}\"" "    argv:
+      [
+        /usr/local/libexec/a8-orch/orch-outbox-read.py,
+        \"{{ item }}\",
+      ]" "зі змінними play"
+
+# Рецензія #391 (Hydrogen, Neon, Sonnet; 17.12): форми, які інваріант 24 пропускав.
+mut24 "V29f5 не відрізняє відмову середовища" "      - \"'середовище з' not in a8_v_gh_door.stderr\"
+" "" "не відрізняє відмову середовища"
+mut24 "V29f: вільна форма command напряму" "  ansible.builtin.command:
+    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]
+    chdir: /
+" "  ansible.builtin.command: /usr/local/libexec/a8-orch/orch-queue.sh status
+  args:
+    chdir: /
+" "зі змінними play"
+mut24 "V29f: shell з cd попереду" "  ansible.builtin.command:
+    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]
+" "  ansible.builtin.shell: cd / && /usr/local/libexec/a8-orch/orch-queue.sh status
+  args:
+" "зі змінними play"
+mut24 "V29f: shell | — двері другим рядком" "  ansible.builtin.command:
+    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]
+    chdir: /
+" "  ansible.builtin.shell: |
+    cd /
+    /usr/local/libexec/a8-orch/orch-queue.sh status
+" "зі змінними play"
+mut24 "V29f: command >- на кількох рядках" "  ansible.builtin.command:
+    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]
+    chdir: /
+" "  ansible.builtin.command: >-
+    /usr/local/libexec/a8-orch/orch-queue.sh
+    status
+" "зі змінними play"
+mut24 "V29f: -u після дверей (аргумент дверей, не env)" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]" "argv: [/usr/bin/env, /usr/local/libexec/a8-orch/orch-queue.sh, -u, PYTHONNOUSERSITE, status]" "без -u PYTHONNOUSERSITE"
+mut24 "V29f5: env без шляху і без -u" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-gh.sh]" "argv: [env, /usr/local/libexec/a8-orch/orch-gh.sh]" "без -u PYTHONNOUSERSITE"
+mut24 "V29f: argv: [ з елементами на наступних рядках" "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]" "    argv: [/usr/local/libexec/a8-orch/orch-queue.sh,
+      status]" "зі змінними play"
+mut24 "V29f3: порожній рядок у блоковому argv" "      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - /usr/local/libexec/a8-orch/orch-outbox-read.py" "      - /usr/bin/env
+
+      - /usr/local/libexec/a8-orch/orch-outbox-read.py" "без -u PYTHONNOUSERSITE"
+mut24 "проба брудного середовища без rc == 126" "      - a8_v_dirty_door.rc == 126
+" "" "без assert a8_v_dirty_door.rc == 126"
+mut24 "assert брудного середовища лише в коментарі" "      - \"'середовище з' in a8_v_dirty_door.stderr\"
+" "      # - \"'середовище з' in a8_v_dirty_door.stderr\"
+" "без assert 'середовище з'"
+mut24 "assert брудного середовища лише в fail_msg" "      - \"'середовище з' in a8_v_dirty_door.stderr\"
+    fail_msg: >-
+" "    fail_msg: >-
+      'середовище з' in a8_v_dirty_door.stderr
+" "без assert 'середовище з'"
+
+# Поза verify.yml: main.yml, handlers і підтека tasks/.
+DOOR_TASK='
+- name: Lab door
+  ansible.builtin.command:
+    argv: [/usr/local/libexec/a8-orch/orch-queue.sh, status]
+  changed_when: false
+'
+printf '%s' "$DOOR_TASK" >>"$mut/$TASKS_MAIN"
+assert_exit "мутація 24 (двері): main.yml кличе двері напряму → 1" 1 "$mut" "tasks/main.yml"
+cp "$REPO/$TASKS_MAIN" "$mut/$TASKS_MAIN"
+printf '%s' "${DOOR_TASK/Lab door/Lab door in a dirty environment}" >>"$mut/$TASKS_MAIN"
+assert_exit "мутація 24 (двері): «dirty environment» поза verify.yml → 1" 1 "$mut" "поза verify.yml"
+cp "$REPO/$TASKS_MAIN" "$mut/$TASKS_MAIN"
+printf '%s' "$DOOR_TASK" >>"$H23"
+assert_exit "мутація 24 (двері): хендлер кличе двері напряму → 1" 1 "$mut" "handlers/main.yml"
+cp "$REPO/infra/ansible/roles/a8/handlers/main.yml" "$H23"
+mkdir -p "$mut/infra/ansible/roles/a8/tasks/lab24"
+printf -- '---%s' "$DOOR_TASK" >"$mut/infra/ansible/roles/a8/tasks/lab24/door.yaml"
+assert_exit "мутація 24 (двері): підтека tasks/, *.yaml → 1" 1 "$mut" "lab24/door.yaml"
+rm -r "$mut/infra/ansible/roles/a8/tasks/lab24"
+
+# Позитивні: чисті форми, яких до рецензії не було в тестах.
+python3 - "$mut/$VERIFY_Y" <<'PY24D'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = """    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - /usr/local/libexec/a8-orch/orch-outbox-read.py
+      - "{{ item }}"
+"""
+b = """    argv:
+      [
+        /usr/bin/env,
+        -u,
+        PYTHONNOUSERSITE,
+        /usr/local/libexec/a8-orch/orch-outbox-read.py,
+        "{{ item }}",
+      ]
+"""
+assert s.count(a) == 1
+s = s.replace(a, b)
+a = "  ansible.builtin.command:\n    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]\n"
+b = "  ansible.builtin.shell: cd / && env -u PYTHONNOUSERSITE /usr/local/libexec/a8-orch/orch-queue.sh status\n  args:\n"
+assert s.count(a) == 1
+s = s.replace(a, b)
+open(p, "w", encoding="utf-8").write(s)
+PY24D
+assert_exit "інваріант 24: flow-список з наступного рядка і shell з cd, обидва з env -u → 0" 0 "$mut"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+
+# Інваріант 25 — ufw-обв'язку docker ставить роль, і безпечно (#117, 17.12): до цього
+# drop-in ufw-reload.conf і блок DOCKER-USER в after.rules стояли на A8 лише руками.
+cp "$REPO/$TASKS_M" "$mut/$TASKS_M"
+assert_exit "інваріант 25 (ufw): чиста роль → 0" 0 "$mut"
+mut25() { # mut25 <назва> <файл> <було> <стало> <фрагмент порушення>
+  python3 - "$mut/$2" "$3" "$4" <<'PY25'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+assert s.count(old) == 1, "фікстура застаріла: " + old[:60]
+open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+PY25
+  assert_exit "мутація 25 (ufw): $1 → 1" 1 "$mut" "$5"
+  cp "$REPO/$2" "$mut/$2"
+}
+mut25 "drop-in не ставиться" "$TASKS_M" "    dest: /etc/systemd/system/docker.service.d/ufw-reload.conf" "    dest: /etc/systemd/system/docker.service.d/ufw-reload.conf.off" "роль не ставить"
+mut25 "egress-drop-in сортується раніше за ufw-reload" "$TASKS_M" "    dest: /etc/systemd/system/docker.service.d/zz-a8-egress.conf
+    owner: root" "    dest: /etc/systemd/system/docker.service.d/a8-egress.conf
+    owner: root" "сортується раніше"
+mut25 "blockinfile не на after.rules" "$TASKS_M" "    path: /etc/ufw/after.rules" "    path: /etc/ufw/before.rules" "немає blockinfile"
+mut25 "інший маркер" "$TASKS_M" '    marker: "# {mark} A8 DOCKER-USER"' '    marker: "# {mark} DOCKER-USER"' "без маркера"
+mut25 "без :DOCKER-USER - [0:0]" "$TASKS_M" "      :DOCKER-USER - [0:0]
+" "" "не оголошує"
+mut25 "create: true" "$TASKS_M" "    create: false
+    backup: true" "    create: true
+    backup: true" "без create: false"
+mut25 "без backup" "$TASKS_M" "    create: false
+    backup: true" "    create: false" "без backup: true"
+mut25 "задача ufw reload" "$TASKS_M" "  notify: Reload systemd
+
+- name: Declare the DOCKER-USER chain in ufw after.rules" "  notify: Reload systemd
+
+- name: Lab reload
+  ansible.builtin.command: ufw reload
+  changed_when: true
+
+- name: Declare the DOCKER-USER chain in ufw after.rules" "роль кличе ufw"
+mut25 "модуль ufw" "$TASKS_M" "  notify: Reload systemd
+
+- name: Declare the DOCKER-USER chain in ufw after.rules" "  notify: Reload systemd
+
+- name: Lab module
+  community.general.ufw:
+    state: reloaded
+
+- name: Declare the DOCKER-USER chain in ufw after.rules" "роль кличе ufw"
+cp "$REPO/infra/ansible/roles/a8/files/ufw-reload.conf" "$tmproot/ufw-reload.bak"
+sed -i '/^ExecStartPost=/d' "$mut/infra/ansible/roles/a8/files/ufw-reload.conf"
+assert_exit "мутація 25 (ufw): drop-in без ExecStartPost ufw reload → 1" 1 "$mut" "немає ExecStartPost"
+cp "$tmproot/ufw-reload.bak" "$mut/infra/ansible/roles/a8/files/ufw-reload.conf"
+# Назва задачі з «ufw reload» — не виклик ufw.
+assert_exit "інваріант 25 (ufw): «ufw reload» лише в name — не порушення → 0" 0 "$mut"
+# Рецензії #392: DROP — захист, заради якого блок існує; RETURN — перед ним; інтерфейс — з машини.
+mut25 "блок без DROP" "$TASKS_M" "      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP
+" "" "ніщо не ріже"
+mut25 "DROP з вшитим інтерфейсом замість a8_lan_iface" "$TASKS_M" "      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP" "      -A DOCKER-USER -i eth0 -j DROP" "ніщо не ріже"
+mut25 "RETURN для RELATED,ESTABLISHED після DROP" "$TASKS_M" "      -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP" "      -A DOCKER-USER -i {{ a8_lan_iface }} -j DROP
+      -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN" "без RETURN для RELATED,ESTABLISHED перед DROP"
+mut25 "без assert інтерфейсу" "$TASKS_M" "      - a8_lan_iface in ansible_facts['interfaces']
+" "" "немає assert, що a8_lan_iface"
+H25="$mut/infra/ansible/roles/a8/handlers/main.yml"
+cp "$H25" "$tmproot/handlers25.bak"
+printf '%s\n' '' '- name: Lab ufw handler' '  ansible.builtin.command: ufw reload' '  changed_when: true' >>"$H25"
+assert_exit "мутація 25 (ufw): ufw reload у handlers/main.yml → 1" 1 "$mut" "роль кличе ufw"
+cp "$tmproot/handlers25.bak" "$H25"
+mv "$mut/infra/ansible/roles/a8/files/ufw-reload.conf" "$tmproot/ufw-reload.moved"
+assert_exit "мутація 25 (ufw): files/ufw-reload.conf видалено → 1" 1 "$mut" "немає ExecStartPost"
+mv "$tmproot/ufw-reload.moved" "$mut/infra/ansible/roles/a8/files/ufw-reload.conf"
+assert_exit "інваріант 25 (ufw): після мутацій роль знову чиста → 0" 0 "$mut"
+
+# Дельта-рецензія #391 (Hydrogen п. 1, Sonnet 7a; 18.12).
+mut24 "V29f5: однорядковий argv з ] усередині елемента" "argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-gh.sh]" "argv: [/usr/bin/env, \"{{ a8_x[0] }}\", /usr/local/libexec/a8-orch/orch-gh.sh]" "без -u PYTHONNOUSERSITE"
+mut24 "V29f3: flow-список, перший рядок — коментар" "    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - /usr/local/libexec/a8-orch/orch-outbox-read.py
+      - \"{{ item }}\"" "    argv:
+      [
+        # двері напряму
+        /usr/local/libexec/a8-orch/orch-outbox-read.py,
+        \"{{ item }}\",
+      ]" "зі змінними play"
+mut24 "V29f: argv: [ з коментарем після дужки" "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]" "    argv: [ # двері напряму
+      /usr/local/libexec/a8-orch/orch-queue.sh, status]" "зі змінними play"
+python3 - "$mut/$VERIFY_Y" <<'PY24E'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+a = "    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]\n"
+b = "    argv: [/usr/bin/env, -u,\n\n\n      PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]\n"
+assert s.count(a) == 1
+open(p, "w", encoding="utf-8").write(s.replace(a, b))
+PY24E
+assert_exit "інваріант 24: порожні рядки посеред flow-списку не рвуть пару -u PYTHONNOUSERSITE → 0" 0 "$mut"
+cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
 else

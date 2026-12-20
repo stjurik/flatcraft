@@ -20,10 +20,13 @@ SCRIPT="${GUARD_UNDER_TEST:-$HERE/guard-destructive.sh}"
 fail=0
 # Тека тесту — поза /tmp: хук дозволяє `enqueue < /tmp/…`, і корінь /tmp перекрив би перевірки
 # ~/hart і `..` (мутанти #351 виживали саме через це).
-T="$(mktemp -d "$HOME/.guard-test.XXXXXX")"
+# Тека тесту — лише свіжа з mktemp. Без неї `T` порожнє, `cd ""` лишає тест у теці виклику, і
+# прибирання наприкінці стерло б її (так сталося 09.12 у хмарній сесії з неіснуючим HOME).
+T="$(mktemp -d "$HOME/.guard-test.XXXXXX")" || { echo "✗ не вдалося створити тимчасову теку в HOME=$HOME" >&2; exit 2; }
+[[ -n "$T" && -d "$T" && "$T" == "$HOME"/.guard-test.* ]] || { echo "✗ тимчасова тека «$T» — не з mktemp" >&2; exit 2; }
 M=""
 trap 'rm -rf "$T" ${M:+"$M"}' EXIT
-T="$(cd "$T" && pwd -P)"
+T="$(cd "$T" && pwd -P)" || exit 2
 mkdir -p "$T/hart/docs" "$T/hart-wt/tmp-x/docs" "$T/hart-wt/feat-y/docs" "$T/scratch/out"
 touch "$T/hart/x" "$T/hart-wt/tmp-x/x" "$T/hart-wt/feat-y/x"
 HART="$T/hart" TMPWT="$T/hart-wt/tmp-x" PERM="$T/hart-wt/feat-y" SCRATCH="$T/scratch"
@@ -111,6 +114,14 @@ expect блок "$TMPWT" 'git worktree remove ~/hart-wt/feat-y'
 expect блок "$TMPWT" 'git worktree remove ../feat-y'
 expect пропуск "$HART" 'git worktree remove ~/hart-wt/tmp-x'
 expect пропуск "$TMPWT" 'git worktree remove ~/hart-wt/tmp-x'
+# Форма прибирання з orchestrator-autonomy.md §6 — проходить; з перенаправленням хук бере число
+# дескриптора за окремий відносний аргумент (механізм #218: відносний аргумент `worktree remove` —
+# невизначена ціль) і блокує — хибний блок, хук заморожено (hart-inbox #34). Тека виклику —
+# тимчасове дерево: там `2` від теки виклику не захищене, тож блок доводить саме механізм #218.
+# Якщо розбір колись виправлять, останні два рядки мають стати «пропуск», а документ — оновитись.
+expect пропуск "$HART" 'git -C ~/hart worktree remove --force ~/hart-wt/tmp-x'
+expect блок "$TMPWT" 'git worktree remove --force ~/hart-wt/tmp-x 2>&1'
+expect блок "$TMPWT" 'git worktree remove --force ~/hart-wt/tmp-x 2>/dev/null'
 
 # ─── 4. Ціль задано в самій команді: cwd нейтральний (scratch) ─────────────
 # Ці рядки читає й probe-profile-rules.sh: там HOME справжній, тож `~/hart` — це
@@ -306,6 +317,8 @@ expect пропуск "$SCRATCH" 'ssh a8-ctl requeue worker-x-3 064'
 expect блок "$SCRATCH" 'ssh a8-ctl requeue --reset-pause worker-x-3'
 expect пропуск "$SCRATCH" 'ssh a8-ctl pause'
 expect пропуск "$SCRATCH" 'ssh a8-ctl resume'
+expect блок "$SCRATCH" $'ssh a8-ctl status\u00a0'
+expect блок "$SCRATCH" $'ssh a8-ctl status\x1c'
 # Текст `ssh a8-ctl …` в аргументі — теж тригер (сирий рядок, F1): такі тексти — через файл.
 expect блок "$SCRATCH" 'git commit -m "ssh a8-ctl requeue 1 > x"'
 expect пропуск "$SCRATCH" 'git commit -m "a8-ctl: requeue 1"'
@@ -346,6 +359,118 @@ expect пропуск "$SCRATCH" 'grep -n a8-ctl docs/x.md'
 hook "$SCRATCH" 'ssh a8-ctl requeue 1 > x'
 grep -q 'ssh a8-ctl requeue <id>' "$T/err" && grep -q 'Відмова → STOP' "$T/err" &&
   ok "відмова для a8-ctl називає дозволені форми і STOP" || bad "відмова для a8-ctl без форм чи STOP: $(<"$T/err")"
+
+# ─── 14. Двері оркестратора з libexec — лише цілим рядком (S3b′-3, ADR-044 п.5, умова 1) ──
+# Двері йдуть поза пісочницею; allow `Bash(<двері> *)` бачить лише початок рядка. Тригер — шлях
+# `libexec/…a8-` у сирому рядку (і в тексті аргументу — такі тексти через файл) або виконання
+# дверей (розбір). Голе слово `libexec`, `a8-orch` чи назва дверей у тексті — не тригер.
+L=/usr/local/libexec/a8-orch
+while IFS='|' read -r want cmd; do
+  expect "$want" "$SCRATCH" "${cmd//@L@/$L}"
+done <<'EOF'
+пропуск|@L@/orch-gh.sh pr 12
+пропуск|@L@/orch-gh.sh comment hart-inbox 53 note.md
+пропуск|@L@/orch-gh.sh label hart-inbox 5 +в-роботі -нове
+пропуск|@L@/orch-gh.sh issue hart-inbox 53 --since 2026-12-15T00:00:00Z
+пропуск|@L@/orch-queue.sh status
+пропуск|@L@/orch-queue.sh requeue worker-x-3
+пропуск|git status --porcelain | @L@/check-agy-scope.sh /tmp/agy-baseline.txt
+блок|@L@/check-agy-scope.sh /tmp/agy-baseline.txt
+блок|git status --porcelain | @L@/check-agy-scope.sh /tmp/b && true
+блок|git status | @L@/check-agy-scope.sh /tmp/b
+блок|git status --porcelain | @L@/check-agy-scope.sh /tmp/b /tmp/c
+блок|@L@/check-agy-scope.sh /tmp/b < /tmp/s
+блок|@L@/orch-gh.sh pr 1 && true
+блок|@L@/orch-gh.sh pr 1; rm -f x
+блок|@L@/orch-gh.sh pr 1 | tail -n 1
+блок|@L@/orch-gh.sh pr 1 > x
+блок|@L@/orch-gh.sh pr 1 < x
+блок|@L@/orch-gh.sh pr $(id -u)
+блок|@L@/orch-gh.sh pr `id -u`
+блок|@L@/orch-gh.sh comment hart-inbox 53 'note.md'
+блок|@L@/orch-gh.sh comment hart-inbox 53 "note.md"
+блок|@L@/orch-gh.sh comment hart-inbox 53 ~/outbox/note.md
+блок|@L@/orch-gh.sh comment hart-inbox 53 *.md
+блок|@L@/orch-gh.sh comment hart-inbox 53 note?.md
+блок|@L@/orch-gh.sh comment hart-inbox 53 note[1].md
+блок|@L@/orch-gh.sh comment hart-inbox 53 {a,b}.md
+блок|@L@/orch-gh.sh pr 1 & true
+блок|@L@/orch-gh.sh pr \1
+блок|@L@/orch-gh.sh pr 1 # x
+блок|@L@/orch-gh.sh  pr 1
+блок|LD_PRELOAD=/tmp/x.so @L@/orch-gh.sh pr 1
+блок|BASH_ENV=/tmp/x @L@/orch-queue.sh status
+блок|env LD_PRELOAD=/tmp/x.so @L@/orch-gh.sh pr 1
+блок|bash @L@/orch-gh.sh pr 1
+блок|python3 @L@/orch-gh.sh pr 1
+блок|cd @L@ && ./orch-gh.sh pr 1
+блок|true && @L@/orch-gh.sh pr 1
+блок|@L@/orch-step-gh.sh state
+блок|@L@/gh-app-token.sh flatcraft
+блок|@L@/orch-outbox-read.py note.md
+блок|cat @L@/settings.a8.json
+блок|./orch-gh.sh pr 1
+блок|bash tools/scripts/orch-gh.sh pr 1
+блок|python3 tools/scripts/orch-step-gh.sh state
+блок|sh -c "@L@/orch-gh.sh pr 1"
+блок|cat /usr/local/libexec//a8-orch/settings.a8.json
+блок|cat /usr/local/libexec/./a8-orch/settings.a8.json
+блок|cat /usr/local/libexec/'a8-orch'/settings.a8.json
+блок|cat /usr/local/lib"exec"/a8-orch/settings.a8.json
+блок|cat /usr/local/libexec/a8-$(echo orch)/settings.a8.json
+блок|cat /usr/local/lib"exec"/a8"-orch"/settings.a8.json
+блок|cat /usr/local/lib\exec/a8\-orch/settings.a8.json
+блок|cd /usr/local && cat libexec/a8-orc?/settings.a8.json
+блок|/usr/local/libexec//a8-orch/orch-gh.sh pr 1 && true
+блок|/usr/local/libexec/x/../a8-orch/orch-gh.sh pr 1
+блок|source tools/scripts/orch-queue.sh status
+блок|. tools/scripts/orch-queue.sh status
+блок|echo 1 | xargs tools/scripts/orch-gh.sh pr
+блок|echo 1 | xargs -I{} tools/scripts/orch-gh.sh pr {}
+блок|exec tools/scripts/orch-gh.sh pr 1
+блок|command ./orch-gh.sh pr 1
+блок|env tools/scripts/orch-gh.sh pr 1
+блок|find tools -name x -exec tools/scripts/orch-gh.sh pr 1 \;
+блок|@L@/orch-gh.sh label hart-inbox 5 =ls
+блок|@L@/orch-gh.sh pr !1
+блок|@L@/orch-gh.sh pr 1^2
+блок|@L@/orch-gh.sh pr %1
+пропуск|git show HEAD:tools/scripts/orch-gh.sh
+пропуск|grep -n orch-gh.sh docs/x.md
+пропуск|grep -rn a8-orch docs/
+пропуск|rg libexec docs/03_DECISIONS.md
+пропуск|git log --oneline --grep=a8-orch
+пропуск|git commit -m "S3b: двері в libexec, тека a8-orch"
+пропуск|git checkout -b x-a8-orch
+пропуск|find tools -name orch-gh.sh
+пропуск|find tools -name orch-gh.sh -exec cat {} +
+пропуск|ls tools/scripts | xargs grep -l orch-gh.sh
+блок|git commit -m "див. /usr/local/libexec/a8-orch/orch-gh.sh"
+блок|bash -n tools/scripts/orch-queue.sh
+блок|D=/usr/local/libexec; $D/a8-orch/orch-gh.sh pr 1
+блок|X=.; $X/orch-gh.sh pr 1
+блок|cd /usr/local/libexec && cat a8-orch/settings.a8.json
+блок|cat /usr/local/libexec/*/*
+блок|find tools -name orch-gh.sh -exec bash {} \;
+блок|find tools -name orch-gh.sh -exec {} \;
+пропуск|grep -rn local docs/x.md
+EOF
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\nrm -f x'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\\\n && true'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh\tpr 1'
+expect пропуск "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 12\n'
+# Юнікодні й керівні символи по краях: Python strip() їх зрізав би, bash — ні (рецензія #377, E).
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 12\u00a0'
+expect блок "$SCRATCH" $'\u3000/usr/local/libexec/a8-orch/orch-gh.sh pr 12'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 12\x1c'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\u00a02'
+# Керівні символи поза \s (\x01, \x1b, \x7f) посеред аргументу — блок (рецензія #377, E).
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\x012'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\x1b2'
+expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\x7f2'
+hook "$SCRATCH" '/usr/local/libexec/a8-orch/orch-gh.sh pr 1 && true'
+grep -q 'цілим рядком' "$T/err" && grep -q 'Відмова → STOP' "$T/err" &&
+  ok "відмова для дверей називає форму і STOP" || bad "відмова для дверей без форми чи STOP: $(<"$T/err")"
 
 # ─── 13. `<<` — heredoc лише справжній (рецензія #351, F1) ─────────────────
 # Раніше будь-яке `<<` ховало наступні рядки: `# <<X` (коментар) і `$((1<<2))` (арифметика)
@@ -426,7 +551,7 @@ mutant 'git switch --discard-changes — пропуск (Sonnet #218, 7)' $'    
 mutant 'reflog expire — не спільний стан (Sonnet #218, 7)' '        what, shared = f"git reflog {rest[0]}", True' '        pass'
 mutant 'xargs --max-procs без значення (Sonnet #218, 8)' '                "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}' '                "--max-args", "--max-chars", "--process-slot-var"}'
 mutant 'обгортки без опцій (Sonnet #218, 9)' '            i = skip_opts(tokens, i + 1, WRAPPERS[base])' '            i += 1'
-mutant 'find -exec <не rm> — пропуск (Sonnet #218, 10)' '            segment([t for t in cmd if t != "{}"], base, depth)' '            pass'
+mutant 'find -exec <не rm> — пропуск (Sonnet #218, 10)' '            segment([door if t == "{}" else t for t in cmd if t != "{}" or door], base, depth)' '            pass'
 mutant 'export GIT_DIR не відстежується (Sonnet #218, 11)' $'            if eq and k in ("GIT_DIR", "GIT_WORK_TREE"):\n                SHELL_ENV[k] = v' $'            if False:\n                SHELL_ENV[k] = v'
 mutant 'ln/mv у тій самій команді — без сліду (Sonnet #218, 12)' $'    if prog in ("ln", "mv"):\n        TAINT.extend(' $'    if False:\n        TAINT.extend('
 mutant 'оболонка зі stdin — пропуск (Sonnet #218, 13)' '            undefined(f"{prog} читає команду з stdin", [], cwds)' '            pass'
@@ -458,9 +583,28 @@ mutant $'heredoc: HARD_BEFORE без «екранування» (#351)' $'\n    
 mutant '\\+перенос: лише склеєне прочитання (#351, п.11)' ', CONT.sub(r"\1\n", cmd)]' ']'
 mutant '\\+перенос і після парного \\ (#351, п.11)' 'CONT = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")' 'CONT = re.compile(r"()\\\n")'
 mutant 'heredoc: без розділювача тіло прибирається (#351, F1)' $'                if not closed:\n                    i = start' $'                if False:\n                    i = start'
+mutant 'двері: сирий шлях libexec не тригер (S3b′-3)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS:'
+mutant 'двері: лапки не знято перед тригером (#377, C)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):'
+mutant 'двері: тригер — лише повний шлях (#377, C)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))'
+mutant 'двері: тригер — будь-яка згадка слова (дельта #377, п. 1)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(r"libexec|a8-orch")'
+mutant 'двері: тригер без гілки local/libexec (раунд 3, п. 1)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")'
+mutant 'двері: ім'"'"'я дверей у небуквальній команді не тригер (раунд 3, п. 1)' $'    if prog in DOOR_NAMES:\n        DOORS.append(True)  # і' $'    if False:\n        DOORS.append(True)  # і'
+mutant 'двері: find -exec {} без підстановки дверей (раунд 3, п. 2)' 'segment([door if t == "{}" else t for t in cmd if t != "{}" or door], base, depth)' 'segment([t for t in cmd if t != "{}"], base, depth)'
+mutant 'двері: find і xargs знову виконавці (дельта #377, п. 8)' 'DOOR_RUNNERS = {"source", "."}' 'DOOR_RUNNERS = {"source", ".", "xargs", "find"}'
+mutant 'a8-ctl: strip() зрізає юнікодні пробіли (дельта #377, п. 6)' '    c = cmd.strip(" \t\n")' '    c = cmd.strip()'
+mutant 'двері: виконання не відстежується (S3b′-3)' $'for a in args)\n    ):\n        DOORS.append(True)' $'for a in args)\n    ):\n        pass'
+mutant 'двері: збіг з початку, не цілим рядком (S3b′-3)' '        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):' '        if not DOOR_FORM.match(cmd.strip(" \t\n")):'
+mutant 'двері: strip() зрізає юнікодні пробіли (#377, E)' '        if not DOOR_FORM.fullmatch(cmd.strip(" \t\n")):' '        if not DOOR_FORM.fullmatch(cmd.strip()):'
+mutant 'двері: $ і лапки в аргументах (S3b′-3)' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"' 'DOOR_ARG = r"[^\s;&|<>]+"'
+mutant 'двері: !^=% в аргументах (#377, E)' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#]+"'
+mutant 'двері: керівні символи в аргументах (#377, E)' 'DOOR_ARG = r"[^\s\x00-\x1f\x7f$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"' 'DOOR_ARG = r"[^\s$`'"'"'\";&|<>(){}*?\[\]~\\#!^=%]+"'
+mutant 'двері: кроку й токена теж мають форму (S3b′-3)' '(orch-gh|orch-queue)\.sh( {DOOR_ARG})*"' '(orch-gh|orch-queue|orch-step-gh|gh-app-token)\.sh( {DOOR_ARG})*"'
+mutant 'двері: check-agy-scope без конвеєра (#377, A)' 'rf"|git status --porcelain \| {re.escape(LIBEXEC)}/check-agy-scope' 'rf"|(git status --porcelain \| )?{re.escape(LIBEXEC)}/check-agy-scope'
+mutant 'двері: оболонка зі скриптом дверей не тригер (S3b′-3)' '(prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))' 'False'
+mutant 'двері: source і . не тригер (#377, D)' '(prog in SHELLS or prog in DOOR_RUNNERS or prog.startswith("python"))' '(prog in SHELLS or prog.startswith("python"))'
 mutant 'невизначена ціль — пропуск' $'        if p is None:\n            return True' $'        if p is None:\n            return False'
 if [[ -z "${GUARD_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
-  M="$(mktemp -d)"
+  M="$(mktemp -d)" || exit 2
   src="$(<"$SCRIPT")"
   for i in "${!mutant_names[@]}"; do
     from="${mutant_from[$i]}" m="$src"

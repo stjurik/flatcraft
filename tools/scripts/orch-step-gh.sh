@@ -316,6 +316,8 @@ VERBS = {"state": v_state, "heartbeat": v_heartbeat}
 
 def main(argv: list[str]) -> int:
     try:
+        if gh.dirty_env():
+            gh.refuse("середовище з LD_*, BASH_ENV, ENV, PYTHON* чи GIT_* — двері не запускаються")
         if len(argv) < 2 or argv[1] not in VERBS:
             gh.refuse("дієслово — лише state, heartbeat")
         out = VERBS[argv[1]](argv[2:])

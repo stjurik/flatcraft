@@ -78,9 +78,10 @@ run() {
   rc=0
   env -i PATH=/usr/bin:/bin LANG=C.UTF-8 ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
     ORCH_APP_DIR="${APP_DIR:-$ROOT/app}" ORCH_STOP_FILE="${STOP_FILE:-$ROOT/STOP}" ORCH_NOW=2026-12-14T00:00:00Z \
-    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" \
+    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" "${EXTRA[@]}" \
     "$LX/orch-step-gh.sh" "$@" >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
 }
+EXTRA=()
 calls() { [[ -f "$ROOT/log/calls.jsonl" ]] && wc -l <"$ROOT/log/calls.jsonl" || echo 0; }
 out_is() { python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))==json.loads(sys.argv[2]), open(sys.argv[1]).read()' "$ROOT/out" "$1"; }
 q() { python3 -I -c "$1" "$ROOT/log/calls.jsonl" "$ROOT/out"; }
@@ -245,6 +246,19 @@ run
 run comment hart-inbox 1 x
 ((rc == 126)) && [[ "$(calls)" == 0 ]] && ok "дієслова orch-gh тут немає → 126" || bad "чуже дієслово: rc=$rc"
 
+# Умова 2 (ADR-044 п.5): двері кроку теж не стартують із брудним середовищем.
+for kv in LD_PRELOAD=/nonexistent.so PYTHONSTARTUP=/tmp/x GIT_DIR=/tmp/x BASH_ENV=/tmp/x; do
+  EXTRA=("$kv")
+  run state
+  ((rc == 126)) && [[ "$(calls)" == 0 && ! -e "$ROOT/log/tokens" ]] && ok "state із ${kv%%=*} → 126 без запиту" ||
+    bad "state ${kv%%=*}: rc=$rc"
+done
+EXTRA=(LD_LIBRARY_PATH= PYTHONPATH= GIT_DIR=)
+run state
+grep -q 'середовище з' "$ROOT/err" && bad "порожні змінні дали відмову середовища" ||
+  ok "порожні LD_LIBRARY_PATH, PYTHONPATH, GIT_DIR — не відмова середовища (рецензія #377, G)"
+EXTRA=()
+
 # --- heartbeat --------------------------------------------------------------------------
 fix GET "$ISSUES" 200 '[{"number":5,"labels":[{"name":"спринт"}]}]'
 printf 'host: A8\nat: 2026-12-11T09:00:00Z\nresult: ok\nok_at: 2026-12-11T09:00:00Z\n' >"$ROOT/hb"
@@ -385,6 +399,7 @@ elif [[ -z "${ORCH_STEP_UNDER_TEST:-}" ]]; then
   mutate "result людини без формату" 's/    if "result" in fields and not RESULT.match\(fields\["result"\]\):\n        return None\n//'
   mutate "__pycache__ у libexec" 's/    sys.dont_write_bytecode = True[^\n]*\n//'
   mutate "порожній ключ App" 's/    if not data:\n        raise NoAppKey\(\)\n//'
+  mutate "двері кроку без перевірки середовища" 's/        if gh.dirty_env\(\):\n            gh.refuse\([^\n]*\n//'
   mutate "файл-симлінк прийнято" 's/fd = os.open\(path, os.O_RDONLY \| os.O_NOFOLLOW \| os.O_NONBLOCK\)/fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)/'
 fi
 

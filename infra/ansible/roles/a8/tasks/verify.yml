@@ -841,7 +841,9 @@
     that:
       - item.stat.exists
       - not item.stat.islnk
-      - item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg
+      # Дужки обов'язкові: Ansible загортає умову в `{% if … %}`, а там Jinja не приймає
+      # вбудований `x if y else z` без дужок (інваріант 23 check-ansible-a8).
+      - (item.stat.isdir if item.item.path in [a8_orch_home, a8_agent_home, a8_orch_ctl_dir, a8_orch_ctl_dir | dirname] else item.stat.isreg)
       - item.stat.pw_name == item.item.owner
       - item.stat.gr_name == item.item.group
       - item.stat.mode == item.item.mode
@@ -1147,10 +1149,16 @@
     success_msg: "libexec: копії = репозиторію, root, orchestrator не пише ні в теку, ні в файли"
     quiet: true
 
+# Чисте середовище для дверей (V29g на A8, 17.12). Play a8.yml задає всім задачам
+# `PYTHONNOUSERSITE=1` (інваріант 22), а двері з #377 відмовляють на будь-яку непорожню
+# `PYTHON*` — тож проба без `env -u` отримувала відмову середовища, а не відповідь дверей.
+# `env -u` знімає змінну лише з процесу дверей: модуль Ansible від orchestrator і далі йде
+# зі змінною, інваріант 22 цілий. Крок кличе двері без неї — так само. Інваріант 24.
 - name: V29f — as orchestrator — the queue door from libexec answers status
-  # Двері запускаються бодай раз — тим шляхом, яким їх кличе крок (напряму, за шебангом).
+  # Двері запускаються бодай раз — тим шляхом, яким їх кличе крок: копія з libexec за
+  # шебангом, без змінних play (`env -u` знімає лише PYTHONNOUSERSITE).
   ansible.builtin.command:
-    argv: [/usr/local/libexec/a8-orch/orch-queue.sh, status]
+    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-queue.sh, status]
     chdir: /
   register: a8_v_door
   changed_when: false
@@ -1175,7 +1183,12 @@
 
 - name: V29f3 — as orchestrator — the outbox reader from libexec
   ansible.builtin.command:
-    argv: [/usr/local/libexec/a8-orch/orch-outbox-read.py, "{{ item }}"]
+    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - /usr/local/libexec/a8-orch/orch-outbox-read.py
+      - "{{ item }}"
     chdir: /
   loop:
     - v29-probe.json
@@ -1190,7 +1203,7 @@
   # Двері GitHub запускаються бодай раз: без дієслова — відмова 126 до будь-якого запиту
   # і без карбування токена (ключа App на A8 ще може не бути — S3d, руки #30).
   ansible.builtin.command:
-    argv: [/usr/local/libexec/a8-orch/orch-gh.sh]
+    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-gh.sh]
     chdir: /
   register: a8_v_gh_door
   changed_when: false
@@ -1202,9 +1215,22 @@
   # Двері кроку теж запускаються бодай раз: заодно доводять, що orch-gh.sh з libexec
   # імпортується як модуль. Без дієслова — 126 до запиту й без токена.
   ansible.builtin.command:
-    argv: [/usr/local/libexec/a8-orch/orch-step-gh.sh]
+    argv: [/usr/bin/env, -u, PYTHONNOUSERSITE, /usr/local/libexec/a8-orch/orch-step-gh.sh]
     chdir: /
   register: a8_v_step_door
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29f7 — as orchestrator — the queue door in the play's dirty environment refuses
+  # Навмисно БЕЗ `env -u`: play дає `PYTHONNOUSERSITE=1`, і двері на встановленій копії
+  # мусять відмовити до ssh (ADR-044 п.5, умова 2). Без цієї проби перевірку середовища
+  # в libexec доводили б лише тести в репозиторії. Інваріант 24 вимагає її.
+  ansible.builtin.command:
+    argv: [/usr/local/libexec/a8-orch/orch-queue.sh, status]
+    chdir: /
+  register: a8_v_dirty_door
   changed_when: false
   failed_when: false
   become: true
@@ -1227,15 +1253,21 @@
       - "'v29' not in a8_v_reader.results[1].stderr"
       - a8_v_gh_door.rc == 126
       - "'ВІДХИЛЕНО' in a8_v_gh_door.stderr"
+      # 126 і «ВІДХИЛЕНО» дає й відмова середовища — до 17.12 f5/f6 нею й проходили.
+      - "'середовище з' not in a8_v_gh_door.stderr"
       - a8_v_step_door.rc == 126
       - "'ВІДХИЛЕНО' in a8_v_step_door.stderr"
+      - "'середовище з' not in a8_v_step_door.stderr"
+      - a8_v_dirty_door.rc == 126
+      - "'середовище з' in a8_v_dirty_door.stderr"
     fail_msg: >-
       orch-queue.sh status від orchestrator: rc={{ a8_v_door.rc }} {{ a8_v_door.stderr | default('') }};
       читач v29-probe.json rc={{ a8_v_reader.results[0].rc }} {{ a8_v_reader.results[0].stderr | default('') }};
       читач ../outbox/… rc={{ a8_v_reader.results[1].rc }} (мусить бути 1, без повтору аргументу);
-      orch-gh.sh без дієслова rc={{ a8_v_gh_door.rc }} (мусить бути 126);
-      orch-step-gh.sh без дієслова rc={{ a8_v_step_door.rc }} (мусить бути 126) {{ a8_v_step_door.stderr | default('') }}
-    success_msg: "двері orch-queue.sh status, читач outbox і відмова orch-gh.sh від orchestrator — працюють"
+      orch-gh.sh без дієслова rc={{ a8_v_gh_door.rc }} {{ a8_v_gh_door.stderr | default('') }};
+      orch-step-gh.sh без дієслова rc={{ a8_v_step_door.rc }} (мусить бути 126, не відмова середовища) {{ a8_v_step_door.stderr | default('') }};
+      orch-queue.sh у брудному середовищі play rc={{ a8_v_dirty_door.rc }} (мусить бути 126 «середовище з») {{ a8_v_dirty_door.stderr | default('') }}
+    success_msg: "двері orch-queue.sh status, читач outbox і відмова orch-gh.sh від orchestrator — працюють; брудне середовище play двері відхиляють"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────

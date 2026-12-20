@@ -1603,6 +1603,383 @@ if [[ -f "$ROOT/infra/ansible/a8.yml" ]] && ! strip_comments "$ROOT/infra/ansibl
 fi
 fi
 
+# Інваріант 24 — двері з libexec Ansible запускає без змінних play (V29g на A8, 17.12).
+#
+# ЧОМУ. a8.yml задає всім задачам `PYTHONNOUSERSITE=1` (інваріант 22), а двері з #377
+# відмовляють на будь-яку непорожню `PYTHON*` (ADR-044 п.5, умова 2). Проба, що кличе
+# двері напряму, отримувала відмову середовища: V29f впала, а V29f5–f6 (чекають 126 і
+# «ВІДХИЛЕНО») проходили саме нею, нічого не довівши. Тому:
+#   • задача, що ЗАПУСКАЄ /usr/local/libexec/a8-orch/… (перший елемент argv, `cmd:`, вільна
+#     форма `command`/`shell`/`raw`, зокрема багаторядкова `>-`/`|`, і кожна команда
+#     `shell` після `&&`, `||`, `;`, `|`), робить це через `env -u PYTHONNOUSERSITE`
+#     (`/usr/bin/env`, `/bin/env` чи `env`; `-u` — ПЕРЕД дверима) — інакше порушення;
+#     виняток — задача з «dirty environment» у name, і лише в verify.yml: вона навмисно
+#     бере брудне середовище;
+#   • якщо такі задачі є в verify.yml, там є й проба «dirty environment», а `that:`
+#     assert-задачі verify.yml вимагає від її register і `rc == 126`, і
+#     `'середовище з' in <reg>.stderr` — перевірка середовища жива на встановленій копії;
+#   • register чистої проби, від якої `that:` чекає `rc == 126`, звіряється й з
+#     `'середовище з' not in <reg>.stderr`: 126 дає і відмова середовища.
+# Читаємо tasks/ і handlers/ з підтеками, `*.yml` і `*.yaml`, без коментарів
+# (strip_comments); умови assert беремо лише з елементів `that:` задач `assert`, тож
+# коментар чи `fail_msg` з тим самим текстом вимогу не закриває. argv — у трьох формах:
+# `[…]` в рядку, `[` з елементами на наступних рядках (так його переносить prettier) і
+# блоковий список; порожній рядок усередині списку його не обриває.
+# Межа: перевірка текстова. Пройде непоміченим: шлях дверей через змінну; двері не першим
+# словом команди (`VAR=1 <двері>`, `$(…)`, `( … )`, `sh -c "…"`, `sudo`, `timeout`); кома в
+# лапках усередині `argv: […]`; значення `command:` на наступному рядку без `>`/`|`; assert
+# з `when:`, що його вимикає; проба, винесена в include з іншої ролі; `script:`; чужа
+# колекція. `that:` у формі, якої розбір не знає (`that: >-`, flow `[…]`, `a and b`,
+# `rc==126` без пробілів, `assert: {…}`): для брудної проби це ПОРУШЕННЯ (умови не знайдено —
+# fail closed), а для чистої вимога `not in` мовчки не вмикається.
+door_files=()
+for d in "$TASKS" "$ROLE/handlers"; do
+  [[ -d "$d" ]] || continue
+  while IFS= read -r -d '' f; do door_files+=("$f"); done < <(find "$d" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 | sort -z)
+done
+door_runs="$(for f in "${door_files[@]}"; do
+  strip_comments "$f" | awk -F'\t' -v file="${f#"$ROOT"/}" '
+    function trim(x) { gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", x); return x }
+    function isdoor(x) { return x ~ /^\/usr\/local\/libexec\/a8-orch\/./ }
+    function isenv(x) { return x == "env" || x == "/usr/bin/env" || x == "/bin/env" }
+    function ind(x) { match(x, /^[ \t]*/); return RLENGTH }
+    # judge — один виклик: список слів через кому. Двері першим словом — брудно; env
+    # перед дверима — чисто лише з `-u PYTHONNOUSERSITE` між env і дверима.
+    # Порожні елементи відкидаються: порожній чи закоментований рядок у списку, кома в
+    # кінці рядка дають їх, а порожній a[1] мовчки знімав би вирок (дельта-рецензія #391).
+    function judge(list,   t, m, n, a, i, j, k, v, x) {
+      m = split(list, t, ","); n = 0
+      for (i = 1; i <= m; i++) { x = trim(t[i]); if (x != "") a[++n] = x }
+      if (n == 0) return
+      if (isdoor(a[1])) { mark("dirty"); return }
+      if (!isenv(a[1])) return
+      for (j = 2; j <= n; j++) if (isdoor(a[j])) break
+      if (j > n) return
+      v = "badenv"
+      for (k = 2; k < j - 1; k++) if (a[k] == "-u" && a[k + 1] == "PYTHONNOUSERSITE") v = "clean"
+      mark(v)
+    }
+    # judge_sh — рядок shell: кожна команда між &&, ||, ;, | судиться окремо.
+    function judge_sh(s,   n, c, i) {
+      n = split(s, c, /(&&|\|\||;|\|)/)
+      for (i = 1; i <= n; i++) { gsub(/^[ \t]+|[ \t]+$/, "", c[i]); gsub(/[ \t]+/, ",", c[i]); judge(c[i]) }
+    }
+    # Найгірший вирок задачі лишається: dirty > badenv > clean.
+    function mark(v) { if (kind == "dirty" || (kind == "badenv" && v == "clean")) return; kind = v }
+    # Порожній register — «-»: таб для read — пробільний IFS, два таби поспіль злилися б,
+    # і шлях файла зсунувся б у поле register (так було до рецензії #391).
+    function flush() { if (kind != "") print (start == "" ? 0 : start) "\t" kind "\t" (reg == "" ? "-" : reg) "\t" file "\t" name
+      kind = ""; reg = ""; name = ""; blk = 0; flow = 0; scal = 0; items = "" }
+    scal && ($2 ~ /^[ \t]*$/ || ind($2) > sind) { items = items ssep $2; next }
+    scal { scal = 0; judge_sh(items); items = "" }
+    $2 ~ /^[ \t]*- name:/ { flush(); start = $1; name = $2; sub(/^[ \t]*- name:[ \t]*/, "", name); next }
+    $2 ~ /^[ \t]+register:/ { reg = $2; sub(/^[ \t]+register:[ \t]*/, "", reg); reg = trim(reg) }
+    # Кінець списку — `]` наприкінці рядка, не будь-яка: `{{ x[0] }}` усередині елемента
+    # не обриває список (дельта-рецензія #391: однорядковий список обрізався за першою `]`).
+    flow { l = $2; done = (l ~ /\][ \t]*$/); sub(/\][ \t]*$/, "", l); items = items "," l
+      if (done) { flow = 0; judge(items) }; next }
+    blk && $2 ~ /^[ \t]*$/ { next }
+    blk && items == "" && $2 ~ /^[ \t]+\[/ { blk = 0; flow = 1; l = $2; sub(/^[ \t]+\[/, "", l)
+      done = (l ~ /\][ \t]*$/); sub(/\][ \t]*$/, "", l); items = l
+      if (done) { flow = 0; judge(items) }; next }
+    blk && $2 ~ /^[ \t]+- / { it = $2; sub(/^[ \t]+- /, "", it); items = items (items == "" ? "" : ",") it; next }
+    blk { blk = 0; judge(items) }
+    $2 ~ /^[ \t]+argv:[ \t]*\[/ { l = $2; sub(/^[ \t]+argv:[ \t]*\[/, "", l)
+      if (l ~ /\][ \t]*$/) { sub(/\][ \t]*$/, "", l); judge(l) } else { flow = 1; items = l }; next }
+    $2 ~ /^[ \t]+argv:[ \t]*$/ { blk = 1; items = ""; next }
+    $2 ~ /^[ \t]+(cmd|(ansible\.builtin\.)?(command|shell|raw)):[ \t]*[^ \t]/ {
+      l = $2; sub(/^[ \t]+[a-z._]+:[ \t]*/, "", l)
+      # `|` зберігає рядки — кожен рядок окрема команда; `>` складає їх в одну.
+      if (l ~ /^[|>][-+0-9]*[ \t]*$/) { scal = 1; sind = ind($2); ssep = (l ~ /^\|/) ? ";" : " "; items = ""; next }
+      judge_sh(l) }
+    END { if (blk) judge(items); if (flow) judge(items); if (scal) judge_sh(items); flush() }'
+done)"
+# Елементи `that:` усіх assert-задач verify.yml, без лапок і зайвих пробілів.
+assert_that="$(strip_comments "$VERIFY_Y" | awk -F'\t' '
+  function norm(x) { gsub(/^[ \t]+|[ \t]+$/, "", x)
+    if (x ~ /^".*"$/ || x ~ /^\047.*\047$/) x = substr(x, 2, length(x) - 2)
+    gsub(/[ \t]+/, " ", x); return x }
+  $2 ~ /^[ \t]*- name:/ { asrt = 0; that = 0; next }
+  that && $2 ~ /^[ \t]*$/ { next }
+  that && $2 ~ /^[ \t]+- / { l = $2; sub(/^[ \t]+- /, "", l); print norm(l); next }
+  that { that = 0 }
+  $2 ~ /^[ \t]+(ansible\.builtin\.)?assert:[ \t]*$/ { asrt = 1; next }
+  asrt && $2 ~ /^[ \t]+that:[ \t]*$/ { that = 1; next }
+  asrt && $2 ~ /^[ \t]+that:[ \t]*[^ \t[]/ { l = $2; sub(/^[ \t]+that:[ \t]*/, "", l); print norm(l) }')"
+has_that() { grep -qxF -- "$1" <<<"$assert_that"; }
+dirty_probe=""
+while IFS=$'\t' read -r dl dk dreg dfile dname; do
+  [[ -z "$dl" ]] && continue
+  [[ "$dreg" == "-" ]] && dreg=""
+  case "$dk" in
+    dirty)
+      if [[ "$dname" != *"dirty environment"* ]]; then
+        violations+=("$dfile:$dl: двері з libexec запускаються зі змінними play — потрібно /usr/bin/env -u PYTHONNOUSERSITE (інваріант 24)")
+      elif [[ "$dfile" != */verify.yml ]]; then
+        violations+=("$dfile:$dl: «dirty environment» поза verify.yml — брудний запуск дверей дозволено лише пробі (інваріант 24)")
+      else
+        dirty_probe="$dreg"
+      fi ;;
+    badenv) violations+=("$dfile:$dl: env перед дверима без -u PYTHONNOUSERSITE (інваріант 24)") ;;
+    clean)
+      if [[ -n "$dreg" && "$dfile" == */verify.yml ]] && has_that "${dreg}.rc == 126" &&
+        ! has_that "'середовище з' not in ${dreg}.stderr"; then
+        violations+=("verify.yml:$dl: assert чекає від ${dreg} 126, але не відрізняє відмову середовища — потрібно 'середовище з' not in ${dreg}.stderr (інваріант 24)")
+      fi ;;
+  esac
+done <<<"$door_runs"
+if grep -qP '\tclean\t[^\t]*\t[^\t]*verify\.yml\t' <<<"$door_runs"; then
+  if [[ -z "$dirty_probe" ]]; then
+    violations+=("verify.yml: двері запускаються, але проби «dirty environment» немає — перевірку середовища на встановленій копії ніщо не доводить (інваріант 24)")
+  else
+    has_that "'середовище з' in ${dirty_probe}.stderr" ||
+      violations+=("verify.yml: проба «dirty environment» (${dirty_probe}) без assert 'середовище з' in ${dirty_probe}.stderr (інваріант 24)")
+    has_that "${dirty_probe}.rc == 126" ||
+      violations+=("verify.yml: проба «dirty environment» (${dirty_probe}) без assert ${dirty_probe}.rc == 126 (інваріант 24)")
+  fi
+fi
+
+# Інваріант 23 — кожна умова задачі розбирається Jinja так, як її загортає Ansible.
+#
+# Ansible перетворює `that:` у assert, `when:`, `failed_when:`, `changed_when:` і `until:` на
+# `{% if <умова> %}`. Там Jinja не приймає вбудований `x if y else z` без дужок: `expected token
+# 'end of statement block', got 'if'`. Ні `--syntax-check`, ні `ansible-lint` умов не розбирають,
+# тож V27d у verify.yml (S3a, #354) падав лише на живому `--tags verify` на A8 (15.12) і зупиняв
+# усі перевірки після себе.
+#
+# Умови беремо з розібраного YAML (модуль `yaml`): так блокові скаляри (`- >-`), YAML-лапки
+# (`''`) й інлайн-списки читаються точно. Без `yaml` — обережний рядковий розбір лише
+# однорядкових умов (блокові скаляри й інлайн-списки пропускаються, а не вгадуються). Перевірки:
+# завжди — `if` на нульовій глибині дужок і поза лапками (лише стандартний Python); де є
+# `jinja2` — ще й точний розбір у `{% if %}`. Умови з `{{`/`{%` Ansible сам попереджає — їх тут
+# не судимо. Перевірка з `jinja2` залежить від середовища (у задачі CI «Guard-скрипти» вона є),
+# тож обов'язкова частина — перша.
+read -ra a8_py <<<"${CHECK_A8_PYTHON:-python3}"
+while IFS= read -r v; do
+  [[ -n "$v" ]] && violations+=("$v")
+done < <("${a8_py[@]}" -I - "$ROLE" "$ROOT" <<'PY' 2>&1
+import os, re, sys
+role, root = sys.argv[1], sys.argv[2]
+KEYS = ("when", "failed_when", "changed_when", "until")
+try:
+    import yaml
+except ImportError:
+    yaml = None
+try:
+    import jinja2
+except ImportError:
+    jinja2 = None
+
+def files():
+    for d in ("tasks", "handlers"):
+        for dirpath, _, names in os.walk(os.path.join(role, d)):
+            for n in sorted(names):
+                if n.endswith((".yml", ".yaml")):
+                    f = os.path.join(dirpath, n)
+                    yield f, os.path.relpath(f, root)
+
+def as_list(v):
+    return v if isinstance(v, list) else [v]
+
+def from_yaml(f, rel, out):
+    class Loader(yaml.SafeLoader):
+        pass
+    Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    try:
+        with open(f, encoding="utf-8") as fh:
+            data = yaml.load(fh, Loader=Loader)
+    except yaml.YAMLError as e:
+        print(f"{rel}: інваріант 23 НЕ ПЕРЕВІРЕНО — YAML не розбирається ({str(e).splitlines()[0]})")
+        return
+    def walk(tasks):
+        for t in tasks if isinstance(tasks, list) else []:
+            if not isinstance(t, dict):
+                continue
+            for blk in ("block", "rescue", "always"):
+                walk(t.get(blk))
+            for k in KEYS:
+                if t.get(k) is not None:
+                    out.extend((rel, k, x) for x in as_list(t[k]))
+            a = t.get("ansible.builtin.assert", t.get("assert"))
+            if isinstance(a, dict) and a.get("that") is not None:
+                out.extend((rel, "that", x) for x in as_list(a["that"]))
+    walk(data)
+
+KEY_RE = re.compile(r"^(\s*)(?:- )?(when|failed_when|changed_when|until|that):(?:\s+(.*))?$")
+ITEM_RE = re.compile(r"^(\s*)-\s+(.*)$")
+BLOCK_RE = re.compile(r"(?:^|:|-)\s*[|>][+-]?\s*$")
+
+def scalar(v):
+    """Однорядковий YAML-скаляр → рядок; блокові й інлайн-списки → None (не вгадуємо)."""
+    v = v.strip()
+    if not v or v[0] in "|>[{&*!":
+        return None
+    if v[0] == "'":
+        return v[1:-1].replace("''", "'") if len(v) >= 2 and v[-1] == "'" else None
+    if v[0] == '"':
+        return v[1:-1].replace('\\"', '"').replace("\\\\", "\\") if len(v) >= 2 and v[-1] == '"' else None
+    return v
+
+def strip_comment(line):
+    q = None
+    for i, c in enumerate(line):
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
+
+def from_lines(f, rel, out):
+    cond = None  # відступ ключа відкритого списку умов
+    skip = None  # відступ рядка, що відкрив чужий блоковий скаляр
+    with open(f, encoding="utf-8") as fh:
+        for raw in fh:
+            line = strip_comment(raw.rstrip("\n"))
+            if not line.strip():
+                continue
+            ind = len(line) - len(line.lstrip())
+            if skip is not None:
+                if ind > skip:
+                    continue
+                skip = None
+            if cond is not None:
+                m = ITEM_RE.match(line)
+                if m and len(m.group(1)) >= cond[1]:
+                    x = scalar(m.group(2))
+                    if x is not None:
+                        out.append((rel, cond[0], x))
+                    elif BLOCK_RE.search(line):
+                        skip = ind
+                    continue
+                if ind <= cond[1]:
+                    cond = None
+            m = KEY_RE.match(line)
+            if m:
+                val = (m.group(3) or "").strip()
+                if not val:
+                    cond = (m.group(2), len(m.group(1)))
+                else:
+                    x = scalar(val)
+                    if x is not None:
+                        out.append((rel, m.group(2), x))
+                    elif BLOCK_RE.search(line):
+                        skip = ind
+                continue
+            if BLOCK_RE.search(line):
+                skip = ind
+
+def bare_if(expr):
+    depth, q, i = 0, None, 0
+    while i < len(expr):
+        c = expr[i]
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif depth == 0 and expr.startswith("if", i) and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] == "_")) \
+                and (i + 2 == len(expr) or not (expr[i + 2].isalnum() or expr[i + 2] == "_")):
+            return True
+        i += 1
+    return False
+
+found = []
+for f, rel in files():
+    (from_yaml if yaml else from_lines)(f, rel, found)
+env = jinja2.Environment() if jinja2 else None
+for rel, k, x in found:
+    if isinstance(x, bool) or x is None:
+        continue
+    e = " ".join(str(x).split())
+    if "{{" in e or "{%" in e:
+        continue
+    if bare_if(e):
+        print(f"{rel}: умова {k} з `if` поза дужками — Ansible загорне її в `{{% if %}}`, і Jinja відмовить: {e[:90]}")
+    elif env is not None:
+        try:
+            env.parse("{% if " + e + " %}x{% endif %}")
+        except jinja2.TemplateSyntaxError as err:
+            print(f"{rel}: умова {k} не розбирається Jinja в `{{% if %}}` ({err.message}): {e[:90]}")
+PY
+)
+
+# Інваріант 25 — ufw-обв'язку docker ставить роль, у формі, яку описано (#117, 17.12).
+#
+# ЧОМУ. До 17.12 drop-in ufw-reload.conf і блок DOCKER-USER в /etc/ufw/after.rules
+# стояли на A8 руками: чистий клон машину не відтворював (CLAUDE.md §0 п.5). На них
+# тримається egress: ланцюг DOCKER-USER оголошує блок, а zz-a8-egress.conf повертає
+# правила ПІСЛЯ `ufw reload` з ufw-reload.conf — лише якщо його ім'я сортується пізніше.
+# Застосовують роль віддалено (консоль A8 — окремий клопіт, yurii 17.12), тож:
+#   • tasks/main.yml ставить docker.service.d/ufw-reload.conf, files/ufw-reload.conf
+#     робить `ufw reload` у ExecStartPost, і ім'я egress-drop-in'а сортується після нього;
+#   • blockinfile на /etc/ufw/after.rules з маркером «# {mark} A8 DOCKER-USER» (його ж
+#     шукає a8-manual-state.sh, V25), з `:DOCKER-USER - [0:0]`, RETURN для
+#     RELATED,ESTABLISHED і ПІСЛЯ нього `-i {{ a8_lan_iface }} -j DROP` (захист, заради
+#     якого блок існує, — рецензії #392), `create: false` (немає ufw — падати, а не
+#     писати фільтр з нуля) і `backup: true`; перед ним — assert, що a8_lan_iface є
+#     серед ansible_facts['interfaces'] (чуже ім'я — DROP мовчки нічого не ріже);
+#   • жодна задача чи хендлер ролі не кличе ufw (reload/enable/allow/… чи модуль ufw;
+#     рядки `name:` — не виклик): правка ролі не перебудовує фільтр посеред прогону.
+# Межа: перевірка текстова. Пройдуть: ufw через змінну чи скрипт з files/; прапорці між
+# `ufw` і дією (`ufw --dry-run reload`); виклик у `argv:` по рядку на елемент; рестарт
+# docker хендлером, після якого drop-in сам робить `ufw reload` (див. коментар 12b);
+# порядок рядків у ядрі — лише у файлі (рецензії #392: Neon 3.1–3.3, 4.1).
+if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_agent_home:' "$DEFAULTS_Y"; then
+  M25="$(strip_comments "$TASKS/main.yml" | cut -f2-)"
+  UFW_DROPIN='/etc/systemd/system/docker.service.d/ufw-reload.conf'
+  if ! grep -qE "^[[:space:]]+dest:[[:space:]]*\"?${UFW_DROPIN//./\\.}\"?[[:space:]]*$" <<<"$M25"; then
+    violations+=("tasks/main.yml: роль не ставить $UFW_DROPIN — ufw-обв'язка знову лише рукою (інваріант 25)")
+  fi
+  if ! grep -qE "^ExecStartPost=.*ufw reload" "$ROLE/files/ufw-reload.conf" 2>/dev/null; then
+    violations+=("files/ufw-reload.conf: немає ExecStartPost з \`ufw reload\` (інваріант 25)")
+  fi
+  egress_dest="$(grep -oE 'dest:[[:space:]]*"?/etc/systemd/system/docker\.service\.d/[^"[:space:]]*egress[^"[:space:]]*' <<<"$M25" | head -1 | sed -E 's#.*/##' || true)"
+  if [[ -n "$egress_dest" ]] && [[ "$(printf '%s\n' "$egress_dest" ufw-reload.conf | LC_ALL=C sort | tail -1)" != "$egress_dest" ]]; then
+    violations+=("tasks/main.yml: egress-drop-in $egress_dest сортується раніше за ufw-reload.conf — ufw reload зітре egress-правила (інваріант 25)")
+  fi
+  blk="$(awk '
+    /^- name:/ { if (bi && path) { print buf; exit } ; bi = 0; path = 0; buf = "" }
+    { buf = buf "\n" $0 }
+    /^[[:space:]]+(ansible\.builtin\.)?blockinfile:[[:space:]]*$/ { bi = 1 }
+    /^[[:space:]]+path:[[:space:]]*"?\/etc\/ufw\/after\.rules"?[[:space:]]*$/ { path = 1 }
+    END { if (bi && path) print buf }' <<<"$M25")"
+  if [[ -z "$blk" ]]; then
+    violations+=("tasks/main.yml: немає blockinfile на /etc/ufw/after.rules — блок DOCKER-USER знову лише рукою (інваріант 25)")
+  else
+    grep -qE "^[[:space:]]+marker:[[:space:]]*[\"']# \{mark\} A8 DOCKER-USER[\"'][[:space:]]*$" <<<"$blk" ||
+      violations+=("tasks/main.yml: blockinfile after.rules без маркера «# {mark} A8 DOCKER-USER» — V25 (a8-manual-state.sh) блоку не знайде (інваріант 25)")
+    grep -qF ':DOCKER-USER - [0:0]' <<<"$blk" ||
+      violations+=("tasks/main.yml: блок after.rules не оголошує :DOCKER-USER - [0:0] (інваріант 25)")
+    grep -qE '^[[:space:]]+create:[[:space:]]*(false|no)[[:space:]]*$' <<<"$blk" ||
+      violations+=("tasks/main.yml: blockinfile after.rules без create: false — без ufw роль писала б фільтр з нуля (інваріант 25)")
+    grep -qE '^[[:space:]]+backup:[[:space:]]*(true|yes)[[:space:]]*$' <<<"$blk" ||
+      violations+=("tasks/main.yml: blockinfile after.rules без backup: true (інваріант 25)")
+    r25="$(grep -nE '^[[:space:]]+-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN[[:space:]]*$' <<<"$blk" | head -1 | cut -d: -f1 || true)"
+    d25="$(grep -nE '^[[:space:]]+-A DOCKER-USER -i \{\{ a8_lan_iface \}\} -j DROP[[:space:]]*$' <<<"$blk" | head -1 | cut -d: -f1 || true)"
+    if [[ -z "$d25" ]]; then
+      violations+=("tasks/main.yml: блок after.rules без «-A DOCKER-USER -i {{ a8_lan_iface }} -j DROP» — вхідні з LAN у контейнери ніщо не ріже (інваріант 25)")
+    elif [[ -z "$r25" ]] || ((r25 > d25)); then
+      violations+=("tasks/main.yml: блок after.rules без RETURN для RELATED,ESTABLISHED перед DROP (інваріант 25)")
+    fi
+  fi
+  if ! grep -qE "a8_lan_iface in ansible_facts\[['\"]interfaces['\"]\]" <<<"$M25"; then
+    violations+=("tasks/main.yml: немає assert, що a8_lan_iface є серед ansible_facts['interfaces'] — з чужим ім'ям DROP мовчки нічого не ріже (інваріант 25)")
+  fi
+  while IFS= read -r -d '' tf; do
+    while IFS=$'\t' read -r ln line; do
+      [[ -z "$ln" ]] && continue
+      violations+=("${tf#"$ROOT"/}:$ln: роль кличе ufw — правка ролі не має перебудовувати фільтр (інваріант 25)")
+    done < <(strip_comments "$tf" | grep -vE $'^[0-9]+\t[[:space:]]*(- )?name:' | grep -E $'^[0-9]+\t.*((community\\.general\\.)?ufw:|(^|[[:space:],\'"[/])ufw[[:space:],\'"]+(reload|enable|disable|allow|deny|reject|limit|reset|route|insert|delete|default|logging))')
+  done < <(find "$TASKS" "$ROLE/handlers" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null | sort -z)
+fi
+
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "::error::Інваріанти ролі A8 порушено (${#violations[@]}):" >&2
   for v in "${violations[@]}"; do
@@ -1613,5 +1990,5 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent"
+echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, ufw-обв'язку docker ставить роль без ufw reload, двері з libexec — без змінних play і з пробою брудного середовища"
 
