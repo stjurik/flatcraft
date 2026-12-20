@@ -553,9 +553,9 @@ deny-правила перенесені в git (`.claude/settings.autonomous.js
 
 **Останні 3 milestones:**
 
+- **Смуга виконавця gemini на A8** (2026-11-26, PR #277): поле `executor`, agy з профілем «виконавець»; у задачі gemini свій `$HOME` і своє сховище об'єктів, `.git` головного клону `:ro`, коміт імпортує тік (`fetch` з fsck); оракул упав двічі → Claude.
 - **Крок 5 T5 — середовище на A8** (2026-09-29, PR #157): критерії виходу виміряно, ребут — м'який; deny-правила агента — `.claude/settings.autonomous.json`.
 - **Master Run 14 — інспекція + контракт** (2026-08-11, стадія 1 — PR #104): таблиці A–G з доказами, ADR-038..041, T5 у вісім кроків.
-- **A8 preflight** (2026-08-09, PR #103): `docs/19`, треки A–D; `yurii` — адмін, `runner` і `agent` — без sudo; на A8 немає vault-пароля, ключа до Mirohost і GHCR-токена на запис.
 
 **Інваріанти (must-not-break):** render-gate `validateProfile` (паритет з `geometry.ts`) + `R3FErrorBoundary` (ADR-026); DXF/PDF байт-у-байт детерміновані (§2.4, ADR-025); серверна валідація `bend_radius` + Python parity (ADR-019); `events` без PII (ADR-032); bend-матриця — лише `bend-machine-esi.yaml`, `baked-spec.ts` руками не правити; головний entry cad-engine без `node:*`; розробка — WSL `~/hart`; хостинг — Mirohost MS21 (ADR-011).
 
@@ -565,4 +565,4 @@ deny-правила перенесені в git (`.claude/settings.autonomous.js
 
 ---
 
-_Останнє оновлення: 2026-10-18. Архітектура змінилась — спершу CLAUDE.md §0-12._
+_Останнє оновлення: 2026-12-20. Архітектура змінилась — спершу CLAUDE.md §0-12._
