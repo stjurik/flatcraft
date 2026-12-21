@@ -60,6 +60,13 @@ function toEvent(job: ExportJob) {
   return base;
 }
 
+/**
+ * Скільки чекати на cad-worker. Бюджет PDF — 5 с (CLAUDE.md §9); запас — на чергу
+ * одночасних експортів в одному процесі воркера. Без цього fetch обривався сам лише
+ * за 300 с (дефолт undici), і весь цей час сайт показував «експортую».
+ */
+const CAD_TIMEOUT_MS = 60_000;
+
 /** Контекст телеметрії, який тягнеться крізь фонову обробку job'а (ADR-032). */
 interface JobContext {
   readonly telemetry: Telemetry;
@@ -67,6 +74,7 @@ interface JobContext {
   readonly sessionHash: string | null;
   /** `Date.now()` моменту прийому запиту — для повної тривалості export_*. */
   readonly requestStart: number;
+  readonly cadTimeoutMs: number;
 }
 
 async function runJob(
@@ -105,6 +113,7 @@ async function runJob(
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(cadBody),
+      signal: AbortSignal.timeout(ctx.cadTimeoutMs),
     });
     if (!upstream.ok) {
       const detail = (await upstream.text().catch(() => "")).slice(0, 256);
@@ -150,15 +159,21 @@ async function runJob(
       duration_ms: Date.now() - requestStart,
     });
   } catch (err) {
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
     const message = err instanceof Error ? err.message : "unknown error";
-    store.update(jobId, { status: "failed", progress: 0, error: message });
+    // Таймаут — без `error`: сайт покаже власний текст мовою сторінки.
+    store.update(jobId, {
+      status: "failed",
+      progress: 0,
+      ...(timedOut ? {} : { error: message }),
+    });
     await telemetry.completeExport(jobId, { status: "failed", errorMessage: message });
     await telemetry.writeEvent({
       event_type: "export_failed",
       template_slug: templateSlug,
       process: DEFAULT_PROCESS,
       session_hash: sh,
-      error_code: "CAD_ERROR",
+      error_code: timedOut ? "CAD_TIMEOUT" : "CAD_ERROR",
       duration_ms: Date.now() - requestStart,
     });
   }
@@ -166,6 +181,8 @@ async function runJob(
 
 export interface ExportRoutesOptions {
   readonly store?: JobStore;
+  /** Override для тестів. Дефолт — `CAD_TIMEOUT_MS`. */
+  readonly cadTimeoutMs?: number;
   /** Override для тестів (NOOP/recording). Дефолт — drizzle через app.db. */
   readonly telemetry?: Telemetry;
   /**
@@ -178,6 +195,7 @@ export interface ExportRoutesOptions {
 
 export function buildExportRoutes(options: ExportRoutesOptions = {}): FastifyPluginAsyncZod {
   const store = options.store ?? new JobStore();
+  const cadTimeoutMs = options.cadTimeoutMs ?? CAD_TIMEOUT_MS;
 
   return async (app) => {
     // Best-effort телеметрія (ADR-032). За замовчуванням — drizzle через app.db
@@ -303,6 +321,7 @@ export function buildExportRoutes(options: ExportRoutesOptions = {}): FastifyPlu
             templateSlug,
             sessionHash: sh,
             requestStart: Date.now(),
+            cadTimeoutMs,
           },
         );
         return reply.code(202).send({ id: job.id, status: job.status });
