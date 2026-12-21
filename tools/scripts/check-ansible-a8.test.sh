@@ -37,7 +37,7 @@ make_tree() {
   printf '%s\n' "$RUNNER_TASK_OK" >"$dir/infra/ansible/roles/a8/tasks/runner.yml"
   printf '%s\n' "$RUNNER_OK" >"$dir/infra/ansible/roles/a8/templates/a8-run-agent.sh.j2"
   printf '%s\n' 'a8_egress_bridge: docker0' 'a8_egress_probe_host: deb.debian.org' 'a8_egress_allowed_probe_host: github.com' 'a8_egress_domains:' \
-    '  - github.com # git' >"$dir/infra/ansible/roles/a8/defaults/main.yml"
+    '  - github.com # git' '  - oauth2.googleapis.com # agy' >"$dir/infra/ansible/roles/a8/defaults/main.yml"
   # Мінімальний живий вимір фільтра для інваріанта 13: без нього він червоніє.
   printf '%s\n' "$VERIFY_OK" >"$dir/infra/ansible/roles/a8/tasks/verify.yml"
   printf '%s\n' "$DOCKER_TASK_OK" >"$dir/infra/ansible/roles/a8/tasks/docker.yml"
@@ -311,6 +311,13 @@ runner_tree "$tmproot/x16i" "$RUNNER_OK"
 printf '%s\n' 'a8_container_home: /home/agent/container-home' 'a8_agy_config_dir: /home/agent/container-home2' \
   >>"$tmproot/x16i/infra/ansible/roles/a8/defaults/main.yml"
 assert_exit "19: схожий префікс (container-home2) — не всередині → 0" 0 "$tmproot/x16i"
+runner_tree "$tmproot/x16j" "$RUNNER_OK"
+sed -i '/oauth2.googleapis.com/d' "$tmproot/x16j/infra/ansible/roles/a8/defaults/main.yml"
+printf '%s\n' 'a8_agy_config_dir: /home/agent/.gemini' >>"$tmproot/x16j/infra/ansible/roles/a8/defaults/main.yml"
+assert_exit "19д: смуга agy без oauth2.googleapis.com в allowlist → 1" 1 "$tmproot/x16j" "oauth2.googleapis.com немає в a8_egress_domains"
+runner_tree "$tmproot/x16k" "$RUNNER_OK"
+sed -i '/oauth2.googleapis.com/d' "$tmproot/x16k/infra/ansible/roles/a8/defaults/main.yml"
+assert_exit "19д: без смуги agy oauth2 не вимагається → 0" 0 "$tmproot/x16k"
 
 # Тест 2 — include_tasks у рядковій формі (вада 1, реальна: ok=2 у verify).
 make_tree "$tmproot/inc" "$PLAY_OK" '---
@@ -1784,6 +1791,16 @@ assert s2 != s, "фікстура застаріла: a8_agy_config_dir вигл
 open(p, "w").write(s2)
 PY2
 assert_exit "мутація 19d: тека agy у container-home → 1" 1 "$mut" "лежить у a8_container_home"
+cp "$REPO/$DEF_M" "$mut/$DEF_M"
+# 19e: oauth2.googleapis.com прибрали з allowlist — agy у контейнері просить логін (V26g 2026-12-20).
+python3 - "$mut/$DEF_M" <<'PY2'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s2 = re.sub(r'^  - oauth2\.googleapis\.com\b.*\n', '', s, count=1, flags=re.M)
+assert s2 != s, "фікстура застаріла: oauth2.googleapis.com у a8_egress_domains виглядає інакше"
+open(p, "w").write(s2)
+PY2
+assert_exit "мутація 19e: oauth2.googleapis.com поза allowlist → 1" 1 "$mut" "oauth2.googleapis.com немає в a8_egress_domains"
 cp "$REPO/$DEF_M" "$mut/$DEF_M"
 
 # Мутації 35–37 — інваріант 14, prune docker не чіпає образ агента (issue #117).
