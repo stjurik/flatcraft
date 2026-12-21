@@ -9,24 +9,42 @@ import {
   type EventPayload,
 } from "./events.js";
 
+const EXPORT_ID = "0190a1b2-0000-7000-8000-000000000001";
+const BLANK = { material_code: "cold_rolled_steel", thickness_mm: 2 };
+
 describe("EventPayloadSchema — discriminated union", () => {
   it("парсить export_requested з params та проставляє process за замовчуванням", () => {
     const parsed = EventPayloadSchema.parse({
       event_type: "export_requested",
       template_slug: "l_bracket",
       session_hash: "abc",
-      params: { legA_mm: 60 },
+      params: { legA_mm: 60, ...BLANK, export_id: EXPORT_ID },
     });
     expect(parsed.event_type).toBe("export_requested");
     expect(parsed.process).toBe(DEFAULT_PROCESS);
   });
+
+  it.each(["export_id", "material_code", "thickness_mm"])(
+    "export_requested без %s не проходить",
+    (key) => {
+      const params: Record<string, unknown> = { legA_mm: 60, ...BLANK, export_id: EXPORT_ID };
+      delete params[key];
+      const res = EventPayloadSchema.safeParse({
+        event_type: "export_requested",
+        template_slug: "l_bracket",
+        session_hash: "abc",
+        params,
+      });
+      expect(res.success).toBe(false);
+    },
+  );
 
   it("validation_rejected вимагає error_code", () => {
     const bad = EventPayloadSchema.safeParse({
       event_type: "validation_rejected",
       template_slug: "z_bracket",
       session_hash: null,
-      params: { bend_radius_mm: 2.5 },
+      params: { bend_radius_mm: 2.5, ...BLANK },
       // error_code відсутній
     });
     expect(bad.success).toBe(false);
@@ -111,11 +129,11 @@ describe("toEventRow", () => {
       template_slug: "z_bracket",
       process: DEFAULT_PROCESS,
       session_hash: null,
-      params: { bend_radius_mm: 2.5 },
+      params: { bend_radius_mm: 2.5, ...BLANK },
       error_code: "RADIUS_NOT_ALLOWED",
     });
     expect(row.error_code).toBe("RADIUS_NOT_ALLOWED");
-    expect(row.params).toEqual({ bend_radius_mm: 2.5 });
+    expect(row.params).toEqual({ bend_radius_mm: 2.5, ...BLANK });
     expect(row.duration_ms).toBeNull();
   });
 
@@ -126,7 +144,7 @@ describe("toEventRow", () => {
         template_slug: "l_bracket",
         process: DEFAULT_PROCESS,
         session_hash: null,
-        params: { legA_mm: 60, email: "leak@x.y" },
+        params: { legA_mm: 60, ...BLANK, export_id: EXPORT_ID, email: "leak@x.y" },
       }),
     ).toThrow(/PII/);
   });

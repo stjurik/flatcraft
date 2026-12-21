@@ -148,6 +148,13 @@ describe.skipIf(!DATABASE_URL)("exports персист телеметрії — 
     const eventRows = await client.db.select().from(schema.events);
     const types = eventRows.map((r) => r.eventType).sort();
     expect(types).toEqual(["cad_completed", "cad_started", "export_completed", "export_requested"]);
+    // Знімок експорту дійшов до бази разом із ключем до рядка exports.
+    const requested = eventRows.find((r) => r.eventType === "export_requested");
+    expect(requested?.params).toMatchObject({
+      export_id: id,
+      material_code: VALID_REQUEST.material_code,
+      thickness_mm: VALID_REQUEST.thickness_mm,
+    });
     // duration_ms заповнено для cad_completed/export_completed.
     const completed = eventRows.find((r) => r.eventType === "export_completed");
     expect(typeof completed?.durationMs).toBe("number");

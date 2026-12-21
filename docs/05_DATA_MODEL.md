@@ -204,14 +204,14 @@ PK `(template_id, material_id)`.
 | `event_type`    | `text`        | NOT NULL                | `export_requested` \| `validation_rejected` \| `export_completed` \| `export_failed` \| `cad_started` \| `cad_completed` \| `web_vital` |
 | `template_slug` | `text`        | NULL                    | напр. `l_bracket` (NULL для `web_vital`)                                                                                                |
 | `process`       | `text`        | DEFAULT `'sheet_metal'` | майбутній process-layer (14 §3)                                                                                                         |
-| `params`        | `jsonb`       | NULL                    | знімок параметрів виробу — **технічні дані, не PII**                                                                                    |
+| `params`        | `jsonb`       | NULL                    | знімок параметрів виробу, матеріал, товщина — **технічні дані, не PII**                                                                 |
 | `error_code`    | `text`        | NULL                    | напр. `RADIUS_NOT_ALLOWED`                                                                                                              |
 | `duration_ms`   | `integer`     | NULL                    | для `cad_*` / `export_*`                                                                                                                |
 | `session_hash`  | `text`        | NULL                    | **добовий salt**, непереслідуваний                                                                                                      |
 
 **Індекси:** `(ts DESC)`, `(event_type, ts DESC)`, `(template_slug, ts DESC)`.
 
-**No-PII інваріант:** жодного email/IP; `params` — тільки геометрія. Retention 12 міс (§7). Тест
+**No-PII інваріант:** жодного email/IP; `params` — тільки геометрія, матеріал, товщина й технічні ідентифікатори (`export_id`, `attempt_id`). Retention 12 міс (§7). Тест
 «no-PII keys» — обов'язковий у PR 2.
 
 ---

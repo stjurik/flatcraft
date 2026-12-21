@@ -844,6 +844,16 @@ describe("POST /exports — async flow", () => {
         "cad_completed",
         "export_completed",
       ]);
+      // Повний знімок експорту: без матеріалу й товщини відгук із цеху не можна
+      // пов'язати з кресленням, а export_id з'єднує подію з рядком exports.
+      expect(rec.events[0]).toMatchObject({
+        params: {
+          ...VALID_REQUEST.parameters,
+          export_id: create.json<{ id: string }>().id,
+          material_code: VALID_REQUEST.material_code,
+          thickness_mm: VALID_REQUEST.thickness_mm,
+        },
+      });
       // persist: один insert (queued) + одне completion (done).
       expect(rec.inserts).toHaveLength(1);
       expect(rec.inserts[0]).toMatchObject({ templateSlug: "l_bracket", formats: ["dxf", "pdf"] });
@@ -889,7 +899,11 @@ describe("POST /exports — async flow", () => {
       });
       expect(res.statusCode).toBe(422);
       expect(rec.events.map((e) => e.event_type)).toEqual(["validation_rejected"]);
-      expect(rec.events[0]).toMatchObject({ error_code: "RADIUS_NOT_ALLOWED" });
+      expect(rec.events[0]).toMatchObject({
+        error_code: "RADIUS_NOT_ALLOWED",
+        // Радіус недопустимий саме для цієї пари матеріал/товщина.
+        params: { material_code: "cold_rolled_steel", thickness_mm: 5 },
+      });
       expect(rec.inserts).toHaveLength(0);
       expect(fetchSpy).not.toHaveBeenCalled();
 

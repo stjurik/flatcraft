@@ -66,16 +66,16 @@ CREATE INDEX events_template_idx ON events (template_slug, ts DESC);
 
 ## 4. Словник `event_type`
 
-| `event_type`          | Хто емітить             | Коли                                 | Ключові поля                                            |
-| --------------------- | ----------------------- | ------------------------------------ | ------------------------------------------------------- |
-| `export_requested`    | api (Fastify hook)      | прийнято `POST /exports` (після Zod) | template_slug, params, session_hash                     |
-| `validation_rejected` | api (gate ADR-019/026)  | серверний gate відхилив (422)        | template_slug, params (+ `attempt_id`), error_code      |
-| `export_completed`    | api                     | job done, артефакти в R2             | template_slug, duration_ms                              |
-| `export_failed`       | api                     | job failed (cad-worker/мережа)       | template_slug, error_code, duration_ms                  |
-| `cad_started`         | api (worker round-trip) | старт CAD-операції                   | template_slug                                           |
-| `cad_completed`       | api (worker round-trip) | кінець CAD-операції                  | template_slug, duration_ms                              |
-| `web_vital`           | web → api               | тік FCP/TTI/mesh-update              | params (metric+value), session_hash                     |
-| `feedback_submitted`  | api (Phase 3.4)         | `POST /feedback/{export_id}` OK      | template_slug, params (outcome + has\_\*), session_hash |
+| `event_type`          | Хто емітить             | Коли                                 | Ключові поля                                                                         |
+| --------------------- | ----------------------- | ------------------------------------ | ------------------------------------------------------------------------------------ |
+| `export_requested`    | api (Fastify hook)      | прийнято `POST /exports` (після Zod) | template_slug, params (+ `export_id`, `material_code`, `thickness_mm`), session_hash |
+| `validation_rejected` | api (gate ADR-019/026)  | серверний gate відхилив (422)        | template_slug, params (+ `attempt_id`, `material_code`, `thickness_mm`), error_code  |
+| `export_completed`    | api                     | job done, артефакти в R2             | template_slug, duration_ms                                                           |
+| `export_failed`       | api                     | job failed (cad-worker/мережа)       | template_slug, error_code, duration_ms                                               |
+| `cad_started`         | api (worker round-trip) | старт CAD-операції                   | template_slug                                                                        |
+| `cad_completed`       | api (worker round-trip) | кінець CAD-операції                  | template_slug, duration_ms                                                           |
+| `web_vital`           | web → api               | тік FCP/TTI/mesh-update              | params (metric+value), session_hash                                                  |
+| `feedback_submitted`  | api (Phase 3.4)         | `POST /feedback/{export_id}` OK      | template_slug, params (outcome + has\_\*), session_hash                              |
 
 Кореляції, що дає словник:
 
@@ -87,6 +87,8 @@ CREATE INDEX events_template_idx ON events (template_slug, ts DESC);
   похідний від IP/`session_hash`) — лічильник **спроб** відмов рахує
   `count(distinct params->>'attempt_id')`, а не `count(*)` подій; розподіл за `error_code`
   (розділ 1 нижче) лишається `count(*)` по кожному коду.
+- `export_requested.params.export_id` = `exports.id` = `export_feedback.export_id` → **відгук із
+  цеху поруч із геометрією, матеріалом і товщиною**. Події до цієї зміни цих трьох полів не мають.
 - `cad_started` / `cad_completed` → **чиста тривалість CAD** (без мережі/черги).
 - `export_completed.duration_ms − cad_completed.duration_ms` → **overhead pipeline** (черга +
   R2-upload + мережа).
@@ -117,7 +119,8 @@ const EventBase = z.object({
 
 const ExportRequestedPayload = EventBase.extend({
   event_type: z.literal("export_requested"),
-  params: z.record(z.unknown()), // знімок параметрів виробу (валідований per-template схемою)
+  // знімок параметрів виробу + export_id, material_code, thickness_mm
+  params: ExportRequestedParams,
 });
 
 const ValidationRejectedPayload = EventBase.extend({
