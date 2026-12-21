@@ -837,7 +837,10 @@ fi
 #   г) жоден інший файл ролі не монтує в контейнер теку налаштувань agy
 #      (a8_agy_config_dir, .gemini) — зокрема зонд verify, минаючи обгортку;
 #   ґ) тека налаштувань agy на хості лежить поза текою, яку бачить КОЖЕН
-#      контейнер (a8_container_home), і поза репо та worktree-ами.
+#      контейнер (a8_container_home), і поза репо та worktree-ами;
+#   д) є смуга agy (a8_agy_config_dir) — oauth2.googleapis.com в a8_egress_domains:
+#      без нього agy у контейнері за примусом egress не оновить прострочений токен
+#      і попросить логін (V26g 2026-12-20, вимір 2026-12-21; живий стан — V26d).
 #
 # ЧОГО НЕ ДОВОДИТЬ: читає текст шаблону, а не рендер; не бачить монтувань,
 # зібраних у змінну поза гілкою і доданих далі. Живий стан — V23 у verify.yml.
@@ -900,6 +903,9 @@ if [[ -f "$DEFAULTS" ]]; then
         violations+=("a8_agy_config_dir ($agy_cfg) лежить у $v ($base) — цю теку бачить кожен контейнер, зокрема Claude")
       fi
     done
+    if ! grep -qxF oauth2.googleapis.com <<<"$allow_domains"; then
+      violations+=("є смуга agy (a8_agy_config_dir), а oauth2.googleapis.com немає в a8_egress_domains — agy у контейнері не оновить прострочений токен і попросить логін")
+    fi
   fi
 fi
 
