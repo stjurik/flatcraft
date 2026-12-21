@@ -1005,18 +1005,24 @@ run_executor_scenarios() {
   [[ -n "$lhs" ]] && ! grep -qv ' sum=none ' <<<"$lhs" &&
     ok "задача claude: файла контрольної суми задачі немає — .git і так на запис" || bad "claude lhsum: $(tr '\n' ';' <<<"$lhs")"
   teardown
-  # Ціль контрольної суми на хості — симлінк: тік не пише за ним і агента не
-  # запускає (пілот #248, 20.12).
-  setup
-  : >"$ROOT/victim"
-  mkdir -p "$ROOT/repo/.git/info"
-  rm -f "$ROOT/repo/.git/info/lefthook.checksum"
-  ln -s "$ROOT/victim" "$ROOT/repo/.git/info/lefthook.checksum"
-  enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
-  AGENT_MODE=work tick
-  [[ "$(jl .result)" == failed && ! -s "$ROOT/victim" ]] && ! grep -q '^run-agent agy' "$LOGS/runner-calls" 2>/dev/null &&
-    ok "ціль lefthook.checksum на хості — симлінк → failed, агента не запущено, за симлінком нічого не записано" ||
-    bad "ціль-симлінк: $(last); victim=$(wc -c <"$ROOT/victim")"
+  # Ціль контрольної суми на хості — симлінк, живий або битий: тік не пише за
+  # ним і агента не запускає (пілот #248, 20.12). Відкидає вже перший hgit.
+  local lk
+  for lk in живий битий; do
+    [[ "$lk" == живий ]] || teardown
+    setup
+    [[ "$lk" == живий ]] && echo KEEP >"$ROOT/victim"
+    mkdir -p "$ROOT/repo/.git/info"
+    rm -f "$ROOT/repo/.git/info/lefthook.checksum"
+    ln -s "$ROOT/victim" "$ROOT/repo/.git/info/lefthook.checksum"
+    enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
+    AGENT_MODE=work tick
+    [[ "$(jl .result)" == failed && "$(jl .detail)" == *lefthook.checksum* &&
+      "$(cat "$ROOT/victim" 2>/dev/null)" == "$([[ "$lk" == живий ]] && echo KEEP)" ]] &&
+      [[ "$lk" == живий || ! -e "$ROOT/victim" ]] && ! grep -q '^run-agent' "$LOGS/runner-calls" 2>/dev/null &&
+      ok "ціль lefthook.checksum на хості — $lk симлінк → failed, жодного контейнера, ціль симлінка не змінено" ||
+      bad "ціль-симлінк ($lk): $(last); victim=$(cat "$ROOT/victim" 2>&1)"
+  done
   teardown
   setup
   enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"

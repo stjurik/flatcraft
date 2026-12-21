@@ -208,6 +208,16 @@ run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SU
 ((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
   ok "ціль .git/info/lefthook.checksum — симлінк → відмова (2)" || bad "ціль-симлінк: rc=$rc"
 rm -f "$LHDST"
+mv "$ROOT/lhs/dst-real" "$LHDST"
+mv "$ROOT/repo/.git/info" "$ROOT/lhs/info-real"
+ln -s "$ROOT/lhs/info-real" "$ROOT/repo/.git/info"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok ".git/info — симлінк на теку зі справжнім файлом → відмова (2)" || bad ".git/info-симлінк: rc=$rc"
+rm -f "$ROOT/repo/.git/info"
+mv "$ROOT/lhs/info-real" "$ROOT/repo/.git/info"
+rm -f "$LHDST"
 rc=0
 run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
 ((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
@@ -217,6 +227,11 @@ rc=0
 run A8_EXECUTOR=claude CLAUDE_CODE_OAUTH_TOKEN=tok A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
 ((rc == 0)) && ! mentions "$ROOT/lhs/sum" &&
   ok "смуга Claude (спільний \$HOME, .git на запис) — файл задачі не монтується" || bad "claude з A8_LH_SUM (rc=$rc)"
+rc=0
+run A8_EXECUTOR=claude A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 0)) && has_arg "$ROOT/lhs/sum:$LHDST" && has_arg "$ROOT/repo/.git:$ROOT/repo/.git:ro" &&
+  ok "залежності, хук, оракул задачі gemini (без токена) — теж з файлом контрольної суми задачі" ||
+  bad "залежності gemini з A8_LH_SUM (rc=$rc)"
 rc=0
 run A8_EXECUTOR=claude A8_HOME_SRC="$LANE" || rc=$?
 ((rc == 0)) && has_arg "$LANE:$CH" && ! mentions CLAUDE_CODE_OAUTH_TOKEN &&
@@ -329,6 +344,7 @@ elif [[ -z "${A8_RUNNER_UNDER_TEST:-}" ]]; then
   mutate "контрольну суму lefthook не змонтовано" 's/    OPT_ARGS\+=\(-v "\$A8_LH_SUM:\$lh_dst"\)\n//'
   mutate "A8_LH_SUM-симлінк прийнято" 's/\[\[ -L "\$A8_LH_SUM" \|\| /[[ /'
   mutate "ціль lefthook.checksum-симлінк прийнято" 's/ -L "\$lh_dst" \|\|//'
+  mutate ".git/info-симлінк прийнято" 's/ -L "\$GITDIR\/info" \|\|//'
   mutate "відсутню ціль lefthook.checksum прийнято" 's/ \|\| ! -f "\$lh_dst" \]\]/ ]]/'
   mutate ".git/info на запис замість одного файла" 's/OPT_ARGS\+=\(-v "\$A8_LH_SUM:\$lh_dst"\)/OPT_ARGS+=(-v "\$A8_LH_SUM:\$lh_dst" -v "\$GITDIR\/info:\$GITDIR\/info")/'
   mutate "головний клон на запис і для задачі gemini" 's/  REPO_RO=":ro"\n//'

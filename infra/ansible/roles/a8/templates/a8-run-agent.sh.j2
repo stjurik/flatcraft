@@ -90,6 +90,8 @@ RO_ARGS+=(-v "$GITDIR:$GITDIR" -v "$GITDIR/config:$GITDIR/config:ro" -v "$GITDIR
 #     головний клон і його .git — лише для читання, а на запис іще
 #   A8_WT_ADMIN — адмінка worktree задачі (.git/worktrees/<id>: HEAD, index) і
 #   A8_OBJ_DIR — сховище об'єктів задачі (GIT_OBJECT_DIRECTORY). PR #277.
+#   A8_LH_SUM — файл контрольної суми lefthook задачі: накриває рівно
+#     .git/info/lefthook.checksum, решта .git лишається для читання. PR #397.
 #
 # КРЕДЕНШАЛИ НЕ ПЕРЕТИНАЮТЬСЯ (PR-B #262): у контейнері agy немає токена
 # Claude, у контейнері Claude немає креденшалів Google. Обидві половини — тут,
