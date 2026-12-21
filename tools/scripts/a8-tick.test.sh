@@ -1024,6 +1024,27 @@ run_executor_scenarios() {
       bad "ціль-симлінк ($lk): $(last); victim=$(cat "$ROOT/victim" 2>&1)"
   done
   teardown
+  # Гілки самого тіку, до яких симлінк не доходить (контрприклад Neon, PR #397):
+  # наявну суму головного клону (її пише смуга Claude) не обнулено; тека на
+  # місці файла → відмова до першого контейнера.
+  setup
+  mkdir -p "$ROOT/repo/.git/info"
+  echo KEEP >"$ROOT/repo/.git/info/lefthook.checksum"
+  enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
+  AGENT_MODE=work tick
+  [[ "$(jl .result)" == no-credential && "$(cat "$ROOT/repo/.git/info/lefthook.checksum")" == KEEP ]] &&
+    ok "наявний lefthook.checksum головного клону після задачі gemini не змінено" ||
+    bad "наявна сума: $(last); вміст=$(cat "$ROOT/repo/.git/info/lefthook.checksum" 2>&1)"
+  teardown
+  setup
+  mkdir -p "$ROOT/repo/.git/info/lefthook.checksum"
+  enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
+  AGENT_MODE=work tick
+  [[ "$(jl .result)" == failed && "$(jl .detail)" == lane-home:*lefthook.checksum* ]] &&
+    ! grep -q '^run-agent' "$LOGS/runner-calls" 2>/dev/null &&
+    ok "тека на місці lefthook.checksum → failed (lane-home), жодного контейнера" ||
+    bad "ціль-тека: $(last)"
+  teardown
   setup
   enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
   AGENT_MODE=forge tick
@@ -2560,6 +2581,8 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   mutate "worktree gemini з гілкою, а не відокремлений" 's/hgit worktree add --quiet --detach "\$wt" "\$base"/hgit worktree add --quiet -b "\$branch" "\$wt" "\$base"/'
   mutate "контрольну суму lefthook не передано контейнерам" 's/  export A8_LH_SUM="\$lane_root\/lefthook.checksum"\n//'
   mutate "ціль lefthook.checksum на хості не створено" 's/ && : >"\$lh_host"; \}/; }/'
+  mutate "наявну суму lefthook головного клону обнулено" 's/\{ \[\[ -f "\$lh_host".*?false; \}; \} &&/: >"\$lh_host" &&/s'
+  mutate "теку на місці lefthook.checksum прийнято" 's/\[\[ -f "\$lh_host" && /[[ -e "\$lh_host" && /'
   mutate "сховище задачі не передано контейнерам" 's/ A8_WT_ADMIN="\$wt_admin" A8_OBJ_DIR="\$lane_root\/obj.git\/objects"\n/\n/'
   mutate "імпорт без fetch.fsckObjects" 's/hgit -c fetch\.fsckObjects=true -c transfer\.fsckObjects=true fetch/hgit fetch/'
   mutate "збій імпорту: STOP перевірено до прибирання worktree" 's/    wt_left=""\n/    if stop_requested; then stop_task "під час агента"; fi\n    wt_left=""\n/'
