@@ -1986,6 +1986,41 @@ if [[ -f "$DEFAULTS_Y" ]] && grep -qE '^a8_agent_home:' "$DEFAULTS_Y"; then
   done < <(find "$TASKS" "$ROLE/handlers" -type f \( -name '*.yml' -o -name '*.yaml' \) -print0 2>/dev/null | sort -z)
 fi
 
+# Інваріант 26 — змінений скрипт egress застосовується одразу, а не через ≤30 хв.
+#
+# ЧОМУ. 2026-12-21: #399 додав домени agy в a8_egress_domains; роль переписала
+# /usr/local/bin/a8-egress-refresh, але набір лишився старим до тіку таймера. verify
+# одразу після застосування впав на V26g (AGY_OAUTH_BLOCKED) і пройшов лише після
+# ручного `systemctl start a8-egress-refresh.service`. Тому, якщо tasks/main.yml ставить
+# a8-egress-refresh.sh.j2:
+#   • задача встановлення має `register: <змінна>`;
+#   • ПІСЛЯ неї є задача з `a8-egress-refresh.service` і `state: started|restarted`,
+#     умова якої посилається на ту змінну (`<змінна> is changed` чи `<змінна>.changed`).
+# Межа: текстова перевірка одного файла; не доводить, що умова справжня (`or true`
+# пройде) і що задача не під `tags:`, яких застосування не бере. Живий стан — V26g
+# одразу після застосування, без ручного кроку.
+M26="$(strip_comments "$TASKS/main.yml" 2>/dev/null | cut -f2- || true)"
+if grep -qE '^[[:space:]]+src:[[:space:]]*"?a8-egress-refresh\.sh\.j2"?[[:space:]]*$' <<<"$M26"; then
+  r26="$(awk '
+    function flush() {
+      if (blk ~ /\n[ \t]+src:[ \t]*"?a8-egress-refresh\.sh\.j2"?[ \t]*\n/) {
+        inst = 1; v = blk; if (match(v, /\n[ \t]+register:[ \t]*[A-Za-z_][A-Za-z0-9_]*/)) { v = substr(v, RSTART, RLENGTH); sub(/.*register:[ \t]*/, "", v); reg = v } else reg = ""
+        print "reg\t" reg
+      } else if (inst && reg != "" && blk ~ /a8-egress-refresh\.service/ && blk ~ /\n[ \t]+state:[ \t]*(started|restarted)[ \t]*\n/ &&
+        (index(blk, reg " is changed") || index(blk, reg ".changed"))) print "start"
+      blk = "\n"
+    }
+    /^- / { flush() }
+    { blk = blk $0 "\n" }
+    END { flush() }' <<<"$M26")"
+  reg26="$(grep -m1 $'^reg\t' <<<"$r26" | cut -f2 || true)"
+  if [[ -z "$reg26" ]]; then
+    violations+=("tasks/main.yml: задача з a8-egress-refresh.sh.j2 без register — новий домен діятиме лише з тіком таймера, до 30 хв (інваріант 26)")
+  elif ! grep -qx start <<<"$r26"; then
+    violations+=("tasks/main.yml: після встановлення a8-egress-refresh немає задачі, що запускає a8-egress-refresh.service при «$reg26 is changed» — набір egress відстає від списку доменів до 30 хв (інваріант 26)")
+  fi
+fi
+
 if [[ ${#violations[@]} -gt 0 ]]; then
   echo "::error::Інваріанти ролі A8 порушено (${#violations[@]}):" >&2
   for v in "${violations[@]}"; do
@@ -1996,5 +2031,5 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, ufw-обв'язку docker ставить роль без ufw reload, двері з libexec — без змінних play і з пробою брудного середовища"
+echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, ufw-обв'язку docker ставить роль без ufw reload, двері з libexec — без змінних play і з пробою брудного середовища, змінений скрипт egress оновлює набір одразу"
 

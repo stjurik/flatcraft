@@ -754,6 +754,7 @@
     owner: root
     group: root
     mode: "0755"
+  register: a8_egress_refresh_script
   when: a8_egress_enabled | bool
 
 - name: Install egress refresh service
@@ -792,6 +793,21 @@
     daemon_reload: true
   when:
     - a8_egress_enabled | bool
+    - not ansible_check_mode
+
+- name: Refresh the egress set now when its script changed
+  # Новий домен у a8_egress_domains змінює скрипт, але не набір: до наступного тіку
+  # таймера (до 30 хв) діяв старий набір. 2026-12-21 verify після застосування #399
+  # упав на V26g (AGY_OAUTH_BLOCKED) саме так, і пройшов лише після ручного
+  # `systemctl start a8-egress-refresh.service`. Тут — до правил примусу нижче:
+  # їм потрібен набір. Сервіс oneshot: started запускає скрипт і чекає на нього.
+  # Тримає інваріант 26 (check-ansible-a8.sh).
+  ansible.builtin.systemd_service:
+    name: a8-egress-refresh.service
+    state: started
+  when:
+    - a8_egress_enabled | bool
+    - a8_egress_refresh_script is changed
     - not ansible_check_mode
 
 - name: Install egress enforcement script

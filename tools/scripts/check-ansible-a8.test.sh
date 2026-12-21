@@ -2841,6 +2841,36 @@ PY24E
 assert_exit "інваріант 24: порожні рядки посеред flow-списку не рвуть пару -u PYTHONNOUSERSITE → 0" 0 "$mut"
 cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
 
+# Мутації 26 (egress) — змінений скрипт egress оновлює набір одразу (V26g після #399, 21.12).
+M26F="$mut/infra/ansible/roles/a8/tasks/main.yml"
+mut26() { # mut26 <назва> <було> <стало> <очікуване порушення>
+  python3 - "$M26F" "$2" "$3" <<'PY26'
+import sys
+p, a, b = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+assert s.count(a) == 1, "фікстура застаріла: " + a[:60]
+open(p, "w", encoding="utf-8").write(s.replace(a, b))
+PY26
+  assert_exit "мутація 26 (egress): $1 → 1" 1 "$mut" "$4"
+  cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+}
+mut26 "встановлення скрипта без register" "  register: a8_egress_refresh_script
+" "" "a8-egress-refresh.sh.j2 без register"
+mut26 "запускається таймер, а не сервіс оновлення" "    name: a8-egress-refresh.service
+    state: started
+" "    name: a8-egress-refresh.timer
+    state: started
+" "немає задачі, що запускає a8-egress-refresh.service"
+mut26 "умова запуску не про змінений скрипт" "    - a8_egress_refresh_script is changed
+" "    - a8_egress_enabled | bool
+" "немає задачі, що запускає a8-egress-refresh.service"
+mut26 "запуск лише enabled, без started" "    name: a8-egress-refresh.service
+    state: started
+" "    name: a8-egress-refresh.service
+    enabled: true
+" "немає задачі, що запускає a8-egress-refresh.service"
+assert_exit "інваріант 26 (egress): після мутацій роль знову чиста → 0" 0 "$mut"
+
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
 else
