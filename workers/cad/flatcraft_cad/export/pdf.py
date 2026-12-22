@@ -69,6 +69,10 @@ from flatcraft_cad.export.layout.hole_dims import should_dim_individual_holes
 from flatcraft_cad.materials.industry_names import format_material_label
 from flatcraft_cad.templates.corner_angle import CornerAngleBuildParameters
 from flatcraft_cad.templates.enclosed_shelf import EnclosedShelfBuildParameters
+from flatcraft_cad.templates.furniture_leg import (
+    FURNITURE_LEG_HOLE_DIAMETER_MM,
+    FurnitureLegBuildParameters,
+)
 from flatcraft_cad.templates.l_bracket import LBracketBuildParameters
 from flatcraft_cad.templates.perforated_panel import (
     CORNER_HOLE_DIAMETER_MM,
@@ -80,6 +84,7 @@ from flatcraft_cad.unfold import (
     Hole2D,
     UnfoldedCornerAngle,
     UnfoldedEnclosedShelf,
+    UnfoldedFurnitureLeg,
     UnfoldedLBracket,
     UnfoldedPerforatedPanel,
     UnfoldedWallShelf,
@@ -325,6 +330,7 @@ def compute_bom(
         | UnfoldedZBracket
         | UnfoldedCornerAngle
         | UnfoldedWallShelf
+        | UnfoldedFurnitureLeg
         | UnfoldedPerforatedPanel
     ),
     *,
@@ -1046,6 +1052,112 @@ def export_wall_shelf_pdf(
         15 * mm,
         15 * mm,
         "DXF для лазерного різання · BEND-LINES = гиби · INNER_CUTS = mounting holes",
+    )
+
+    _draw_beta_watermark(c, PAGE_WIDTH, PAGE_HEIGHT)
+    c.showPage()
+    c.save()
+    _normalize_pdf_bytes(output_path)
+    return output_path
+
+
+def export_furniture_leg_pdf(
+    parameters: FurnitureLegBuildParameters,
+    unfolded: UnfoldedFurnitureLeg,
+    output_path: Path,
+    *,
+    solid: cq.Workplane | None = None,
+    material_label: str = "cold_rolled_steel",
+    density_kg_m3: float = 7850.0,
+    permalink_url: str | None = None,
+) -> Path:
+    """PDF меблевої ніжки: два гиби, отвори пластини, таблиця гибів, BOM, QR."""
+    article = (
+        hashlib.sha256(json.dumps(parameters.model_dump(), sort_keys=True).encode("utf-8"))
+        .hexdigest()[:10]
+        .upper()
+    )
+    qr_payload = permalink_url or f"flatcraft://furniture_leg/{article}"
+    n_bends = len(unfolded.bend_positions_mm)
+    n_holes = len(unfolded.holes)
+
+    c = pdfcanvas.Canvas(str(output_path), pagesize=landscape(A4))
+    c.setTitle(f"Furniture leg {article}")
+    c.setAuthor("flatcraft")
+    c.setCreator("flatcraft-cad-worker")
+    c.setProducer("flatcraft-cad-worker")
+    c.setSubject(
+        f"Furniture leg A={parameters.plate_length_mm} H={parameters.height_mm} "
+        f"B={parameters.foot_length_mm} C={parameters.width_mm} мм"
+    )
+
+    c.setFont("DejaVuSans-Bold", 14)
+    c.drawString(15 * mm, (210 - 15) * mm, "Меблева ніжка")
+    c.setFont("DejaVuSans", 10)
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    c.drawString(
+        15 * mm,
+        (210 - 20) * mm,
+        f"slug: furniture_leg · артикул: {article} · дата: {today}",
+    )
+    c.drawString(
+        15 * mm,
+        (210 - 24) * mm,
+        f"A={parameters.plate_length_mm} · H={parameters.height_mm} · "
+        f"B={parameters.foot_length_mm} мм · C={parameters.width_mm} мм · "
+        f"гибів: {n_bends} · отворів: {n_holes} (Ø{FURNITURE_LEG_HOLE_DIAMETER_MM:g})",
+    )
+    _draw_finished_dims_line(c, "furniture_leg", parameters)
+
+    _draw_unfold_generic(
+        c,
+        length_mm=unfolded.length_mm,
+        width_mm=unfolded.width_mm,
+        bend_positions_mm=unfolded.bend_positions_mm,
+        origin_mm=(15, 70),
+        canvas_size_mm=(150, 100),
+        holes=unfolded.holes,
+        bend_radius_mm=parameters.bend_radius_mm,
+        bend_directions=tuple(b.direction for b in parameters.bends),
+    )
+
+    body_rows: list[tuple[str, ...]] = [
+        (
+            str(i + 1),
+            f"{parameters.bend_angle_deg}",
+            f"{parameters.bend_radius_mm}",
+            f"{parameters.width_mm:.1f}",
+            _k_label(
+                unfolded.bend_allowance_mm,
+                parameters.bend_angle_deg,
+                parameters.bend_radius_mm,
+                parameters.thickness_mm,
+            ),
+            f"{unfolded.bend_allowance_mm:.2f}",
+            _direction_label(parameters.bends[i].direction),
+        )
+        for i in range(n_bends)
+    ]
+    _draw_bend_table_rows(c, body_rows, origin_mm=(175, 170))
+
+    # BOM — auto-layout під таблицею.
+    _draw_bom_block(
+        c,
+        material_label=material_label,
+        thickness_mm=unfolded.thickness_mm,
+        bom=compute_bom(unfolded, density_kg_m3=density_kg_m3),
+        origin_mm=_choose_bom_origin(n_bends),
+    )
+    if solid is not None:
+        _draw_isometric(c, solid, parameters, unfolded)
+
+    _draw_qr(c, qr_payload)
+
+    c.setFont("DejaVuSans-Oblique", 8)
+    c.drawString(
+        15 * mm,
+        15 * mm,
+        "DXF для лазерного різання · BEND-LINES = гиби · INNER_CUTS = отвори",
     )
 
     _draw_beta_watermark(c, PAGE_WIDTH, PAGE_HEIGHT)
