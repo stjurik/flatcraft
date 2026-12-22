@@ -157,6 +157,7 @@ RULES=(
   'CI|.prettierrc*'
   'CI|*conftest.py'
   'CI|tools/scripts/workflow-permissions*'
+  'CI|tools/scripts/guards-plan*'
   # Експорт і валідатори §7: усе, що визначає файли, які отримає виробництво.
   'експорт і валідатори §7|workers/cad/flatcraft_cad/*'
   'експорт і валідатори §7|workers/cad/tests/snapshots/*'

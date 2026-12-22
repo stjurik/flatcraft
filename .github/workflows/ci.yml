@@ -46,17 +46,38 @@ jobs:
   # Guard-скрипти захищають інваріанти (ADR-035 заборонені шляхи, deny-паритет,
   # red-before-green). Їхні shell-тести лежали в репо, але CI їх не проганяв —
   # тобто зламаний guard помітили б лише постфактум, на живому прогоні агента.
-  guards:
-    name: Guard-скрипти (shell-тести)
+  #
+  # Чотири job'и замість одного: план → легкі тести (завжди) + важкі (лише коли змінено
+  # щось поза apps, packages, workers, docs) → підсумок. Правило й причина —
+  # tools/scripts/guards-plan.sh. Повний набір щоночі — guards-nightly.yml.
+  guards-plan:
+    name: Guard — план
     runs-on: ubuntu-24.04
+    outputs:
+      needs_heavy: ${{ steps.plan.outputs.needs_heavy }}
+      heavy: ${{ steps.plan.outputs.heavy }}
     steps:
       - uses: actions/checkout@v5
-      - name: Прогін усіх tools/scripts/*.test.sh
+        with:
+          fetch-depth: 0
+      - name: Які тести потрібні цій зміні
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          for t in tools/scripts/*.test.sh; do
-            echo "── $t"
-            bash "$t"
-          done
+          # PR і гілки ai/** — уся різниця з main, а не останній push: інакше другий
+          # push сховав би зміну скрипта з першого. Push у main — різниця цього push.
+          range="origin/main...HEAD"
+          if [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then range="$BEFORE..HEAD"; fi
+          # Не змогли порахувати різницю → порожній перелік → запускаємо все.
+          git diff --name-only --no-renames "$range" >"$RUNNER_TEMP/changed" || : >"$RUNNER_TEMP/changed"
+          cat "$RUNNER_TEMP/changed"
+          needs="$(bash tools/scripts/guards-plan.sh needs-heavy <"$RUNNER_TEMP/changed")"
+          heavy="$(bash tools/scripts/guards-plan.sh heavy-json)"
+          echo "Важкі тести: $needs"
+          { echo "needs_heavy=$needs"; echo "heavy=$heavy"; } >>"$GITHUB_OUTPUT"
       # Двійник хука lefthook `vault-encrypted`. Хуки lefthook виконують код гілки PR на
       # машині оркестратора (рецензія #318), тому коміти в гілки PR він робить з клону
       # без хуків — і гейт має жити тут: інакше розшифрований vault дійшов би до
@@ -68,6 +89,75 @@ jobs:
             head -1 "$f" | grep -q '^[$]ANSIBLE_VAULT' || { echo "::error file=$f::не зашифровано ansible-vault"; bad=1; }
           done < <(git ls-files 'infra/ansible/**/*.vault.yml')
           exit "$bad"
+
+  guards-light:
+    name: Guard — легкі ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    env:
+      GUARD_PARTS: "4"
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Прогін легких tools/scripts/*.test.sh
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          list="$(bash tools/scripts/guards-plan.sh light "$PART" "$GUARD_PARTS")"
+          for t in $list; do
+            echo "── tools/scripts/$t.test.sh"
+            bash "tools/scripts/$t.test.sh"
+          done
+
+  guards-heavy:
+    name: Guard — ${{ matrix.test }}
+    needs: guards-plan
+    if: needs.guards-plan.outputs.needs_heavy == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(needs.guards-plan.outputs.heavy) }}
+    steps:
+      # Без тек, зміна яких ці тести не запускає: тест, що почав їх читати, червоніє.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            /*
+            !/apps/
+            !/packages/
+            !/workers/
+            !/docs/
+            !/*.md
+          sparse-checkout-cone-mode: false
+      - name: Прогін важкого тесту
+        env:
+          TEST: ${{ matrix.test }}
+        run: bash "tools/scripts/$TEST.test.sh"
+
+  # Ім'я — те саме, що вимагає захист гілки main. Пропущені важкі зелені лише тоді,
+  # коли план прямо сказав «не потрібні»; скасовані й невідомі — червоні.
+  guards:
+    name: Guard-скрипти (shell-тести)
+    needs: [guards-plan, guards-light, guards-heavy]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Підсумок
+        env:
+          PLAN: ${{ needs.guards-plan.result }}
+          LIGHT: ${{ needs.guards-light.result }}
+          HEAVY: ${{ needs.guards-heavy.result }}
+          NEEDS_HEAVY: ${{ needs.guards-plan.outputs.needs_heavy }}
+        run: |
+          echo "план: $PLAN, легкі: $LIGHT, важкі: $HEAVY (потрібні: $NEEDS_HEAVY)"
+          [[ "$PLAN" == success && "$LIGHT" == success ]] || exit 1
+          case "$NEEDS_HEAVY:$HEAVY" in
+            true:success | false:skipped) ;;
+            *) exit 1 ;;
+          esac
 
   # Журнали лише доповнюються (issue #169, правило трьох): заголовки docs/13 з бази
   # лишаються в PR, agy-stats.md — тільки дописування. Окремий job, бо «Guard-скрипти»
