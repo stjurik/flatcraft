@@ -36,6 +36,12 @@ export {
 } from "./perforated-panel.js";
 
 export {
+  FURNITURE_LEG_DEFAULT_PARAMETERS,
+  FurnitureLegParametersSchema,
+  type FurnitureLegParameters,
+} from "./furniture-leg.js";
+
+export {
   ENCLOSED_SHELF_DEFAULT_PARAMETERS,
   EnclosedShelfBendSpecSchema,
   EnclosedShelfParametersSchema,
