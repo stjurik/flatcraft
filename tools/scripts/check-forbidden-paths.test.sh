@@ -90,6 +90,8 @@ assert_exit "a8-queue.sh / a8-requeue.sh → 1" 1 "$(printf 'tools/scripts/a8-qu
 assert_exit "a8-*.test.sh (тест межі) → 1" 1 "tools/scripts/a8-tick.test.sh"
 assert_exit "сам check-forbidden-paths.sh → 1" 1 "tools/scripts/check-forbidden-paths.sh"
 assert_exit "check-forbidden-paths.test.sh → 1" 1 "tools/scripts/check-forbidden-paths.test.sh"
+assert_exit "guards-plan.sh → 1" 1 "tools/scripts/guards-plan.sh"
+assert_exit "guards-plan.test.sh → 1" 1 "tools/scripts/guards-plan.test.sh"
 assert_exit "сусідні скрипти (agy-call.sh, daily-digest.sh) → 0" 0 "$(printf 'tools/scripts/agy-call.sh\ntools/scripts/daily-digest.sh\n')"
 assert_exit "a8- лише як частина назви (tools/scripts/x-a8-y.sh) → 0" 0 "tools/scripts/x-a8-y.sh"
 
