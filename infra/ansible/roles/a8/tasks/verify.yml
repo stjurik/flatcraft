@@ -391,6 +391,13 @@
       while read -r ip; do
         ipset test '{{ a8_egress_ipset }}' "$ip" 2>/dev/null && echo "DNS_IN_SET $ip" || echo "DNS_MISSING $ip"
       done
+    # Закріплені адреси: кожна, яку отримає контейнер, мусить бути дозволеною.
+    if [ -s '{{ a8_egress_hosts_file }}' ]; then
+      echo PINS_PRESENT
+      while read -r name ip; do
+        ipset test '{{ a8_egress_ipset }}' "$ip" 2>/dev/null || echo "PIN_NOT_ALLOWED $name $ip"
+      done <'{{ a8_egress_hosts_file }}'
+    fi
   register: a8_v_egress
   changed_when: false
   when: a8_egress_enabled | bool
@@ -402,7 +409,11 @@
       - "'enabled' in a8_v_egress.stdout"
       - "'DNS_IN_SET' in a8_v_egress.stdout"
       - "'DNS_MISSING' not in a8_v_egress.stdout"
-    fail_msg: "ipset/таймер/DNS: {{ a8_v_egress.stdout | replace('\n', ' ') }}"
+      - "'PINS_PRESENT' in a8_v_egress.stdout"
+      - "'PIN_NOT_ALLOWED' not in a8_v_egress.stdout"
+    fail_msg: >-
+      ipset/таймер/DNS/закріплені адреси: {{ a8_v_egress.stdout | replace('\n', ' ') }}
+      (немає PINS_PRESENT — скрипт після оновлення ще не запускався: systemctl start a8-egress-refresh.service)
     quiet: true
   when: a8_egress_enabled | bool
 

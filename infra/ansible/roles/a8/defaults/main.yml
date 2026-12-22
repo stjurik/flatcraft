@@ -90,6 +90,11 @@ a8_egress_enforce: false
 a8_egress_bridge: docker0
 a8_egress_ipset: a8_egress
 a8_egress_refresh_minutes: 30
+# Скільки годин адреса лишається в наборі після останнього резолву. Мусить бути довше за
+# найдовшу задачу (a8_task_timeout_s + оракул): контейнер тримає адреси, видані на старті.
+a8_egress_keep_hours: 24
+a8_egress_state_dir: /var/lib/a8-egress # «епоха домен адреса», переживає ребут
+a8_egress_hosts_file: /run/a8-egress/hosts # «домен адреса» для --add-host, не переживає
 
 # Мінімальний список. Кожен рядок має причину — без неї домен сюди не потрапляє.
 a8_egress_domains:

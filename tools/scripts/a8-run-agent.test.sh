@@ -64,6 +64,7 @@ sed -e "s|{{ ansible_managed }}|test render|" \
   -e "s|{{ a8_git_author_name }}|a|g" -e "s|{{ a8_git_author_email }}|a@a|g" \
   -e "s|{{ a8_container_image }}|hart-agent:test|g" \
   -e "s|{{ a8_agy_bin }}|$AGYBIN|g" \
+  -e "s|{{ a8_egress_hosts_file }}|$ROOT/egress-hosts|g" \
   -e "s/{{ a8_agy_extra_ro_paths | join(' ') }}/\/opt\/agy-lib/g" \
   -e "s|/usr/local/bin/a8-guard|$ROOT/bin/a8-guard|g" \
   "$TPL" >"$ROOT/a8-run-agent"
@@ -94,6 +95,27 @@ if [[ ! -e "$ROOT/docker-args" ]] || mentions .gemini || mentions "$AGYBIN" || m
 else
   ok "claude: ні теки налаштувань agy, ні agy, ні його бібліотек у контейнері"
 fi
+
+# 1а. Закріплені адреси egress: кожен правильний рядок — --add-host, решта пропущена, і
+# зіпсований останній рядок контейнера не валить. Файла немає чи він симлінк — без закріплень.
+printf '%s\n' 'oauth2.googleapis.com 192.0.2.10' 'oauth2.googleapis.com 192.0.2.11' 'pypi.org 192.0.2.20' \
+  'a.example 192.0.2.30 зайве' '--privileged 192.0.2.31x' 'b.example не-адреса' >"$ROOT/egress-hosts"
+for who in claude gemini; do
+  rc=0
+  run A8_EXECUTOR=$who $([[ $who == gemini ]] && echo "A8_AGY_HOME=$ROOT/agy-home A8_HOME_SRC=$LANE") || rc=$?
+  got="$(grep -xA1 -- --add-host "$ROOT/docker-args" 2>/dev/null | grep -vxE -- '--add-host|--' | tr '\n' ' ')"
+  [[ $rc == 0 && "$got" == "oauth2.googleapis.com:192.0.2.10 oauth2.googleapis.com:192.0.2.11 pypi.org:192.0.2.20 " ]] &&
+    ok "$who: дозволені адреси закріплено через --add-host, зіпсовані рядки пропущено" ||
+    bad "$who: закріплення (rc=$rc): $got"
+done
+mv "$ROOT/egress-hosts" "$ROOT/egress-real" && ln -s "$ROOT/egress-real" "$ROOT/egress-hosts"
+rc=0
+run A8_EXECUTOR=claude || rc=$?
+((rc == 0)) && ! has_arg --add-host && ok "файл закріплень — симлінк → не читаємо" || bad "симлінк закріплень прочитано (rc=$rc)"
+rm -f "$ROOT/egress-hosts"
+rc=0
+run A8_EXECUTOR=claude || rc=$?
+((rc == 0)) && ! has_arg --add-host && ok "файла закріплень немає → контейнер стартує без них" || bad "без файла закріплень: rc=$rc"
 
 # 2. Без A8_EXECUTOR — це claude, як до смуги.
 rc=0
@@ -322,6 +344,10 @@ elif [[ -z "${A8_RUNNER_UNDER_TEST:-}" ]]; then
   }
   # «Передати токен, якщо він є» в гілці gemini — мутант-двійник: токен у
   # середовищі там і так дає відмову. Тому ламаємо інакше — `-e` без умови.
+  mutate "закріплені адреси не передаються" 's/OPT_ARGS\+=\(--add-host "\$name:\$ip"\)/:/'
+  mutate "закріплення: рядок із зайвим полем" 's/\[\[ -z "\$rest" && /[[ /'
+  mutate "закріплення: адреса без перевірки" 's/ && "\$ip" =~ \S+ \]\]/ ]]/'
+  mutate "закріплення: симлінк прийнято" 's/ && ! -L "\$HOSTS_FILE"//'
   mutate "gemini передає -e CLAUDE_CODE_OAUTH_TOKEN" \
     's/(    OPT_ARGS\+=\(-v "\$A8_AGY_HOME)/    OPT_ARGS+=(-e CLAUDE_CODE_OAUTH_TOKEN)\n$1/'
   mutate "gemini не відмовляє на токені Claude" \
