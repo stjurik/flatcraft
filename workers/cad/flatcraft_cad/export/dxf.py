@@ -32,6 +32,7 @@ from flatcraft_cad.unfold import (
     Hole2D,
     UnfoldedCornerAngle,
     UnfoldedEnclosedShelf,
+    UnfoldedFurnitureLeg,
     UnfoldedLBracket,
     UnfoldedPerforatedPanel,
     UnfoldedWallShelf,
@@ -247,6 +248,26 @@ def export_wall_shelf_dxf(
         bend_lines_mm=unfolded.bend_positions_mm,
         bend_radius_mm=bend_radius_mm,
         bend_angle_deg=bend_angle_deg,
+        output_path=output_path,
+        holes=unfolded.holes,
+        bend_directions=bend_directions,
+    )
+
+
+def export_furniture_leg_dxf(
+    unfolded: UnfoldedFurnitureLeg,
+    output_path: Path,
+    *,
+    bend_radius_mm: float,
+    bend_directions: tuple[str, ...] = (),
+) -> Path:
+    """Меблева ніжка DXF: два гиби + отвори монтажної пластини."""
+    return _export_flat_dxf(
+        length_mm=unfolded.length_mm,
+        width_mm=unfolded.width_mm,
+        bend_lines_mm=unfolded.bend_positions_mm,
+        bend_radius_mm=bend_radius_mm,
+        bend_angle_deg=90.0,
         output_path=output_path,
         holes=unfolded.holes,
         bend_directions=bend_directions,

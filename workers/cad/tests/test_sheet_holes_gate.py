@@ -42,6 +42,7 @@ from flatcraft_cad.templates.enclosed_shelf import (
     EnclosedShelfBuildParameters,
     EnclosedShelfStiffeningRib,
 )
+from flatcraft_cad.templates.furniture_leg import FurnitureLegBuildParameters
 from flatcraft_cad.templates.l_bracket import LBracketBuildParameters
 from flatcraft_cad.templates.perforated_panel import PerforatedPanelBuildParameters
 from flatcraft_cad.templates.wall_shelf import WallShelfBuildParameters
@@ -49,6 +50,7 @@ from flatcraft_cad.templates.z_bracket import ZBracketBuildParameters
 from flatcraft_cad.unfold import (
     unfold_corner_angle,
     unfold_enclosed_shelf,
+    unfold_furniture_leg_with_holes,
     unfold_l_bracket,
     unfold_perforated_panel,
     unfold_wall_shelf,
@@ -373,6 +375,36 @@ class TestSheetDimensionsBboxParity:
             u.bbox_max_y_mm - u.bbox_min_y_mm,
         )
         _check_gate("enclosed_shelf", parameters, t, MATERIAL, expected)
+
+    @pytest.mark.parametrize(
+        ("plate", "height", "foot", "width", "t"),
+        [
+            (70.0, 100.0, 35.0, 45.0, 2.0),
+            (50.0, 50.0, 150.0, 120.0, 3.0),
+            (200.0, 250.0, 30.0, 30.0, 5.0),
+        ],
+    )
+    def test_furniture_leg(
+        self, plate: float, height: float, foot: float, width: float, t: float
+    ) -> None:
+        params = FurnitureLegBuildParameters(
+            plate_length_mm=plate,
+            height_mm=height,
+            foot_length_mm=foot,
+            width_mm=width,
+            thickness_mm=t,
+            hole_rows=0,
+            hole_cols=0,
+        )
+        k = compute_k_factor(MATERIAL, t, params.bend_radius_mm, SPEC)
+        u = unfold_furniture_leg_with_holes(params, k)
+        _check_gate(
+            "furniture_leg",
+            params.model_dump(),
+            t,
+            MATERIAL,
+            (u.width_mm, u.length_mm),
+        )
 
 
 class TestIncompleteParametersGiveSchema422NotCrash:

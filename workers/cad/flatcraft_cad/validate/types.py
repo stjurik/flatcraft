@@ -84,6 +84,15 @@ TOP_LEVEL_NUMERIC_FIELDS: dict[str, tuple[str, ...]] = {
         "bend_angle_deg",
     ),
     "enclosed_shelf": ("width_mm", "depth_mm", "bend_radius_mm", "bend_angle_deg"),
+    "furniture_leg": (
+        "plate_length_mm",
+        "height_mm",
+        "foot_length_mm",
+        "width_mm",
+        "hole_rows",
+        "hole_cols",
+        "bend_angle_deg",
+    ),
 }
 
 # Отвори-списком (`parameters["holes"]`) — лише l_bracket/z_bracket
