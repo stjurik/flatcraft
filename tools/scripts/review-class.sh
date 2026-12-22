@@ -137,6 +137,10 @@ RULES=(
   'CI|lefthook.yml'
   'CI|tools/scripts/prove-red-before-green*'
   'CI|tools/scripts/check-journals*'
+  # Скрипти без виклику (#285): і перевірка, і її перелік винятків — інакше покинутий
+  # скрипт проходить дописаним рядком винятку без другої рецензії.
+  'CI|tools/scripts/check-callers*'
+  'CI|tools/uncalled-scripts.tsv'
   # Залежності й скрипти пакетів: що CI і контейнер A8 ставлять і запускають (`pnpm test`
   # бере команду з package.json). Нова залежність — питання класу A (CLAUDE.md §6), а
   # клас за шляхом давав «звичайний» (незалежне ревю 2026-11, №3).

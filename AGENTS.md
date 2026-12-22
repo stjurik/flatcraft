@@ -320,6 +320,8 @@ rm /home/agent/STOP           # зняти прапорець (демон сам
 - `tools/scripts/generate-openapi.ts` — генерує `apps/api/openapi.json` з Zod.
 - `tools/scripts/calibrate-k-factor.py` — допомагає переcalibrate K після пілота.
 - `tools/scripts/check-cad-determinism.sh` — запускає експорт двічі і diff байт-у-байт.
+- `python3 tools/scripts/check-callers.py --list` — хто кличе кожен скрипт. Скрипт без виклику
+  робить CI червоним; свідомий виняток — рядок у `tools/uncalled-scripts.tsv` (#285).
 
 ---
 

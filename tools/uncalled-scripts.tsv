@@ -1,0 +1,17 @@
+# Скрипти, які в репозиторії ніхто не кличе, — свідомі винятки check-callers.py (#285).
+# Поля через TAB: шлях, тип, причина, посилання.
+# Тип «руками» — запускає людина за потреби. Тип «чекає» — виклик ще не підключено,
+# обов'язковий номер issue чи PR. Скрипт почали кликати або видалили — рядок прибери.
+tools/scripts/a8-metrics.sh	руками	числа критеріїв кроків 5 і 6 треку T5, коли їх приймають	-
+tools/scripts/a8-report.sh	руками	знімок стану A8, зокрема після ребуту	-
+tools/scripts/export-registry.ts	руками	регенерує фікстуру реєстру; застарілу ловить registry-fixture-sync.test.ts	-
+tools/scripts/generate-template-previews.ts	руками	картинки каталогу, коли з'являється новий шаблон	-
+tools/scripts/install-agy-permissions.sh	руками	ставить дозволи agy на машину	-
+tools/scripts/measure-deny.sh	руками	переміряти deny-правила після оновлення CLI	-
+tools/scripts/measure-trust.sh	руками	переміряти довіру до теки після оновлення CLI	-
+apps/api/src/scripts/weekly-digest.ts	чекає	cron у ролі monitoring	#393
+tools/scripts/agy-call.sh	чекає	двері рецензії оркестратора на A8	#338
+tools/scripts/daily-digest.sh	чекає	цикл доби оркестратора; окремої задачі немає	#285
+tools/scripts/dash-collect.sh	чекає	розклад збирача пульта	#160
+tools/scripts/fail-classes.sh	чекає	оркестратор має кликати add, коли фіксує клас збою	#285
+tools/scripts/parse-decisions.sh	чекає	цикл доби оркестратора; окремої задачі немає	#285
