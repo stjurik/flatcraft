@@ -19,12 +19,16 @@ CadQuery-розгортка через `Workplane.shell()` поки не вик�
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from flatcraft_cad.bend_allowance import compute_bend_allowance as compute_bend_allowance
 from flatcraft_cad.templates.corner_angle import CornerAngleBuildParameters
 from flatcraft_cad.templates.enclosed_shelf import EnclosedShelfBuildParameters
+from flatcraft_cad.templates.furniture_leg import (
+    FURNITURE_LEG_HOLE_DIAMETER_MM,
+    FurnitureLegBuildParameters,
+)
 from flatcraft_cad.templates.l_bracket import LBracketBuildParameters
 from flatcraft_cad.templates.perforated_panel import (
     CORNER_HOLE_DIAMETER_MM,
@@ -906,6 +910,9 @@ class UnfoldedFurnitureLeg:
     bend_allowance_mm: float
     """Довжина матеріалу у bend region (по нейтральній осі), однакова для обох гибів."""
 
+    holes: tuple[Hole2D, ...] = ()
+    """Отвори монтажної пластини A; X — від вільного краю A."""
+
 
 def unfold_furniture_leg(
     plate_length_mm: float,
@@ -959,3 +966,102 @@ def unfold_furniture_leg(
         bend_positions_mm=(bend1, bend2),
         bend_allowance_mm=ba,
     )
+
+
+class HoleLayoutError(ValueError):
+    """Отвори не вміщуються. `field` — параметр, який треба змінити."""
+
+    def __init__(self, field: str, detail: str) -> None:
+        super().__init__(detail)
+        self.field = field
+
+
+def layout_furniture_leg_holes(
+    plate_length_mm: float,
+    width_mm: float,
+    thickness_mm: float,
+    bend_radius_mm: float,
+    hole_diameter_mm: float = 4.0,
+    hole_rows: int = 2,
+    hole_cols: int = 2,
+) -> tuple[Hole2D, ...]:
+    """Розкладає отвори монтажної пластини A (`docs/parts/furniture_leg.md` §4–§5).
+
+    X — від вільного краю A, Y — від краю ширини C. Ряд біля вертикалі стоїть за
+    20 мм від краю A (місце для викрутки), але не ближче, ніж дозволяє гиб.
+    """
+    if hole_rows <= 0 or hole_cols <= 0:
+        return ()
+
+    d, t = hole_diameter_mm, thickness_mm
+
+    def margin(side_mm: float) -> float:
+        base = 2 * d if side_mm < 50.0 else 4 * d
+        return max(base, d / 2 + 2 * t)
+
+    safe_from_a = 3 * t + 2 * bend_radius_mm + d / 2
+    anchor_a = plate_length_mm - max(20.0, safe_from_a)
+    pitch_min = d + 2 * t
+
+    margin_a = margin(plate_length_mm)
+    zone_a = anchor_a - margin_a
+    if zone_a < 0:
+        raise HoleLayoutError(
+            "plate_length_mm",
+            f"Монтажна пластина занадто коротка для отворів: A={plate_length_mm} мм, "
+            f"потрібно щонайменше {margin_a + max(20.0, safe_from_a)} мм",
+        )
+    need_a = (hole_rows - 1) * pitch_min
+    if zone_a < need_a:
+        raise HoleLayoutError(
+            "hole_rows",
+            f"{hole_rows} ряди отворів не вміщуються на пластині A={plate_length_mm} мм: "
+            f"потрібно {need_a} мм, є {zone_a} мм",
+        )
+
+    margin_c = margin(width_mm)
+    zone_c = width_mm - 2 * margin_c
+    need_c = (hole_cols - 1) * pitch_min
+    if zone_c < need_c:
+        raise HoleLayoutError(
+            "hole_cols",
+            f"{hole_cols} колонки отворів не вміщуються на ширині C={width_mm} мм: "
+            f"потрібно {need_c} мм, є {zone_c} мм",
+        )
+
+    xs = (
+        (anchor_a,)
+        if hole_rows == 1
+        else tuple(margin_a + zone_a * i / (hole_rows - 1) for i in range(hole_rows))
+    )
+    ys = (
+        (width_mm / 2,)
+        if hole_cols == 1
+        else tuple(margin_c + zone_c * i / (hole_cols - 1) for i in range(hole_cols))
+    )
+    return tuple(Hole2D(x_mm=x, y_mm=y, diameter_mm=d) for x in xs for y in ys)
+
+
+def unfold_furniture_leg_with_holes(
+    params: FurnitureLegBuildParameters, k_factor: float
+) -> UnfoldedFurnitureLeg:
+    """Повна розгортка деталі: смужка з двома гибами й отвори пластини A."""
+    blank = unfold_furniture_leg(
+        plate_length_mm=params.plate_length_mm,
+        height_mm=params.height_mm,
+        foot_length_mm=params.foot_length_mm,
+        width_mm=params.width_mm,
+        thickness_mm=params.thickness_mm,
+        bend_radius_mm=params.bend_radius_mm,
+        k_factor=k_factor,
+    )
+    holes = layout_furniture_leg_holes(
+        plate_length_mm=params.plate_length_mm,
+        width_mm=params.width_mm,
+        thickness_mm=params.thickness_mm,
+        bend_radius_mm=params.bend_radius_mm,
+        hole_diameter_mm=FURNITURE_LEG_HOLE_DIAMETER_MM,
+        hole_rows=params.hole_rows,
+        hole_cols=params.hole_cols,
+    )
+    return replace(blank, holes=holes)
