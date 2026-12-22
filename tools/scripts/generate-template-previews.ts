@@ -34,7 +34,6 @@ const TEMPLATES: ReadonlyArray<TemplateSpec> = [
   { slug: "corner_angle", viewportTestId: "corner-angle-viewport" },
   { slug: "wall_shelf", viewportTestId: "wall-shelf-viewport" },
   { slug: "perforated_panel", viewportTestId: "perforated-panel-viewport" },
-  { slug: "furniture_leg", viewportTestId: "furniture-leg-viewport" },
 ];
 
 const BASE_URL = process.env["PREVIEW_BASE_URL"] ?? "http://localhost:3000";
