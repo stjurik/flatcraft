@@ -1881,7 +1881,12 @@ old = "  '^tools/agy(/|$)'\n"
 assert s.count(old) == 1, "фікстура застаріла: шаблон tools/agy у backstop'і виглядає інакше"
 open(p, "w").write(s.replace(old, "", 1))
 PY2
-assert_exit "мутація 37c/інв.18: backstop без tools/agy → 1" 1 "$mut" "роль ставить tools/agy/executor-permissions.json на хост"
+# Профілів два (виконавець і оркестратор), тож порушень два — назвати має обидва.
+assert_exit "мутація 37c/інв.18: backstop без tools/agy → 1" 1 "$mut"
+for profile in executor orchestrator; do
+  grep -qF "роль ставить tools/agy/$profile-permissions.json на хост" "$tmproot/out" ||
+    { echo "✗ мутація 37c/інв.18: порушення не називає профіль «$profile»"; sed 's/^/    /' "$tmproot/out"; fail=1; }
+done
 cp "$REPO/$FPS_T" "$mut/$FPS_T"
 # 37d–g (контрприклад Argon №5, PR #277): форми src, яких розбирач не знає, —
 # fail closed, а не «нічого не знайшов». Кожна — окремим блоком у кінці задач.
