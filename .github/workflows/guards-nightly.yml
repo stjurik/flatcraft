@@ -1,0 +1,66 @@
+name: Guard-скрипти щоночі
+
+# Повний набір shell-тестів на main. У ci.yml важкі тести пропускаються, коли змінено
+# лише продукт чи документи (tools/scripts/guards-plan.sh); цей прогін ловить те, що
+# ламається без зміни коду: новий образ раннера, дата, мережа.
+# Окремий файл, а не schedule у ci.yml: там він скасував би CI на main (спільна
+# concurrency-група) і проганяв би ще й збірку з e2e.
+on:
+  schedule:
+    - cron: "17 1 * * *" # 01:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guards-nightly
+  cancel-in-progress: false
+
+jobs:
+  list:
+    name: Перелік важких тестів
+    runs-on: ubuntu-24.04
+    outputs:
+      heavy: ${{ steps.list.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: list
+        run: |
+          heavy="$(bash tools/scripts/guards-plan.sh heavy-json)"
+          echo "heavy=$heavy" >>"$GITHUB_OUTPUT"
+
+  light:
+    name: Легкі
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          list="$(bash tools/scripts/guards-plan.sh light 1 1)"
+          for t in $list; do
+            echo "── tools/scripts/$t.test.sh"
+            bash "tools/scripts/$t.test.sh"
+          done
+
+  heavy:
+    name: ${{ matrix.test }}
+    needs: list
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(needs.list.outputs.heavy) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            /*
+            !/apps/
+            !/packages/
+            !/workers/
+            !/docs/
+            !/*.md
+          sparse-checkout-cone-mode: false
+      - env:
+          TEST: ${{ matrix.test }}
+        run: bash "tools/scripts/$TEST.test.sh"
