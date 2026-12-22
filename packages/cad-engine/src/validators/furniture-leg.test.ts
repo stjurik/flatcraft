@@ -11,6 +11,7 @@ import {
   furnitureLegBendRadiusMm,
 } from "../geometry/furniture-leg.js";
 import {
+  sheetDimensionsFor,
   validateExportBends,
   validateExportHoles,
   validateExportPerforation,
@@ -64,6 +65,31 @@ describe("серверний гейт furniture_leg", () => {
       ["hole_rows", "HOLES_DO_NOT_FIT"],
     ]);
     expect(gate({ plate_length_mm: 50, hole_rows: 0 })).toEqual([]);
+    expect(gate({ width_mm: 30, hole_cols: 0 }, 5)).toEqual([]);
+  });
+
+  it("полиця, коротша за мінімум верстата, — помилка гибу", () => {
+    // 5 мм > t + R = 3 мм, тож профіль валідний, а верстат такої полиці не гне.
+    expect(gate({ foot_length_mm: 5 }).length).toBeGreaterThan(0);
+  });
+
+  it("радіус береться з переданої матриці, а не із запеченої", () => {
+    const body: ExportRequest = {
+      template_slug: "furniture_leg",
+      parameters: { ...D },
+      material_code: "cold_rolled_steel",
+      thickness_mm: 2,
+    };
+    const spec = {
+      ...bakedSpec,
+      capability_matrix: bakedSpec.capability_matrix.map((row) =>
+        row.thickness_mm === 2 ? { ...row, allowed_inner_radius_mm: [4] } : row,
+      ),
+    };
+    expect(validateExportBends(body, spec)).toEqual([]);
+    expect(sheetDimensionsFor(body, spec)?.heightMm).not.toBe(
+      sheetDimensionsFor(body, bakedSpec)?.heightMm,
+    );
   });
 });
 
@@ -85,6 +111,19 @@ describe("validateFurnitureLeg як render-gate (ADR-026)", () => {
         }
       }
     }
+  });
+
+  it.each([
+    ["hole_rows", 1.5],
+    ["hole_rows", 0.5],
+    ["hole_rows", -1],
+    ["hole_cols", 1.5],
+    ["hole_cols", Number.NaN],
+    ["width_mm", 0],
+    ["width_mm", Number.NaN],
+  ] as const)("%s = %d — сцена не рендериться", (field, value) => {
+    const over = field === "width_mm" ? { width_mm: value, hole_rows: 0 } : { [field]: value };
+    expect(validateFurnitureLeg({ ...D, ...over }, 2).map((e) => e.field)).toEqual([field]);
   });
 
   it("закороткий сегмент — FLANGE_TOO_SHORT на своєму полі", () => {

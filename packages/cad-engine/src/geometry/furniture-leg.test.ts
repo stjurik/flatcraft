@@ -9,6 +9,7 @@ import { sheetDimensionsFor } from "../validators/export-gate.js";
 import {
   buildFurnitureLegShapeCommands,
   furnitureLegBendRadiusMm,
+  furnitureLegHoleCenters,
   layoutFurnitureLegHoles,
 } from "./furniture-leg.js";
 
@@ -84,6 +85,32 @@ describe("меблева ніжка: паритет із CAD-воркером", 
   });
 });
 
+describe("отвори у 3D", () => {
+  it("один ряд стоїть за 20 мм від стінки, посередині товщини пластини", () => {
+    const parameters = { ...D, hole_rows: 1, hole_cols: 1 };
+    const layout = layoutFurnitureLegHoles(parameters, 2, 1);
+    expect(layout.ok).toBe(true);
+    const centers = furnitureLegHoleCenters(parameters, 2, layout.ok ? layout.holes : []);
+    expect(centers).toEqual([[20, D.height_mm - 1, D.width_mm / 2]]);
+  });
+});
+
+it("довжина розгортки росте з кожним із трьох розмірів", () => {
+  const length = (over: Partial<typeof D>) =>
+    sheetDimensionsFor(
+      {
+        template_slug: "furniture_leg",
+        parameters: { ...D, ...over },
+        material_code: "cold_rolled_steel",
+        thickness_mm: 2,
+      } satisfies ExportRequest,
+      bakedSpec,
+    )?.heightMm ?? Number.NaN;
+  for (const field of ["plate_length_mm", "height_mm", "foot_length_mm"] as const) {
+    expect(length({ [field]: D[field] + 10 }) - length({}), field).toBeCloseTo(10, 6);
+  }
+});
+
 describe("buildFurnitureLegShapeCommands", () => {
   const build = (over: Partial<typeof D> = {}, thicknessMm = 2, bendRadiusMm = 1) =>
     buildFurnitureLegShapeCommands({ parameters: { ...D, ...over }, thicknessMm, bendRadiusMm });
@@ -102,6 +129,10 @@ describe("buildFurnitureLegShapeCommands", () => {
         // мовчки домалює зайвий відрізок.
         expect(at(cmd.startAngleRad).x).toBeCloseTo(pen.x, 6);
         expect(at(cmd.startAngleRad).y).toBeCloseTo(pen.y, 6);
+        // Гиб — чверть кола: з хибним `clockwise` three.js намалює 270°.
+        const sweep = cmd.endAngleRad - cmd.startAngleRad;
+        expect(Math.abs(sweep)).toBeCloseTo(Math.PI / 2, 6);
+        expect(cmd.clockwise).toBe(sweep < 0);
         pen = at(cmd.endAngleRad);
       } else {
         // Прямі — лише горизонтальні або вертикальні.

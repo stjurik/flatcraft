@@ -7,6 +7,7 @@ export {
   FURNITURE_LEG_MATERIALS,
   FURNITURE_LEG_THICKNESSES_MM,
   furnitureLegBendRadiusMm,
+  furnitureLegHoleCenters,
   layoutFurnitureLegHoles,
   type FurnitureLegGeometryInputs,
   type FurnitureLegHole,

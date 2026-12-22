@@ -4,6 +4,7 @@ import {
   buildFurnitureLegShapeCommands,
   FURNITURE_LEG_HOLE_DIAMETER_MM,
   furnitureLegBendRadiusMm,
+  furnitureLegHoleCenters,
   layoutFurnitureLegHoles,
 } from "@flatcraft/cad-engine/geometry";
 import type { FurnitureLegParameters } from "@flatcraft/types";
@@ -43,9 +44,10 @@ function FurnitureLeg({
         { depth: parameters.width_mm, bevelEnabled: false, curveSegments },
       ),
       hole: new CylinderGeometry(holeRadius, holeRadius, thicknessMm * 1.5, 16),
-      holePositions: (layout.ok ? layout.holes : []).map(
-        ({ xMm, yMm }) =>
-          [parameters.plate_length_mm - xMm, parameters.height_mm - thicknessMm / 2, yMm] as const,
+      holePositions: furnitureLegHoleCenters(
+        parameters,
+        thicknessMm,
+        layout.ok ? layout.holes : [],
       ),
     };
   }, [parameters, thicknessMm, curveSegments]);

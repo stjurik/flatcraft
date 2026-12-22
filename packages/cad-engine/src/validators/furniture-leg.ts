@@ -51,6 +51,7 @@ export function validateFurnitureLeg(
     ["plate_length_mm", setback, "монтажна пластина закоротка"],
     ["height_mm", 2 * setback, "ніжка занизька"],
     ["foot_length_mm", setback, "опорна лапка закоротка"],
+    ["width_mm", 0, "ніжка завузька"],
   ] as const;
   // `!(x > min)` — щоб і NaN з порожнього поля не дійшов до сцени.
   const short = segments.filter(([field, min]) => !(parameters[field] > min));

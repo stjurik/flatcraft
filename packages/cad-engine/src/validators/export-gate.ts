@@ -62,7 +62,7 @@ export type ProblemDetails = z.infer<typeof ProblemDetailsSchema>;
  *
  * Перфо-панель (ADR-031) — ребристий лоток з 4 гибами → bend-input береться.
  */
-export function bendInputFor(body: ExportRequest): BendInput | null {
+export function bendInputFor(body: ExportRequest, spec: BendMachineSpec): BendInput | null {
   const thicknessMm = body.thickness_mm;
   const materialCode = body.material_code;
 
@@ -134,7 +134,7 @@ export function bendInputFor(body: ExportRequest): BendInput | null {
       // Радіус не параметр: найменший дозволений для товщини. Товщину поза
       // переліком ніжки звітує `validateExportProfile`.
       const p = body.parameters;
-      const innerRadiusMm = furnitureLegBendRadiusMm(thicknessMm);
+      const innerRadiusMm = furnitureLegBendRadiusMm(thicknessMm, spec);
       if (innerRadiusMm === null) return null;
       return {
         materialCode,
@@ -230,7 +230,7 @@ export function validateExportBends(body: ExportRequest, spec: BendMachineSpec):
     const materialErrors = validateFurnitureLegMaterial(body.material_code);
     if (materialErrors.length > 0) return materialErrors;
   }
-  const input = bendInputFor(body);
+  const input = bendInputFor(body, spec);
   if (!input) return [];
   const result = validateBend(input, spec);
   if (result.valid) return [];
@@ -481,7 +481,7 @@ export function sheetDimensionsFor(
     }
     case "furniture_leg": {
       const p = body.parameters;
-      const r = furnitureLegBendRadiusMm(t);
+      const r = furnitureLegBendRadiusMm(t, spec);
       if (r === null) return null;
       const ba = tryComputeBendAllowanceMm(material, t, r, p.bend_angle_deg, spec);
       if (ba === null) return null;

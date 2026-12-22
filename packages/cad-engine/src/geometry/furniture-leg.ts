@@ -9,6 +9,7 @@
 import type { FurnitureLegParameters } from "@flatcraft/types";
 
 import { bakedSpec } from "../generated/baked-spec.js";
+import type { BendMachineSpec } from "../spec.js";
 import type { ShapeCommand } from "./shape-command.js";
 
 /** §6 специфікації: інші товщини й матеріали у v1 не пропонуються. */
@@ -16,9 +17,15 @@ export const FURNITURE_LEG_THICKNESSES_MM: readonly number[] = [2, 3, 4, 5];
 export const FURNITURE_LEG_MATERIALS: readonly string[] = ["cold_rolled_steel"];
 export const FURNITURE_LEG_HOLE_DIAMETER_MM = 4;
 
-/** Найменший дозволений радіус для товщини; `null` — такої товщини немає в матриці. */
-export function furnitureLegBendRadiusMm(thicknessMm: number): number | null {
-  const row = bakedSpec.capability_matrix.find((r) => r.thickness_mm === thicknessMm);
+/**
+ * Найменший дозволений радіус для товщини; `null` — такої товщини немає в матриці.
+ * Сервер передає матрицю з YAML (її ж читає воркер), браузер — запечену.
+ */
+export function furnitureLegBendRadiusMm(
+  thicknessMm: number,
+  spec: BendMachineSpec = bakedSpec,
+): number | null {
+  const row = spec.capability_matrix.find((r) => r.thickness_mm === thicknessMm);
   return row ? Math.min(...row.allowed_inner_radius_mm) : null;
 }
 
@@ -52,7 +59,15 @@ export function layoutFurnitureLegHoles(
   bendRadiusMm: number,
 ): FurnitureLegHoleLayout {
   const { plate_length_mm: plate, width_mm: width, hole_rows: rows, hole_cols: cols } = parameters;
-  if (rows <= 0 || cols <= 0) return { ok: true, holes: [] };
+  // Під час набору сюди доходить і 1.5: без відмови 3D показав би отвори, яких
+  // не буде в кресленні (ADR-026).
+  if (!isHoleCount(rows)) {
+    return { ok: false, field: "hole_rows", message: "Вкажіть цілу кількість рядів отворів." };
+  }
+  if (!isHoleCount(cols)) {
+    return { ok: false, field: "hole_cols", message: "Вкажіть цілу кількість колонок отворів." };
+  }
+  if (rows === 0 || cols === 0) return { ok: true, holes: [] };
 
   const d = FURNITURE_LEG_HOLE_DIAMETER_MM;
   const margin = (sideMm: number) => Math.max(sideMm < 50 ? 2 * d : 4 * d, d / 2 + 2 * thicknessMm);
@@ -92,6 +107,23 @@ export function layoutFurnitureLegHoles(
   const xs = spread(rows, marginA, zoneA, anchor);
   const ys = spread(cols, marginC, zoneC, width / 2);
   return { ok: true, holes: xs.flatMap((xMm) => ys.map((yMm) => ({ xMm, yMm }))) };
+}
+
+function isHoleCount(n: number): boolean {
+  return Number.isInteger(n) && n >= 0;
+}
+
+/**
+ * Центри отворів у координатах 3D-профілю (X — від стінки, Z — уздовж ширини):
+ * розкладка рахує від вільного краю пластини, стінка стоїть на X = 0.
+ */
+export function furnitureLegHoleCenters(
+  parameters: Pick<FurnitureLegParameters, "plate_length_mm" | "height_mm">,
+  thicknessMm: number,
+  holes: readonly FurnitureLegHole[],
+): ReadonlyArray<readonly [x: number, y: number, z: number]> {
+  const y = parameters.height_mm - thicknessMm / 2;
+  return holes.map(({ xMm, yMm }) => [parameters.plate_length_mm - xMm, y, yMm] as const);
 }
 
 function spread(count: number, start: number, zone: number, single: number): number[] {

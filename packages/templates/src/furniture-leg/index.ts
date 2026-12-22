@@ -20,10 +20,15 @@ const VISIBLE_FIELDS = Object.keys(FurnitureLegParametersSchema.shape).filter(
   (field) => !HIDDEN_FIELDS.has(field),
 );
 
+const BENDS_NOTE = "2 гиби по 90°, радіус підбирається за товщиною. Холоднокатана сталь 2–5 мм.";
+
 function legSummary(p: FurnitureLegParameters): string {
   const holes = p.hole_rows * p.hole_cols;
+  // Під час набору значення бувають нецілі й від'ємні: про них каже помилка поля.
+  const valid = [p.hole_rows, p.hole_cols].every((n) => Number.isInteger(n) && n >= 0);
+  if (!valid) return BENDS_NOTE;
   const holesNote = holes > 0 ? `Отворів під шурупи: ${holes}, Ø4 мм` : "Без отворів";
-  return `${holesNote}. 2 гиби по 90°, радіус підбирається за товщиною. Холоднокатана сталь 2–5 мм.`;
+  return `${holesNote}. ${BENDS_NOTE}`;
 }
 
 export const furnitureLegDefinition: TemplateDefinition<FurnitureLegParameters> = {
