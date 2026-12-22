@@ -14,7 +14,11 @@
  */
 import { z } from "zod";
 
-import { BendSpecSchema } from "./bends.js";
+/**
+ * Напрям гибу — лише `down` (§2 специфікації). Окремий від спільного `BendSpecSchema`:
+ * різні напрями означали б Z-профіль, а ніжка — C-профіль.
+ */
+const FurnitureLegBendSpecSchema = z.object({ direction: z.literal("down") });
 
 export const FurnitureLegParametersSchema = z.object({
   plate_length_mm: z
@@ -44,7 +48,7 @@ export const FurnitureLegParametersSchema = z.object({
   bend_angle_deg: z.literal(90).describe("group:Гиб|label:Кут гиба (°)"),
   /** [пластина→стінка, стінка→лапка]; обидва гиби в один бік. */
   bends: z
-    .array(BendSpecSchema)
+    .array(FurnitureLegBendSpecSchema)
     .length(2)
     .default([{ direction: "down" }, { direction: "down" }])
     .describe("group:Гиб|label:Напрями згину"),

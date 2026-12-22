@@ -44,6 +44,15 @@ describe("FurnitureLegParametersSchema", () => {
     ).toBe(false);
   });
 
+  it.each([
+    ["up", "down"],
+    ["down", "up"],
+    ["up", "up"],
+  ])("напрями %s/%s — відмова: ніжка гнеться лише в один бік", (first, second) => {
+    const bends = [{ direction: first }, { direction: second }];
+    expect(FurnitureLegParametersSchema.safeParse({ ...D, bends }).success).toBe(false);
+  });
+
   it("ExportRequestSchema приймає furniture_leg", () => {
     const parsed = ExportRequestSchema.parse({
       template_slug: "furniture_leg",
