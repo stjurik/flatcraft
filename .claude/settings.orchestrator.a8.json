@@ -1,6 +1,10 @@
 {
   "permissions": {
-    "allow": ["Edit(//home/orchestrator/outbox/**)"],
+    "allow": [
+      "Edit(//home/orchestrator/outbox/**)",
+      "Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)",
+      "Bash(/usr/local/libexec/a8-orch/orch-gh.sh *)"
+    ],
     "deny": [
       "Read(//home/orchestrator/.config/hart-app/**)",
       "Edit(//home/orchestrator/.config/hart-app/**)",
@@ -47,7 +51,10 @@
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": false,
-    "excludedCommands": ["/usr/local/libexec/a8-orch/orch-queue.sh *"],
+    "excludedCommands": [
+      "/usr/local/libexec/a8-orch/orch-queue.sh *",
+      "/usr/local/libexec/a8-orch/orch-gh.sh *"
+    ],
     "network": {
       "allowedDomains": ["github.com", "api.github.com"]
     }
