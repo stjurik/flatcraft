@@ -6,7 +6,6 @@ import io
 import os
 import re
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import boto3
@@ -150,6 +149,16 @@ class TestExport:
         assert {e.dxftype() for e in msp} == {"LWPOLYLINE", "LINE", "CIRCLE"}
         assert {e.dxf.layer for e in msp} == {"LASER_CUT", "BEND_LINES"}
 
+        colors = {(e.dxftype(), e.dxf.layer, e.dxf.color) for e in msp}
+        assert colors == {
+            ("LWPOLYLINE", "LASER_CUT", 256),
+            ("LINE", "BEND_LINES", 256),
+            ("CIRCLE", "LASER_CUT", 5),
+        }
+        layers = {name: doc.layers.get(name).dxf for name in ("LASER_CUT", "BEND_LINES")}
+        assert (layers["LASER_CUT"].color, layers["BEND_LINES"].color) == (7, 3)
+        assert layers["BEND_LINES"].linetype == "DASHED"
+
         # K = 0.40 × 0.85 (R/t = 0.5 < 1, bend-machine-esi.yaml) = 0.34 — спільне
         # правило платформи (ADR-043). BA = π/2 · (1 + 0.34·2) = 2.6389.
         (outline,) = msp.query("LWPOLYLINE")
@@ -167,7 +176,8 @@ class TestExport:
         text = " ".join(PdfReader(io.BytesIO(pdf)).pages[0].extract_text().split())
         for part in ("Меблева ніжка", "70 × 100 × 45 мм", "гибів: 2", "отворів: 4", "0.34"):
             assert part in text, text
-        assert len(re.findall(r"\bDOWN\b", text)) >= 2
+        # Два підписи на розгортці + два рядки в таблиці гибів.
+        assert len(re.findall(r"\bDOWN\b", text)) == 4, text
 
     def test_густина_доходить_до_маси(self, client: TestClient) -> None:
         def mass(density: float) -> float:
@@ -233,11 +243,42 @@ class TestExportRejects:
         assert res.status_code == 422, res.text
         assert field in res.text
 
+    @pytest.mark.parametrize("radius", ["abc", {}, [], None, 999])
+    @pytest.mark.parametrize(
+        ("body", "params", "field"),
+        [
+            ({}, {"plate_length_mm": 40}, "plate_length_mm"),
+            ({"thickness_mm": 2.5}, {}, "thickness_mm"),
+        ],
+    )
+    def test_радіус_із_запиту_не_псує_відмову(
+        self,
+        client: TestClient,
+        body: dict[str, Any],
+        params: dict[str, Any],
+        field: str,
+        radius: Any,
+    ) -> None:
+        res = _post(client, body, **params, bend_radius_mm=radius)
+        assert res.status_code == 422, res.text
+        assert field in res.text
+        assert "bend_radius_mm" not in res.text
 
-def test_dxf_і_pdf_байт_у_байт(client: TestClient, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("pair", [("up", "down"), ("down", "up"), ("up", "up")])
+    def test_гиби_лише_вниз(self, client: TestClient, pair: tuple[str, str]) -> None:
+        res = _post(client, bends=[{"direction": d} for d in pair])
+        assert res.status_code == 422, res.text
+        assert "bends" in res.text
+
+
+def test_радіус_із_запиту_не_змінює_файлів(client: TestClient) -> None:
+    plain, forged = _post(client), _post(client, bend_radius_mm=4)
+    assert forged.status_code == 200, forged.text
+    for kind in ("dxf", "pdf"):
+        assert _artifact(plain, kind) == _artifact(forged, kind)
+
+
+def test_dxf_і_pdf_байт_у_байт(client: TestClient) -> None:
     first, second = _post(client), _post(client)
     for kind in ("dxf", "pdf"):
         assert _artifact(first, kind) == _artifact(second, kind)
-    out = os.environ.get("DUMP_PDF")
-    if out:
-        Path(out).write_bytes(_artifact(first, "pdf"))
