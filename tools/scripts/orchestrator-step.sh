@@ -216,7 +216,8 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
     rc=0
     door "${w[@]}" >"$out" 2>"$STATE/door.err" || rc=$?
     say "двері: $line → $rc"
-    { echo "$line → код $rc${out#"$STATE/door.out"}"
+    { echo "$line → код $rc"
+      [[ "$out" == "$INPUT/"* ]] && echo "відповідь: ${out##*/}"
       head -c 400 "$STATE/door.err"
       [[ "$out" == "$STATE/door.out" ]] && head -c 400 "$out"
       echo; } >>"$STATE/last-results.txt"

@@ -196,6 +196,7 @@ echo 'orch-gh.sh issue hart-inbox 72' >"$D/plan-1"
 echo 'orch-gh.sh ready 5' >"$D/plan-2"
 step
 check "5: читання відкриває друге коло" test "$(runs)" = 2
+check "5: у результатах — де відповідь" grep -qx "відповідь: r1-1.txt" "$R/input-2/results.txt"
 check "5: прочитане — у ~/input другого кола" grep -q план "$R/input-2/r1-1.txt"
 done_
 setup
