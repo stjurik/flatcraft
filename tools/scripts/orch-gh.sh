@@ -16,11 +16,20 @@
   orch-gh.sh ready <n> | draft <n> | update-branch <n>          # PR у flatcraft
   orch-gh.sh label <repo> <n> <+мітка|-мітка>…
   orch-gh.sh inbox-list
+  orch-gh.sh inbox-new <файл з outbox> <мітка>…                 # новий запис hart-inbox
+  orch-gh.sh inbox-close <n>
   orch-gh.sh issue <repo> <n> [--since <ISO-час>]
+  orch-gh.sh pr-list
   orch-gh.sh pr <n>
 
 `repo` — лише flatcraft або hart-inbox; `n` — число; `--since` — YYYY-MM-DDTHH:MM:SSZ.
   orch-gh.sh review-status <n> <sha> [--after-update <sha-рецензованої>]
+
+`inbox-new` — запис для yurii (orchestrator-autonomy.md §7.1): перший рядок файла —
+`# Заголовок`, далі тіло; мітки — з того самого білого списку, щонайменше одна. Відкритий
+запис з таким самим заголовком уже є — код 4, другого не буде: крок іде щопівгодини у свіжій
+сесії й інакше плодив би однакові записи. `inbox-close` не закриває запис з міткою `спринт`,
+`STOP` чи `клас-A` (код 4): їх веде людина.
 
 `review-status` ставить статус `review` = success на голові PR `n` (ADR-044 п.6, Hydrogen
 п.7). Це СИГНАЛ оркестратора, не шлюз безпеки: без `--after-update` двері не знають, чи
@@ -36,6 +45,8 @@ merge-коміт з батьками (R, M); M — предок `main`; `git mer
   повторює аргументів моделі. Помилка GitHub — код 1, лише HTTP-код і `message`.
 - `<файл>` читає orch-outbox-read.py з libexec (лише ~/outbox, O_NOFOLLOW, власник,
   st_nlink == 1, ≤ 64 КіБ — S3b′-1).
+- Коментар у flatcraft (публічний) — лише після check-leak.sh з libexec: адреса в тексті,
+  збій перевірки чи відсутній файл відомої адреси — відмова (ADR-044 п.5, умова 6).
 - Мітки: `ai-*`, `STOP`, `спринт` — відмова, вшита тут; решта — точний збіг з
   orch-labels.tsv з libexec. У шляху DELETE мітка лише закодована (`/`, `..`, `%` до
   ресурсу не доходять).
@@ -72,6 +83,7 @@ MAX_ITEMS = 1000
 # Сторінок — не більше, ніж треба на MAX_ITEMS по 100, плюс одна: порожні сторінки з
 # rel="next" не крутять цикл вічно.
 MAX_PAGES = MAX_ITEMS // 100 + 1
+MAX_TITLE = 200
 NUM = re.compile(r"[1-9][0-9]{0,6}\Z")
 ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -91,6 +103,10 @@ def seam(name: str, default: str) -> str:
 
 LIBEXEC = seam("ORCH_LIBEXEC", "/usr/local/libexec/a8-orch")
 CURL = seam("ORCH_CURL", "/usr/bin/curl")
+# Файл відомої адреси для check-leak; на A8 його кладе роль. Шлях вшито: значення `none`
+# (перевірка без цього файла) двері передати не можуть.
+LEAK_FILE = seam("ORCH_LEAK_FILE", "/etc/a8/orch-leak/origin-host")
+LEAK_TIMEOUT = 60
 GIT_BIN = seam("ORCH_GIT_BIN", "/usr/bin/git")
 GIT_TIMEOUT = int(seam("ORCH_GIT_TIMEOUT", "300"))
 HOME = pwd.getpwuid(os.geteuid()).pw_dir
@@ -340,6 +356,32 @@ def read_outbox(name: str) -> str:
     return text
 
 
+def leak_check(text: str) -> None:
+    """Текст для публічного репозиторію — через check-leak.sh; не «чисто» — відмова.
+
+    Модель сама його запустити не може, а приватні записи з адресами читає (ADR-044 п.5,
+    умова 6). Збій, тайм-аут чи відсутній файл відомої адреси — теж відмова. Текст іде через
+    memfd: на диску копії не лишається. Ловить лише адреси, що потрапили в текст випадково: ні переказ
+    приватного запису, ні навмисно спотворену адресу не зупинить."""
+    fd = os.memfd_create("orch-gh-leak")
+    try:
+        with os.fdopen(os.dup(fd), "wb") as f:
+            f.write(text.encode())
+        r = subprocess.run(
+            [os.path.join(LIBEXEC, "check-leak.sh"), f"/dev/fd/{fd}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**CLEAN_ENV, "LEAK_ORIGIN_FILE": LEAK_FILE}, pass_fds=(fd,),
+            cwd="/", timeout=LEAK_TIMEOUT, check=False,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        refuse("check-leak не відпрацював — публікувати не можна")
+    finally:
+        os.close(fd)
+    if r.returncode != 0:
+        relay_stderr(r.stdout + r.stderr)
+        refuse("текст не пройшов check-leak")
+
+
 def load_labels() -> dict[str, set[str]]:
     allowed: dict[str, set[str]] = {r: set() for r in REPOS}
     try:
@@ -376,6 +418,8 @@ def v_comment(args: list[str]) -> object:
     text = read_outbox(args[2])
     if looks_like_heartbeat(text):
         refuse("текст виглядає як серцебиття — його пишуть лише двері кроку")
+    if repo == "flatcraft":
+        leak_check(text)
     doc = expect("POST", f"{repo_path(repo)}/issues/{n}/comments", repo, (201,), {"body": text})
     d = doc if isinstance(doc, dict) else {}
     return {"id": d.get("id"), "html_url": d.get("html_url")}
@@ -464,10 +508,14 @@ def v_label(args: list[str]) -> object:
     return {"number": int(n), "added": add, "removed": rm}
 
 
+def open_inbox() -> list[dict]:
+    items = paginate(f"{repo_path('hart-inbox')}/issues?state=open&per_page=100", "hart-inbox")
+    return [i for i in items if isinstance(i, dict) and "pull_request" not in i]
+
+
 def v_inbox_list(args: list[str]) -> object:
     if args:
         refuse("inbox-list без аргументів")
-    items = paginate(f"{repo_path('hart-inbox')}/issues?state=open&per_page=100", "hart-inbox")
     return [
         {
             "number": i.get("number"),
@@ -475,8 +523,82 @@ def v_inbox_list(args: list[str]) -> object:
             "labels": [lb.get("name") for lb in lst(i.get("labels")) if isinstance(lb, dict)],
             "updated_at": i.get("updated_at"),
         }
-        for i in items
-        if isinstance(i, dict) and "pull_request" not in i
+        for i in open_inbox()
+    ]
+
+
+def v_inbox_new(args: list[str]) -> object:
+    if len(args) < 2:
+        refuse("inbox-new <файл з outbox> <мітка>…")
+    allowed = load_labels()["hart-inbox"]
+    names = list(dict.fromkeys(args[1:]))
+    for name in names:
+        if hard_denied(name):
+            refuse("ai-*, STOP і спринт двері не чіпають")
+        if name not in allowed:
+            refuse("мітки немає в білому списку цього репозиторію")
+    head, _, body = read_outbox(args[0]).partition("\n")
+    title = head[2:].strip() if head.startswith("# ") else ""
+    if not title or len(title) > MAX_TITLE or not title.isprintable():
+        refuse(f"перший рядок файла — «# Заголовок», до {MAX_TITLE} друкованих символів")
+    if not body.strip():
+        refuse("у файлі немає тіла запису")
+    if looks_like_heartbeat(body):
+        refuse("текст виглядає як серцебиття — його пишуть лише двері кроку")
+    for i in open_inbox():
+        if str(i.get("title")).strip().casefold() == title.casefold():
+            raise Unmet(f"відкритий запис з таким заголовком уже є: {i.get('number')}")
+    doc = obj(expect("POST", f"{repo_path('hart-inbox')}/issues", "hart-inbox", (201,),
+                     {"title": title, "body": body.strip() + "\n", "labels": names}))  # fmt: skip
+    if not isinstance(doc.get("number"), int):
+        raise ApiError("GitHub не назвав номера нового запису")
+    return {"number": doc["number"], "html_url": doc.get("html_url")}
+
+
+def v_inbox_close(args: list[str]) -> object:
+    if len(args) != 1:
+        refuse("inbox-close <n>")
+    n = arg_num(args[0])
+    path = f"{repo_path('hart-inbox')}/issues/{n}"
+    doc = expect("GET", path, "hart-inbox", (200,))
+    if not isinstance(doc, dict) or not isinstance(doc.get("labels"), list):
+        raise ApiError("запис — не об'єкт з мітками")
+    # API issues віддає й PR: без цієї перевірки номер PR закрив би PR.
+    if "pull_request" in doc:
+        raise Unmet("це PR, а не запис")
+    names = {str(obj(lb).get("name") or "").casefold() for lb in doc["labels"]}
+    if "" in names:
+        raise ApiError("мітка запису без назви")
+    if names & {"спринт", "stop", "клас-a"}:
+        raise Unmet("запис із міткою спринт, STOP чи клас-A закриває людина")
+    if doc.get("state") == "closed":
+        return {"number": int(n), "state": "closed", "changed": False}
+    # Відкритий запис без міток ще ніхто не розібрав: закритий, він зник би з даних кроку.
+    if not names:
+        raise Unmet("запис без міток ще не розібрано — спершу мітка")
+    done = expect("PATCH", path, "hart-inbox", (200,), {"state": "closed"})
+    if obj(done).get("state") != "closed":
+        raise ApiError("GitHub не підтвердив закриття")
+    return {"number": int(n), "state": "closed", "changed": True}
+
+
+def v_pr_list(args: list[str]) -> object:
+    if args:
+        refuse("pr-list без аргументів")
+    return [
+        {
+            "number": p.get("number"),
+            "title": p.get("title"),
+            "head": obj(p.get("head")).get("sha"),
+            "branch": obj(p.get("head")).get("ref"),
+            "base": obj(p.get("base")).get("ref"),
+            "draft": p.get("draft"),
+            "author": login(p.get("user")),
+            "labels": [lb.get("name") for lb in lst(p.get("labels")) if isinstance(lb, dict)],
+            "updated_at": p.get("updated_at"),
+        }
+        for p in paginate(f"{repo_path('flatcraft')}/pulls?state=open&per_page=100", "flatcraft")
+        if isinstance(p, dict)
     ]
 
 
@@ -697,7 +819,10 @@ VERBS = {
     "update-branch": v_update_branch,
     "label": v_label,
     "inbox-list": v_inbox_list,
+    "inbox-new": v_inbox_new,
+    "inbox-close": v_inbox_close,
     "issue": v_issue,
+    "pr-list": v_pr_list,
     "pr": v_pr,
     "review-status": v_review_status,
 }
