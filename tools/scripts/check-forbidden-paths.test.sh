@@ -107,6 +107,7 @@ assert_exit "orch-queue.sh (двері оркестратора, libexec) → 1"
 assert_exit "orchestrator-step.sh (крок оркестратора, libexec) → 1" 1 "tools/scripts/orchestrator-step.sh"
 assert_exit "orch-outbox-read.py (читання outbox для дверей) → 1" 1 "tools/scripts/orch-outbox-read.py"
 assert_exit "check-agy-scope.sh (інструмент з allow A8) → 1" 1 "tools/scripts/check-agy-scope.sh"
+assert_exit "check-leak.sh (перевірка дверей перед публікацією) → 1" 1 "tools/scripts/check-leak.sh"
 assert_exit "orch- не на початку назви (tools/scripts/x-orch-y.sh) → 0" 0 "tools/scripts/x-orch-y.sh"
 
 if [[ "$fail" -eq 1 ]]; then

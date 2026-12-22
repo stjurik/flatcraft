@@ -475,6 +475,7 @@
     - orch-queue.sh
     - orch-outbox-read.py
     - check-agy-scope.sh
+    - check-leak.sh
     - orch-gh.sh
     - orch-labels.tsv
     - gh-app-token.sh
@@ -503,6 +504,28 @@
   loop:
     - input
     - state
+
+- name: Create the directory of the known address for the orchestrator doors
+  ansible.builtin.file:
+    path: /etc/a8/orch-leak
+    state: directory
+    owner: root
+    group: "{{ a8_orch_user }}"
+    mode: "0750"
+
+- name: Install the known address file for the orchestrator doors
+  # З нею двері orch-gh.sh звіряють кожен коментар у публічний flatcraft (check-leak.sh,
+  # ADR-044 п.5, умова 6). Джерело — поза git, на керівній машині; немає його — роль
+  # зупиняється тут, бо без файла двері відмовляли б у кожній публікації. Вміст — адреса
+  # сервера: no_log і без diff.
+  ansible.builtin.copy:
+    src: "{{ lookup('ansible.builtin.env', 'HOME') }}/.flatcraft/leak/origin-host"
+    dest: /etc/a8/orch-leak/origin-host
+    owner: root
+    group: "{{ a8_orch_user }}"
+    mode: "0640"
+  no_log: true
+  diff: false
 
 - name: Install the orchestrator step settings
   ansible.builtin.template:
