@@ -1286,13 +1286,13 @@
       - a8_v_step_door.rc == 126
       - "'ВІДХИЛЕНО' in a8_v_step_door.stderr"
       - "'середовище з' not in a8_v_step_door.stderr"
-      - a8_v_dirty_door.rc == 126
-      - "'середовище з' in a8_v_dirty_door.stderr"
       - a8_v_leak.rc == 0
       - a8_v_leak_file.stat.isreg | default(false)
       - a8_v_leak_file.stat.pw_name == 'root'
       - a8_v_leak_file.stat.gr_name == a8_orch_user
       - a8_v_leak_file.stat.mode == '0640'
+      - a8_v_dirty_door.rc == 126
+      - "'середовище з' in a8_v_dirty_door.stderr"
     fail_msg: >-
       orch-queue.sh status від orchestrator: rc={{ a8_v_door.rc }} {{ a8_v_door.stderr | default('') }};
       читач v29-probe.json rc={{ a8_v_reader.results[0].rc }} {{ a8_v_reader.results[0].stderr | default('') }};
