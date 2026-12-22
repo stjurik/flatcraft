@@ -17,6 +17,7 @@
 import type { ExportRequest } from "@flatcraft/types";
 import { z } from "zod";
 
+import { furnitureLegBendRadiusMm } from "../geometry/furniture-leg.js";
 import { computeBendAllowanceMm, computeKFactor } from "../k-factor.js";
 import type { BendMachineSpec } from "../spec.js";
 import { validateBend, type BendInput } from "./bend.js";
@@ -24,6 +25,7 @@ import {
   validateEnclosedShelfRib,
   validateEnclosedShelfSidePerforation,
 } from "./enclosed-shelf.js";
+import { validateFurnitureLeg, validateFurnitureLegMaterial } from "./furniture-leg.js";
 import { validateHoles, type HoleInput } from "./holes.js";
 import { validatePerforation, type PerforationIssue } from "./perforation.js";
 import { validateProfile, type ProfileIssue } from "./profile.js";
@@ -128,6 +130,21 @@ export function bendInputFor(body: ExportRequest): BendInput | null {
         bendLengthMm: p.width_mm,
       };
     }
+    case "furniture_leg": {
+      // Радіус не параметр: найменший дозволений для товщини. Товщину поза
+      // переліком ніжки звітує `validateExportProfile`.
+      const p = body.parameters;
+      const innerRadiusMm = furnitureLegBendRadiusMm(thicknessMm);
+      if (innerRadiusMm === null) return null;
+      return {
+        materialCode,
+        thicknessMm,
+        innerRadiusMm,
+        angleDeg: p.bend_angle_deg,
+        flangeMm: Math.min(p.plate_length_mm, p.height_mm, p.foot_length_mm),
+        bendLengthMm: p.width_mm,
+      };
+    }
   }
 }
 
@@ -207,6 +224,12 @@ function mapError(e: ValidationError, input: BendInput, spec: BendMachineSpec): 
 
 /** Повертає список RFC 9457 errors[] (порожній — гиб валідний). */
 export function validateExportBends(body: ExportRequest, spec: BendMachineSpec): ProblemError[] {
+  if (body.template_slug === "furniture_leg") {
+    // Перелік матеріалів ніжки вужчий за матрицю верстата; тут, бо студія
+    // саме цією функцією перевіряє матеріал до запиту.
+    const materialErrors = validateFurnitureLegMaterial(body.material_code);
+    if (materialErrors.length > 0) return materialErrors;
+  }
   const input = bendInputFor(body);
   if (!input) return [];
   const result = validateBend(input, spec);
@@ -274,6 +297,8 @@ export function validateExportProfile(body: ExportRequest): ProblemError[] {
         thicknessMm,
       );
     }
+    case "furniture_leg":
+      return validateFurnitureLeg(body.parameters, thicknessMm);
   }
 }
 
@@ -453,6 +478,15 @@ export function sheetDimensionsFor(
       }
       const heightMm = Math.max(...topCandidates) - Math.min(...bottomCandidates);
       return { widthMm, heightMm };
+    }
+    case "furniture_leg": {
+      const p = body.parameters;
+      const r = furnitureLegBendRadiusMm(t);
+      if (r === null) return null;
+      const ba = tryComputeBendAllowanceMm(material, t, r, p.bend_angle_deg, spec);
+      if (ba === null) return null;
+      const flats = p.plate_length_mm + p.height_mm + p.foot_length_mm - 4 * (t + r);
+      return { widthMm: p.width_mm, heightMm: flats + 2 * ba };
     }
   }
 }

@@ -213,3 +213,28 @@ describe("render-gate: corner_angle (RegistryTemplateViewport, Run 7 Етап 2)
     expect(html).not.toContain(FALLBACK);
   });
 });
+
+describe("render-gate: furniture_leg", () => {
+  const def = TEMPLATE_REGISTRY.furniture_leg;
+  const render = (over: Partial<typeof def.defaults>, thicknessMm: number) =>
+    renderToString(
+      <RegistryTemplateViewport
+        def={def}
+        parameters={{ ...def.defaults, ...over }}
+        thicknessMm={thicknessMm}
+      />,
+    );
+
+  it("отвори не вміщуються або товщина не для ніжки → fallback, без сцени", () => {
+    for (const html of [render({ plate_length_mm: 50, hole_rows: 3 }, T), render({}, 1)]) {
+      expect(html).toContain(FALLBACK);
+      expect(html).not.toContain(LOADING);
+    }
+  });
+
+  it("валідні параметри → сцена, без fallback", () => {
+    const html = render({}, T);
+    expect(html).toContain(LOADING);
+    expect(html).not.toContain(FALLBACK);
+  });
+});
