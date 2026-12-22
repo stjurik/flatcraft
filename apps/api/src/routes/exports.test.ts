@@ -934,6 +934,43 @@ describe("POST /exports — async flow", () => {
       await app2.close();
     });
 
+    it("cad-worker мовчить → job failed за таймаутом, а не «running» назавжди", async () => {
+      const rec = recordingTelemetry();
+      const app2 = await createServer({
+        logger: false,
+        dbUrl: DUMMY_DB_URL,
+        jobStore: new JobStore({ retentionMs: 60_000 }),
+        telemetry: rec.telemetry,
+        materialDensity: stubMaterialDensity,
+        cadTimeoutMs: 20,
+      });
+      // Як справжній fetch: відповіді немає, доки не спрацює signal.
+      fetchSpy.mockImplementation(
+        (_url: unknown, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      );
+
+      const create = await app2.inject({ method: "POST", url: "/exports", payload: VALID_REQUEST });
+      expect(create.statusCode).toBe(202);
+      const { id } = create.json<{ id: string }>();
+      await vi.waitFor(async () => {
+        const job = await app2.inject({ method: "GET", url: `/exports/${id}` });
+        expect(job.json()).toMatchObject({ status: "failed" });
+        // Без технічного тексту: сайт показує власне повідомлення мовою сторінки.
+        expect(job.json()).not.toHaveProperty("error");
+      });
+
+      expect(rec.events.at(-1)).toMatchObject({
+        event_type: "export_failed",
+        error_code: "CAD_TIMEOUT",
+      });
+      expect(rec.completions.at(-1)?.patch.status).toBe("failed");
+
+      await app2.close();
+    });
+
     /** Вузько типований доступ до полів `validation_rejected` (discriminated union). */
     function rejectedErrorCodeOf(payload: EventPayload): string {
       if (payload.event_type !== "validation_rejected") {
