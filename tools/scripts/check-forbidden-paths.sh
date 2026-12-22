@@ -41,7 +41,7 @@ FORBIDDEN_PATTERNS=(
   # orch-: нові двері потрапляють сюди самі. check-agy-scope.sh — інструмент з allow.
   '^tools/scripts/orch-[^/]*$'
   '^tools/scripts/orchestrator-step(\.test)?\.sh$'
-  '^tools/scripts/check-agy-scope(\.test)?\.sh$'
+  '^tools/scripts/check-(agy-scope|leak)(\.test)?\.sh$'
   # Профілі дозволів agy: executor-permissions.json роль ставить на хост як
   # шаблон профілю виконавця gemini, permissions.json — профіль рецензента.
   # Агент, що розширив би їх (`command(bash)`, `write_file(*)`), розширив би
