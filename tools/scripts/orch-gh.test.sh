@@ -34,8 +34,10 @@ TOKEN=ghs_STUBTOKEN0123456789abcdefghijklmnop
 LX=$ROOT/libexec
 mkdir -p "$LX" "$ROOT/outbox" "$ROOT/fix" "$ROOT/log"
 cp "$UNDER" "$LX/orch-gh.sh"
-cp "$HERE/orch-outbox-read.py" "$HERE/orch-labels.tsv" "$LX/"
-chmod 755 "$LX/orch-gh.sh" "$LX/orch-outbox-read.py"
+cp "$HERE/orch-outbox-read.py" "$HERE/orch-labels.tsv" "$HERE/check-leak.sh" "$LX/"
+chmod 755 "$LX/orch-gh.sh" "$LX/orch-outbox-read.py" "$LX/check-leak.sh"
+# «Відома адреса» для check-leak — з документаційного діапазону: інша така ж лише попередження.
+echo 203.0.113.77 >"$ROOT/origin-host"
 cat >"$LX/gh-app-token.sh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$1" >>"\$STUB_LOG/tokens"
@@ -94,7 +96,7 @@ run() { # run <аргументи дверей>; stdout → out, stderr → err,
   rm -f "$ROOT/log/"*
   rc=0
   env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "${EXTRA[@]}" ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
-    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" ORCH_GIT_TMP="${GIT_TMP:-$ROOT/gittmp}" \
+    ORCH_LEAK_FILE="${LEAK_FILE:-$ROOT/origin-host}" STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" ORCH_GIT_TMP="${GIT_TMP:-$ROOT/gittmp}" \
     ${ORCH_GIT_BIN:+ORCH_GIT_BIN="$ORCH_GIT_BIN"} ${ORCH_GIT_TIMEOUT:+ORCH_GIT_TIMEOUT="$ORCH_GIT_TIMEOUT"} \
     ${ORCH_GIT_URL:+ORCH_GIT_URL="$ORCH_GIT_URL"} \
     "$LX/orch-gh.sh" "$@" >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
@@ -167,6 +169,26 @@ for hbtext in '## Серцебиття оркестратора\nhost: T470\nat:
   refused "comment: текст серцебиття ($(printf '%b' "$hbtext" | head -c 12 | od -An -c | tr -s ' ' | head -c 30))" comment hart-inbox 35 hb.md
 done
 rm -f "$ROOT/outbox/hb.md"
+
+# Публічний flatcraft: текст спершу проходить check-leak (ADR-044 п.5, умова 6).
+fix POST "$R/flatcraft/issues/12/comments" 201 "" '{"id":78,"html_url":"x"}'
+fix POST "$R/hart-inbox/issues/12/comments" 201 "" '{"id":79,"html_url":"x"}'
+printf 'Чисто: приклад 198.51.100.5.\n' >"$ROOT/outbox/pub.md"
+run comment flatcraft 12 pub.md
+((rc == 0)) && [[ "$(calls)" == 1 ]] && ok "comment flatcraft: текст без адреси → один POST" ||
+  bad "comment flatcraft: rc=$rc $(cat "$ROOT/err")"
+LEAK_FILE=$ROOT/no-such refused "comment flatcraft: немає файла відомої адреси" comment flatcraft 12 pub.md
+mv "$LX/check-leak.sh" "$ROOT/check-leak.real"
+refused "comment flatcraft: check-leak немає в libexec" comment flatcraft 12 pub.md
+mv "$ROOT/check-leak.real" "$LX/check-leak.sh"
+printf 'сервер 203.0.113.77\n' >"$ROOT/outbox/known.md"
+refused "comment flatcraft: відома адреса" comment flatcraft 12 known.md
+grep -qF 203.0.113.77 "$ROOT/err" && bad "відома адреса надрукована у stderr" || ok "відома адреса у stderr не друкується"
+printf 'перший рядок\nадреса %s.%s\n' 10.20 30.40 >"$ROOT/outbox/other.md"
+refused "comment flatcraft: інша адреса" comment flatcraft 12 other.md
+run comment hart-inbox 12 other.md
+((rc == 0)) && ok "comment hart-inbox: приватний запис check-leak не проходить" || bad "hart-inbox: rc=$rc $(cat "$ROOT/err")"
+rm -f "$ROOT/outbox/"{pub,known,other}.md
 refused "comment: файл поза outbox (../x)" comment hart-inbox 35 ../note.md
 refused "comment: абсолютний шлях поза outbox" comment hart-inbox 35 /etc/passwd
 ln -s "$ROOT/outbox/note.md" "$ROOT/outbox/link.md"
@@ -656,6 +678,13 @@ c=[c for c in map(json.loads, open(sys.argv[1])) if c["method"]=="POST"][0]
 b=json.loads(c["body"]); assert b["state"]=="success" and b["context"]=="review", b' &&
   ok "review-status --after-update: чисте злиття main → статус review = success на голові" ||
   bad "чисте злиття: rc=$rc $(cat "$ROOT/err")"
+# git теж стартує з чистим середовищем: змінна сесії моделі до нього не доходить.
+printf '#!/bin/bash\nenv >>%q\nexec /usr/bin/git "$@"\n' "$ROOT/git.env" >"$ROOT/envgit" && chmod 755 "$ROOT/envgit"
+EXTRA=(FROM_MODEL=x)
+ORCH_GIT_BIN=$ROOT/envgit ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
+EXTRA=()
+((rc == 0)) && [[ -s "$ROOT/git.env" ]] && ! grep -q '^FROM_MODEL=' "$ROOT/git.env" &&
+  ok "review-status: git стартує з чистим середовищем" || bad "середовище git: rc=$rc $(head -c 300 "$ROOT/err")"
 unmet() { # unmet <назва> <аргументи> — 4, статус не поставлено
   local name=$1
   shift
@@ -773,6 +802,13 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "Link з // прийнято" 's/ or "\/\/" in path:/:/'
   mutate "stderr читача outbox не передається" 's/        refuse\("читач outbox не запустився"\)\n    relay_stderr\(r.stderr\)/        refuse("читач outbox не запустився")/'
   mutate "comment пропускає серцебиття" 's/    if looks_like_heartbeat\(text\):\n        refuse\([^\n]*\n//'
+  mutate "comment flatcraft без check-leak" 's/    if repo == "flatcraft":\n        leak_check\(text\)\n//'
+  mutate "check-leak: результат не звіряється" 's/(refuse\("check-leak не.*?)    if r.returncode != 0:/$1    if False:/s'
+  mutate "check-leak: блок — відмова, «не перевірено» — ні" 's/(refuse\("check-leak не.*?)    if r.returncode != 0:/$1    if r.returncode == 1:/s'
+  mutate "check-leak: лише збій запуску не відмова" 's/        refuse\("check-leak не відпрацював[^\n]*\n/        return\n/'
+  mutate "check-leak без файла відомої адреси" 's/"LEAK_ORIGIN_FILE": LEAK_FILE/"LEAK_ORIGIN_FILE": "none"/'
+  mutate "check-leak і для приватного hart-inbox" 's/    if repo == "flatcraft":\n        leak_check/    if True:\n        leak_check/'
+  mutate "review: git із середовищем викликача" 's/cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n            env=env,/cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n            env=dict(os.environ, **env),/'
   mutate "серцебиття за керівним символом" 's/ or unicodedata.category\(text\[i\]\) in \("Cc", "Cf"\)//'
   mutate "серцебиття без NFKC" 's/head = unicodedata.normalize\("NFKC", text\[i : i \+ 64\]\).casefold\(\)/head = text[i : i + 64].casefold()/'
   mutate "review: ручні зміни не звіряються" 's/        if tree != rev\(gdir, f"\{sha\}\^\{\{tree\}\}"\):\n            raise Unmet\([^\n]*\n//'

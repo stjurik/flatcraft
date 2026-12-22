@@ -45,6 +45,8 @@ merge-коміт з батьками (R, M); M — предок `main`; `git mer
   повторює аргументів моделі. Помилка GitHub — код 1, лише HTTP-код і `message`.
 - `<файл>` читає orch-outbox-read.py з libexec (лише ~/outbox, O_NOFOLLOW, власник,
   st_nlink == 1, ≤ 64 КіБ — S3b′-1).
+- Коментар у flatcraft (публічний) — лише після check-leak.sh з libexec: адреса в тексті,
+  збій перевірки чи відсутній файл відомої адреси — відмова (ADR-044 п.5, умова 6).
 - Мітки: `ai-*`, `STOP`, `спринт` — відмова, вшита тут; решта — точний збіг з
   orch-labels.tsv з libexec. У шляху DELETE мітка лише закодована (`/`, `..`, `%` до
   ресурсу не доходять).
@@ -101,6 +103,10 @@ def seam(name: str, default: str) -> str:
 
 LIBEXEC = seam("ORCH_LIBEXEC", "/usr/local/libexec/a8-orch")
 CURL = seam("ORCH_CURL", "/usr/bin/curl")
+# Файл відомої адреси для check-leak; на A8 його кладе роль. Шлях вшито: значення `none`
+# (перевірка без цього файла) двері передати не можуть.
+LEAK_FILE = seam("ORCH_LEAK_FILE", "/etc/a8/orch-leak/origin-host")
+LEAK_TIMEOUT = 60
 GIT_BIN = seam("ORCH_GIT_BIN", "/usr/bin/git")
 GIT_TIMEOUT = int(seam("ORCH_GIT_TIMEOUT", "300"))
 HOME = pwd.getpwuid(os.geteuid()).pw_dir
@@ -350,6 +356,31 @@ def read_outbox(name: str) -> str:
     return text
 
 
+def leak_check(text: str) -> None:
+    """Текст для публічного репозиторію — через check-leak.sh; не «чисто» — відмова.
+
+    Модель сама його запустити не може, а приватні записи з адресами читає (ADR-044 п.5,
+    умова 6). Збій, тайм-аут чи відсутній файл відомої адреси — теж відмова. Текст іде через
+    memfd: на диску копії не лишається. Ловить лише адреси, не переказ приватного запису."""
+    fd = os.memfd_create("orch-gh-leak")
+    try:
+        with os.fdopen(os.dup(fd), "wb") as f:
+            f.write(text.encode())
+        r = subprocess.run(
+            [os.path.join(LIBEXEC, "check-leak.sh"), f"/dev/fd/{fd}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**CLEAN_ENV, "LEAK_ORIGIN_FILE": LEAK_FILE}, pass_fds=(fd,),
+            timeout=LEAK_TIMEOUT, check=False,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        refuse("check-leak не відпрацював — публікувати не можна")
+    finally:
+        os.close(fd)
+    if r.returncode != 0:
+        relay_stderr(r.stdout + r.stderr)
+        refuse("текст не пройшов check-leak")
+
+
 def load_labels() -> dict[str, set[str]]:
     allowed: dict[str, set[str]] = {r: set() for r in REPOS}
     try:
@@ -386,6 +417,8 @@ def v_comment(args: list[str]) -> object:
     text = read_outbox(args[2])
     if looks_like_heartbeat(text):
         refuse("текст виглядає як серцебиття — його пишуть лише двері кроку")
+    if repo == "flatcraft":
+        leak_check(text)
     doc = expect("POST", f"{repo_path(repo)}/issues/{n}/comments", repo, (201,), {"body": text})
     d = doc if isinstance(doc, dict) else {}
     return {"id": d.get("id"), "html_url": d.get("html_url")}
