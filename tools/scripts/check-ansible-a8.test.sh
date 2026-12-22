@@ -2841,6 +2841,103 @@ PY24E
 assert_exit "інваріант 24: порожні рядки посеред flow-списку не рвуть пару -u PYTHONNOUSERSITE → 0" 0 "$mut"
 cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
 
+# Мутації 26 (egress) — змінений скрипт egress оновлює набір одразу (V26g після #399, 21.12).
+M26F="$mut/infra/ansible/roles/a8/tasks/main.yml"
+mut26() { # mut26 <назва> <було> <стало> <очікуване порушення>
+  python3 - "$M26F" "$2" "$3" <<'PY26'
+import sys
+p, a, b = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+assert s.count(a) == 1, "фікстура застаріла: " + a[:60]
+open(p, "w", encoding="utf-8").write(s.replace(a, b))
+PY26
+  assert_exit "мутація 26 (egress): $1 → 1" 1 "$mut" "$4"
+  cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+}
+mut26 "встановлення скрипта без register" "  register: a8_egress_refresh_script
+" "" "a8-egress-refresh.sh.j2 без register"
+mut26 "запускається таймер, а не сервіс оновлення" "    name: a8-egress-refresh.service
+    state: restarted
+" "    name: a8-egress-refresh.timer
+    state: restarted
+" "немає задачі, що запускає a8-egress-refresh.service"
+mut26 "умова запуску не про змінений скрипт" "    - a8_egress_refresh_script is changed
+" "    - a8_egress_enabled | bool
+" "немає задачі, що запускає a8-egress-refresh.service"
+mut26 "запуск лише enabled, без restarted" "    name: a8-egress-refresh.service
+    state: restarted
+" "    name: a8-egress-refresh.service
+    enabled: true
+" "немає задачі, що запускає a8-egress-refresh.service"
+# mut26m <назва> <очікуваний exit> <очікуване порушення або ""> <було> <стало> [<було> <стало> …]
+mut26m() {
+  local name="$1" want="$2" msg="$3"; shift 3
+  python3 - "$M26F" "$@" <<'PY26M'
+import sys
+p, pairs = sys.argv[1], sys.argv[2:]
+s = open(p, encoding="utf-8").read()
+it = iter(pairs)
+for a, b in zip(it, it):
+    assert s.count(a) == 1, "фікстура застаріла: " + a[:60]
+    s = s.replace(a, b)
+open(p, "w", encoding="utf-8").write(s)
+PY26M
+  assert_exit "мутація 26 (egress): $name → $want" "$want" "$mut" "$msg"
+  cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+}
+# Neon №3: юніт сервісу лише в назві задачі, а модуль запускає таймер.
+mut26m "сервіс лише в назві задачі, модуль — таймер" 1 "немає задачі, що запускає a8-egress-refresh.service" \
+  "- name: Refresh the egress set now when its script changed
+" "- name: Refresh via a8-egress-refresh.service timer
+" "    name: a8-egress-refresh.service
+    state: restarted
+" "    name: a8-egress-refresh.timer
+    state: restarted
+"
+# Neon №4: лапки навколо значень — не вимикають інваріант і не дають хибного падіння.
+mut26m "лапки в src/name/state — чиста роль" 0 "" \
+  "    src: a8-egress-refresh.sh.j2
+" "    src: 'a8-egress-refresh.sh.j2'
+" "    name: a8-egress-refresh.service
+    state: restarted
+" "    name: \"a8-egress-refresh.service\"
+    state: 'restarted'
+" "    src: a8-egress-rules.sh.j2
+" "    src: 'a8-egress-rules.sh.j2'
+"
+# Порядок: оновлення набору знову до встановлення a8-egress-rules (рецензія Hydrogen, #400).
+python3 - "$M26F" <<'PY26O'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+r = "- name: Install egress enforcement script\n"
+f = "- name: Refresh the egress set now when its script changed\n"
+a = "- name: Apply egress enforcement rules\n"
+assert s.count(r) == 1 and s.count(f) == 1 and s.count(a) == 1, "фікстура застаріла: задачі egress виглядають інакше"
+i, j, k = s.index(r), s.index(f), s.index(a)
+assert i < j < k, "фікстура застаріла: порядок задач egress інший"
+open(p, "w", encoding="utf-8").write(s[:i] + s[j:k] + s[i:j] + s[k:])
+PY26O
+assert_exit "мутація 26 (egress): оновлення набору до встановлення a8-egress-rules → 1" 1 "$mut" "запускається до встановлення a8-egress-rules"
+cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+# Те саме з одинарними лапками в src: правил — порядок однаково перевіряється (Neon №4).
+python3 - "$M26F" <<'PY26Q'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+r = "- name: Install egress enforcement script\n"
+f = "- name: Refresh the egress set now when its script changed\n"
+a = "- name: Apply egress enforcement rules\n"
+q = "    src: a8-egress-rules.sh.j2\n"
+assert s.count(q) == 1, "фікстура застаріла: src правил виглядає інакше"
+s = s.replace(q, "    src: 'a8-egress-rules.sh.j2'\n")
+i, j, k = s.index(r), s.index(f), s.index(a)
+open(p, "w", encoding="utf-8").write(s[:i] + s[j:k] + s[i:j] + s[k:])
+PY26Q
+assert_exit "мутація 26 (egress): порядок хибний, src правил в одинарних лапках → 1" 1 "$mut" "запускається до встановлення a8-egress-rules"
+cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+assert_exit "інваріант 26 (egress): після мутацій роль знову чиста → 0" 0 "$mut"
+
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"
 else
