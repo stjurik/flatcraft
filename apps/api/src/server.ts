@@ -40,6 +40,8 @@ export interface CreateServerOptions {
   readonly dbUrl?: string;
   /** Override job-store (тестам зручно інжектити власний). */
   readonly jobStore?: JobStore;
+  /** Override таймауту cad-worker для тестів. */
+  readonly cadTimeoutMs?: number;
   /** Override телеметрії (unit-тести: NOOP/recording; дефолт — drizzle через app.db). */
   readonly telemetry?: Telemetry;
   /**
@@ -86,6 +88,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<F
   await app.register(
     buildExportRoutes({
       ...(options.jobStore ? { store: options.jobStore } : {}),
+      ...(options.cadTimeoutMs ? { cadTimeoutMs: options.cadTimeoutMs } : {}),
       ...(options.telemetry ? { telemetry: options.telemetry } : {}),
       ...(options.materialDensity ? { materialDensity: options.materialDensity } : {}),
     }),

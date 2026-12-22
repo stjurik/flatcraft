@@ -247,17 +247,17 @@ bend-матриця, снапшоти) діють **завжди** — вклю�
   │
   └─→ Fastify API (Node.js, TypeScript)
          ├─ PostgreSQL (Drizzle ORM)
-         ├─ Redis (cache + BullMQ queue)
+         ├─ Redis (розгорнуто, експорт його поки не використовує)
          ├─ Cloudflare R2 (S3-compatible: DXF/PDF/STEP, thumbnails)
          └─→ CAD Worker (Python, FastAPI + CadQuery)
                 ├─ heavy: розгортка з k-фактором, експорт DXF/PDF/STEP
                 ├─ збереження артефактів у R2
-                └─ повертає presigned URL → BullMQ → Fastify → клієнт
+                └─ повертає presigned URL → Fastify → клієнт (SSE)
 ```
 
 **Чому два мови (TS + Python):** OpenCascade.js надійний для preview, але важкі операції (точна розгортка, PDF з ізометрією, валідація колізій) на CadQuery (Python) — швидше, стабільніше, краще задокументовано.
 
-**Як спілкуються:** Fastify ставить задачу в BullMQ, окремий Python-worker слухає Redis, виконує, кладе результат у R2, оновлює запис у Postgres. Frontend опитує статус через WebSocket (Server-Sent Events).
+**Як спілкуються:** `POST /exports` перевіряє параметри, створює job у пам'яті процесу Fastify (`apps/api/src/lib/job-store.ts`) і одразу повертає 202. У фоні Fastify викликає Python-worker напряму по HTTP (`POST /export`); worker кладе файли в R2 і повертає presigned URL. Телеметрію в Postgres пише Fastify. Frontend отримує статус через Server-Sent Events. Перезапуск API губить активні jobs. Черга BullMQ + Redis — запланована, НЕ побудована.
 
 ## 4. Структура монорепо
 
@@ -447,7 +447,7 @@ deny-правила перенесені в git (`.claude/settings.autonomous.js
 - **Парольний хеш** — Argon2id (через `@node-rs/argon2`).
 - **Сесія** — JWT short-lived (15 хв) + refresh у HttpOnly Secure SameSite=Lax cookie.
 - **CSRF** — double-submit cookie + same-site cookies.
-- **Rate-limit** — глобальний 100 req/min/IP, на експорт — 5/хв/user.
+- **Rate-limit** — точковий, за IP (ADR-020): експорт — 30/год, тимчасовий бан після 50 запитів понад ліміт; відгук — 20/год. Глобального ліміту немає навмисно: SSR ходить до API з однієї адреси.
 - **Валідація вхідних даних** — лише Zod, ніяких ручних `if (!body.foo) throw`.
 - **Секрети** — тільки через `.env` (не в коді), у dev — `.env.example` з плейсхолдерами.
 - **Sentry без PII** — `beforeSend` фільтрує email/ip.
@@ -538,7 +538,7 @@ deny-правила перенесені в git (`.claude/settings.autonomous.js
 - Бібліотека LLM-промптів і маршрутизація по моделях: `docs/15_LLM_PROMPTS.md`
 - Автономні запуски (headless, guard-правила): `docs/16_AUTONOMOUS_RUNS.md`
 - AI bugfix flow (issue → тріаж → фікс → мультиагентне рев'ю): `docs/17_AI_BUGFIX_FLOW.md` (ADR-035)
-- Специфікація нової Деталі (вхід для new-part-run): `docs/18_NEW_PART_SPEC.md` (ADR-033)
+- Специфікація нової Деталі: `docs/18_NEW_PART_SPEC.md` (ADR-033); промпт `new-part-run`, для якого вона є входом, ще не написано
 - **A8 preflight — мануальний чеклист автономного середовища: `docs/19_A8_PREFLIGHT.md`** (рішення Q1–Q13 у §0.2)
 - **Автономне середовище — ADR-038** (repo private), **ADR-039** (контракт середовища на A8), **ADR-040** (auto-merge оборотного класу), **ADR-041** (критерії переїзду prod, Proposed), **ADR-042** (пульт розробки, лише читання) — усі в `docs/03_DECISIONS.md`
 - **Промпти середовища:** `docs/promts/master-inspection-contract.md` (Master Run 14), `docs/promts/master-a8-transition.md` (розгортання: контейнер, демон, прев'ю), `docs/promts/a8-stage-0-login.md` (логіни на A8), `docs/promts/agy-d4-headless.md` (зонд Gemini); результат інспекції — `docs/promts/inputs/inspection-2026-08.md`, протоколи вимірів — `docs/promts/inputs/stage-1-step-0-measurements.md` і `measurement-6-git-in-container.md`

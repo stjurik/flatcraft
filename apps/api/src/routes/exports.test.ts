@@ -844,6 +844,16 @@ describe("POST /exports — async flow", () => {
         "cad_completed",
         "export_completed",
       ]);
+      // Повний знімок експорту: без матеріалу й товщини відгук із цеху не можна
+      // пов'язати з кресленням, а export_id з'єднує подію з рядком exports.
+      expect(rec.events[0]).toMatchObject({
+        params: {
+          ...VALID_REQUEST.parameters,
+          export_id: create.json<{ id: string }>().id,
+          material_code: VALID_REQUEST.material_code,
+          thickness_mm: VALID_REQUEST.thickness_mm,
+        },
+      });
       // persist: один insert (queued) + одне completion (done).
       expect(rec.inserts).toHaveLength(1);
       expect(rec.inserts[0]).toMatchObject({ templateSlug: "l_bracket", formats: ["dxf", "pdf"] });
@@ -889,7 +899,11 @@ describe("POST /exports — async flow", () => {
       });
       expect(res.statusCode).toBe(422);
       expect(rec.events.map((e) => e.event_type)).toEqual(["validation_rejected"]);
-      expect(rec.events[0]).toMatchObject({ error_code: "RADIUS_NOT_ALLOWED" });
+      expect(rec.events[0]).toMatchObject({
+        error_code: "RADIUS_NOT_ALLOWED",
+        // Радіус недопустимий саме для цієї пари матеріал/товщина.
+        params: { material_code: "cold_rolled_steel", thickness_mm: 5 },
+      });
       expect(rec.inserts).toHaveLength(0);
       expect(fetchSpy).not.toHaveBeenCalled();
 
@@ -915,6 +929,43 @@ describe("POST /exports — async flow", () => {
       expect(types).toEqual(["export_requested", "cad_started", "export_failed"]);
       const failed = rec.events.find((e) => e.event_type === "export_failed");
       expect(failed).toMatchObject({ error_code: "CAD_WORKER_500" });
+      expect(rec.completions.at(-1)?.patch.status).toBe("failed");
+
+      await app2.close();
+    });
+
+    it("cad-worker мовчить → job failed за таймаутом, а не «running» назавжди", async () => {
+      const rec = recordingTelemetry();
+      const app2 = await createServer({
+        logger: false,
+        dbUrl: DUMMY_DB_URL,
+        jobStore: new JobStore({ retentionMs: 60_000 }),
+        telemetry: rec.telemetry,
+        materialDensity: stubMaterialDensity,
+        cadTimeoutMs: 20,
+      });
+      // Як справжній fetch: відповіді немає, доки не спрацює signal.
+      fetchSpy.mockImplementation(
+        (_url: unknown, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      );
+
+      const create = await app2.inject({ method: "POST", url: "/exports", payload: VALID_REQUEST });
+      expect(create.statusCode).toBe(202);
+      const { id } = create.json<{ id: string }>();
+      await vi.waitFor(async () => {
+        const job = await app2.inject({ method: "GET", url: `/exports/${id}` });
+        expect(job.json()).toMatchObject({ status: "failed" });
+        // Без технічного тексту: сайт показує власне повідомлення мовою сторінки.
+        expect(job.json()).not.toHaveProperty("error");
+      });
+
+      expect(rec.events.at(-1)).toMatchObject({
+        event_type: "export_failed",
+        error_code: "CAD_TIMEOUT",
+      });
       expect(rec.completions.at(-1)?.patch.status).toBe("failed");
 
       await app2.close();
@@ -1214,6 +1265,15 @@ describe("POST /exports — async flow", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(rec.inserts).toHaveLength(0);
       expect(rec.events.some((e) => e.event_type === "export_requested")).toBe(false);
+      expect(rec.events).toHaveLength(1);
+      expect(rec.events[0]).toMatchObject({
+        event_type: "validation_rejected",
+        error_code: "MATERIAL_NOT_FOUND",
+        params: {
+          material_code: VALID_REQUEST.material_code,
+          thickness_mm: VALID_REQUEST.thickness_mm,
+        },
+      });
       expect((store3 as unknown as { jobs: Map<string, unknown> }).jobs.size).toBe(before);
 
       await app3.close();
