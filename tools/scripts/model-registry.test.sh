@@ -6,7 +6,8 @@
 # orchestrator-autonomy.md §3.1. Дві копії без перевірки розійдуться: 01.12 Flash і Argon
 # зникли з agy, і заміну вписували в кілька місць руками. Тому тут:
 #   1. кожна модель журналу agy є в реєстрі рівно раз — нова модель робить CI червоним,
-#      доки її не впишуть;
+#      доки її не впишуть. «невідомо → X» — та сама X (непідтверджений виклик, його
+#      рахує agy-stats-summary.sh), а мітка моделі на іспиті може випередити журнал;
 #   2. моделі з таблиці §3.1 (id і мітка лога) = моделі Gemini з чинною роллю в реєстрі;
 #   3. дати іспиту «з нуля» = MODEL_WINDOW_STARTS у agy-stats-summary.sh;
 #   4. посилання всередині реєстру цілі, модель без ролі не чинна, а модель, якій роль
@@ -45,7 +46,12 @@ journal_rows "$ROOT/docs/promts/inputs/agy-stats.md" unordered >"$T/rows" || {
   echo "✗ журнал agy не прочитано"
   exit 2
 }
-awk -F'|' '{ gsub(/^[ \t]+|[ \t]+$/, "", $4); print $4 }' "$T/rows" | sort -u >"$T/journal-models"
+# journal_models <рядки> — моделі журналу без префікса «невідомо →».
+journal_models() {
+  awk -F'|' '{ gsub(/^[ \t]+|[ \t]+$/, "", $4); print $4 }' "$1" |
+    sed -E 's/^(Н|н)евідомо[[:space:]]*→[[:space:]]*//' | sort -u
+}
+journal_models "$T/rows" >"$T/journal-models"
 [[ -s "$T/journal-models" ]] || {
   echo "✗ у журналі agy немає жодної моделі"
   exit 2
@@ -114,7 +120,8 @@ problems() {
 
   jq -r '.models[].journal[]' "$r" 2>/dev/null | sort -u >"$T/reg-journal"
   comm -23 "$T/journal-models" "$T/reg-journal" | sed 's/^/модель журналу agy поза реєстром: /'
-  comm -13 "$T/journal-models" "$T/reg-journal" | sed 's/^/мітка реєстру, якої в журналі немає: /'
+  jq -r '.models[] | select(.status != "exam") | .journal[]' "$r" 2>/dev/null | sort -u >"$T/reg-expected"
+  comm -13 "$T/journal-models" "$T/reg-expected" | sed 's/^/мітка реєстру, якої в журналі немає: /'
 
   jq -r '. as $r | .models[] | select(.family == "gemini" and .status == "active") | "\(.agy_id)\t\(.journal[0])"' \
     "$r" 2>/dev/null | sort -u >"$T/reg-table"
@@ -132,6 +139,16 @@ if [[ -z "$out" ]]; then
 else
   bad "реєстр:"
   printf '    %s\n' "$out"
+fi
+
+# Непідтверджений виклик відомої моделі не робить чужий PR червоним, невідомої — робить.
+printf '| 2026-12-22 | x | %s | y |\n' "невідомо → Gemini 4 Neon (Medium)" "Невідомо→Gemini Helium (High)" \
+  "невідомо → Gemini 5 Нова (High)" >"$T/unk"
+got="$(journal_models "$T/unk" | comm -23 - "$T/reg-journal")"
+if [[ "$got" == "Gemini 5 Нова (High)" ]]; then
+  ok "«невідомо → X» звіряється як X"
+else
+  bad "«невідомо → X» — поза реєстром: ${got:-нічого}, очікував лише «Gemini 5 Нова (High)»"
 fi
 
 # ─── Мутанти реєстру: кожне правило вище мусить когось ловити ────────────────
@@ -162,7 +179,7 @@ mutate "знята модель лишилась у ролі" '(.assignments[] |
 mutate "чинна модель без ролі" '(.models[] | select(.id == "argon-high").status) = "active"' "argon-high чинна, а чинної ролі немає"
 mutate "іспит без призначення" 'del(.assignments[] | select(.model == "helium-high"))' "helium-high на іспиті"
 mutate "замінену модель повернуто першою" '(.history[] | select(.to == "hydrogen-high").from) = "hydrogen-high"' "замінено, а в ролі"
-mutate "історія з невідомою моделлю" '.history[0].from = "xx"' "історія 2026-09-23: моделі xx"
+mutate "історія з невідомою моделлю" '.history[0].from = "xx"' "історія 2026-09-24: моделі xx"
 
 ((fail)) && {
   echo "FAIL"

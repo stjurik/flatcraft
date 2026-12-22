@@ -8,9 +8,9 @@
 # виміряно (agy немає, іспит не порахувався), те розділ називає і зеленим не стає.
 # Віджет показує це словами, а не сирим JSON. Збирач підключено до пульта.
 #
-# ЧОГО НЕ ДОВОДИТЬ. Точного вигляду виводу `agy models`: дослівного зразка в git немає,
-# тож фікстура складена з відомих назв, а розбір шукає лише ідентифікатори
-# (gemini-…, claude-…, gpt-…). Не знайде жодного — розділ стане error, а не порожнім.
+# ЧОГО НЕ ДОВОДИТЬ. Що `agy models` не змінить вигляду: фікстура повторює вивід від
+# 22.12.2026 (рядок-заголовок, далі «ідентифікатор, табуляція, назва»). Не знайде збирач
+# жодного ідентифікатора — розділ стане error, а не порожнім.
 #
 # Правити цей файл виконавцю задачі заборонено (orchestrator-autonomy.md §8 п.1).
 #
@@ -91,18 +91,19 @@ cat <<'OUT'
 OUT
 SH
 SECRET="tok-$(printf 'x%.0s' {1..24})-не-публікувати"
-cat >"$T/models.txt" <<EOF
-Available models ($SECRET):
-  gemini-9-alpha-low       Gemini 9 Alpha (Low)
-* gemini-9-alpha-high      Gemini 9 Alpha (High)
-  gemini-9-beta-medium     Gemini 9 Beta (Medium)
-  gemini-gamma-xhigh       Gemini Gamma (XHigh)
-$(printf '\033[1mgemini-9-omega-medium\033[0m')    Gemini 9 Omega (Medium)
-  gemini-9-omega-high      Gemini 9 Omega (High)
-  gemini-9-omega-high      Gemini 9 Omega (High)
-  gemini-8-delta-low       Gemini 8 Delta (Low)
-  claude-zeta-7-1-thinking Claude Zeta 7.1 (Thinking)
-EOF
+{
+  printf '%s\n' "Fetching available models..." "$SECRET"
+  printf '%s\t%s\n' \
+    gemini-9-alpha-low "Gemini 9 Alpha (Low)" \
+    gemini-9-alpha-high "Gemini 9 Alpha (High)" \
+    gemini-9-beta-medium "Gemini 9 Beta (Medium)" \
+    gemini-gamma-xhigh "Gemini Gamma (XHigh)" \
+    gemini-9-omega-medium "Gemini 9 Omega (Medium)" \
+    gemini-9-omega-high "Gemini 9 Omega (High)" \
+    gemini-9-omega-high "Gemini 9 Omega (High)" \
+    gemini-8-delta-low "Gemini 8 Delta (Low)" \
+    claude-zeta-7-1-thinking "Claude Zeta 7.1 (Thinking)"
+} >"$T/models.txt"
 stub_agy() { # stub_agy <тіло>
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >"%s/agy-args"\n%s\n' "$T" "$1" >"$T/bin/agy"
   chmod +x "$T/bin/agy"
@@ -236,6 +237,44 @@ else
   bad "справжній реєстр — $(jq -c '[.data.roles[]?.id]' "$O" 2>/dev/null), очікував ${want:-файл docs/promts/model-registry.json}"
 fi
 
+# Мілкий клон (CI, dash-collect.test.sh сценарій 16): agy-stats-summary.sh там відмовляє,
+# бо порядок іспиту бере з історії git. Це «не виміряно», а не поломка.
+S="$T/shallow"
+O="$T/o9.json"
+if git clone -q --depth 1 -- "file://$ROOT" "$S" 2>/dev/null && [[ "$(git -C "$S" rev-parse --is-shallow-repository)" == true ]]; then
+  cp "$SCRIPT" "$S/tools/scripts/dash-roles.sh"
+  cp "$ROOT/docs/promts/model-registry.json" "$S/docs/promts/model-registry.json"
+  env PATH="$T/bin:$PATH" timeout 60 bash "$S/tools/scripts/dash-roles.sh" --now "$NOW" >"$O" 2>"$O.err"
+  got="$(jq -c '[.status, .data.agy, ([.data.roles[].id] == $want), ([.data.roles[].models[].exam] | unique)]' --argjson want "${want:-null}" "$O" 2>/dev/null)"
+  if valid "$O" && [[ "$got" == '["not_measured","ok",true,[null]]' ]]; then
+    ok "мілкий клон без DASH_ROLES_SUMMARY — not_measured, ролі є, іспиту немає"
+  else
+    bad "мілкий клон без DASH_ROLES_SUMMARY — ${got:-нічого}, очікував not_measured, усі ролі, exam null"
+  fi
+else
+  echo "✗ не вдалося підготувати мілкий клон"
+  exit 2
+fi
+
+# agy-stats-summary.sh без аргументу бере журнал репо з ПОТОЧНОЇ теки. Пульт збирають і з
+# іншої теки (розклад), тож збирач мусить назвати своє репо: перейти туди або дати шлях.
+R="$T/mini"
+O="$T/o10.json"
+mkdir -p "$R/tools/scripts" "$R/tools/dashboard" "$R/docs/promts/inputs" && git -c init.defaultBranch=main init -q "$R" || exit 2
+cp "$SCRIPT" "$R/tools/scripts/dash-roles.sh"
+cp "$SCHEMA_SH" "$R/tools/scripts/"
+cp "$ROOT/tools/dashboard/snapshot.schema.json" "$R/tools/dashboard/"
+cp "$T/registry.json" "$R/docs/promts/model-registry.json"
+cat >"$R/tools/scripts/agy-stats-summary.sh" <<SH
+#!/usr/bin/env bash
+f="\${1:-\$(git rev-parse --show-toplevel)/docs/promts/inputs/agy-stats.md}"
+[[ "\$(cd "\$(dirname "\$f")" && pwd -P)" == "$(cd "$R/docs/promts/inputs" && pwd -P)" ]] || exit 2
+exec bash "$T/summary.sh"
+SH
+(cd / && env PATH="$T/bin:$PATH" timeout 60 bash "$R/tools/scripts/dash-roles.sh" --now "$NOW" >"$O" 2>"$O.err")
+is "запуск із чужої теки — іспит рахується за журналом свого репо" "$O" \
+  '[.status, .data.roles[0].models[0].exam.calls]' '["ok",55]'
+
 # ─── 4. Віджет і підключення ────────────────────────────────────────────────
 widget() { # widget <файл-обгортки> → HTML розділу
   node -e '
@@ -247,6 +286,7 @@ widget() { # widget <файл-обгортки> → HTML розділу
 H="$(widget "$T/o1.json")"
 miss=""
 for s in "Рецензент &lt;b&gt;PR&lt;/b&gt;" "Ведучий" "Модель А" "Модель Б" "Модель В" "Модель Г" "agy «Gemini»" "Підписка" \
+  "diff" "вердикт" "правки" "план" "задачі" "А не відповіла" "стара" "gemini-8-delta" \
   "поза іспитом: 45" "запис #31" "2026-12-02" "gemini-9-omega" "claude-zeta-7-1" "Без ролі" "merge" "зникла"; do
   grep -qF -- "$s" <<<"$H" || miss+=" «$s»"
 done

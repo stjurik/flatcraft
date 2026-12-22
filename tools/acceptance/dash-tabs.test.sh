@@ -169,6 +169,8 @@ check("знімка немає (null) — вкладки й розділи на 
     (/\bst-good\b/.test(html) ? "є зелена позначка" : "")
   );
 });
+check("номер розділу (ord) видно", () =>
+  /class="ord">7</.test(draw([{ key: "alpha", title: "А", tab: "state", ord: 7 }], snap(env("alpha")))) ? "" : "немає номера 7");
 check("назва розділу екранується", () => {
   const html = draw([{ key: "alpha", title: "<img src=x>", tab: "state" }], snap(env("alpha"), env("zz", { title: "<b>я</b>" })));
   return html.includes("<img src=x>") || html.includes("<b>я</b>") ? "сирий HTML у сторінці" : "";
