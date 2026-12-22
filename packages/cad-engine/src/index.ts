@@ -32,6 +32,7 @@ export {
   validateExportPerforation,
   validateExportProfile,
   validateExportSheet,
+  validateFurnitureLeg,
   validateHoles,
   validatePerforation,
   validateProfile,
