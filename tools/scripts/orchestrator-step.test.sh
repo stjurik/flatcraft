@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# orchestrator-step.test.sh — доказ кроку оркестратора без A8, GitHub і моделі.
+#
+# СПРАВЖНЄ: сам крок, a8-tick-logic.sh, git (bare-репозиторій як origin), flock.
+# ПІДМІНЕНО: двері в libexec (записують свій виклик і віддають заготовлені дані) і
+# ізольований agy — кладе в outbox план поточного кола. Ізоляцію доводить orch-agy-jail.test.sh.
+# Наприкінці — мутації: ламаємо крок по одному місцю, набір мусить почервоніти.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SRC="${STEP_UNDER_TEST:-$HERE/orchestrator-step.sh}"
+fail=0
+ok() { [[ -n "${QUIET:-}" ]] || echo "✓ $1"; }
+bad() { echo "✗ $1"; fail=1; }
+check() { # check <назва> <команда…>
+  local n="$1"
+  shift
+  if "$@" >/dev/null 2>&1; then ok "$n"; else bad "$n"; fi
+}
+no() { ! "$@"; }
+
+setup() {
+  R="$(mktemp -d /tmp/orch-step.XXXXXX)"
+  H="$R/home" L="$R/libexec" D="$R/data"
+  mkdir -p "$H/state" "$H/outbox" "$H/.gemini" "$L" "$D"
+  cp "$SRC" "$R/step.sh"
+  chmod +x "$R/step.sh"
+  printf 'model=gemini-test\ntimeout_s=60\nquota_cooldown_s=900\n' >"$R/conf"
+  git init -q --bare -b main "$R/origin.git"
+  git clone -q "$R/origin.git" "$R/seed" 2>/dev/null
+  mkdir -p "$R/seed/docs/promts"
+  echo "промпт" >"$R/seed/docs/promts/orchestrator-step.md"
+  git -C "$R/seed" add -A
+  git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm init
+  git -C "$R/seed" push -q origin main 2>/dev/null
+  git clone -q "$R/origin.git" "$H/hart"
+
+  echo '{"stop":false,"sprint":72,"heartbeat":null}' >"$D/state"
+  echo '[{"number":72,"title":"спринт","labels":["спринт"],"updated_at":"a"},{"number":80,"title":"q","labels":["чекає-yurii"],"updated_at":"b"}]' >"$D/inbox-list"
+  echo '[{"number":5,"title":"p","updated_at":"c"}]' >"$D/pr-list"
+  echo '{"body":"план","comments":[{"body":"один"}]}' >"$D/issue-72"
+  echo '{"body":"питання","comments":[]}' >"$D/issue-80"
+  echo '{"number":5,"head":"abc"}' >"$D/pr-5"
+  # Двері-заглушки: журнал викликів, заготовлені відповіді, код — з файла rc-<дієслово>.
+  cat >"$L/orch-gh.sh" <<S
+#!/bin/bash
+echo "\$(basename "\$0") \$*" >>"$R/calls"
+env | cut -d= -f1 | sort | tr '\n' ' ' >"$R/door-env"
+[[ -f "$D/rc-\$1" ]] && exit "\$(cat "$D/rc-\$1")"
+case "\$1" in
+  state) cat "$D/state" ;;
+  status) echo "== час \$(date +%N)"; echo "черга: planned=0" ;;
+  heartbeat) cp "\$2" "$R/heartbeat" ;;
+  issue) cat "$D/issue-\$3" ;;
+  pr) cat "$D/pr-\$2" ;;
+  *) cat "$D/\$1" 2>/dev/null; exit 0 ;;
+esac
+S
+  chmod +x "$L/orch-gh.sh"
+  cp "$L/orch-gh.sh" "$L/orch-step-gh.sh"
+  cp "$L/orch-gh.sh" "$L/orch-queue.sh"
+  printf '#!/bin/bash\ncat "$HOME/outbox/$1"\n' >"$L/orch-outbox-read.py"
+  # agy-заглушка: коло N бере план $D/plan-N; код — $D/agy-rc; вивід — $D/agy-out.
+  cat >"$L/orch-agy-jail.sh" <<S
+#!/bin/bash
+n=\$((\$(cat "$R/agy-n" 2>/dev/null || echo 0) + 1)); echo "\$n" >"$R/agy-n"
+printf '%s\n' "\$1" "\$2" "\$3" >"$R/agy-args"
+cp -r "$H/input" "$R/input-\$n"
+[[ -e "$H/outbox/actions" ]] && echo yes >"$R/stale-plan"
+[[ -f "$D/plan-\$n" ]] && cp "$D/plan-\$n" "$H/outbox/actions"
+cp "$D/agy-out" "\$4/agy.out" 2>/dev/null || : >"\$4/agy.out"
+: >"\$4/agy.log"
+{ : >&9; } 2>/dev/null && echo leaked >"$R/fd9"
+exit "\$(cat "$D/agy-rc" 2>/dev/null || echo 0)"
+S
+  chmod +x "$L"/*
+}
+step() {
+  ORCH_HOME="$H" ORCH_LIBEXEC="$L" ORCH_LOGIC="$HERE/a8-tick-logic.sh" ORCH_CONF="$R/conf" FROM_OUTSIDE=x \
+    "$R/step.sh" "$@" >"$R/out" 2>&1
+}
+runs() { cat "$R/agy-n" 2>/dev/null || echo 0; }
+hb() { grep -qx "$1" "$R/heartbeat"; }
+called() { grep -qxF -- "$1" "$R/calls"; }
+says() { grep -qF -- "$1" "$R/out"; }
+done_() { rm -rf -- "$R"; }
+
+# 1. Звичайний крок
+setup
+printf '# коментар\norch-gh.sh comment hart-inbox 72 report.md\n' >"$D/plan-1"
+echo v2 >"$R/seed/new" && git -C "$R/seed" add -A && git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm two && git -C "$R/seed" push -q origin main 2>/dev/null
+step; rc=$?
+check "1: крок пройшов" test "$rc" = 0
+check "1: клон на свіжому origin/main" test -f "$H/hart/new"
+check "1: дію виконано дверима" called "orch-gh.sh comment hart-inbox 72 report.md"
+check "1: одне коло — план без читань" test "$(runs)" = 1
+check "1: серцебиття host A8" hb "host: A8"
+check "1: серцебиття ok" hb "result: ok"
+check "1: ok_at — справжній час" grep -qE '^ok_at: 20[0-9T:-]+Z$' "$R/heartbeat"
+check "1: модель отримала дані" test -s "$R/input-1/pr-5.json" -a -s "$R/input-1/inbox-80.json" -a -s "$R/input-1/sprint.json"
+check "1: модель і тайм-аут — з налаштувань" test "$(head -2 "$R/agy-args" | paste -sd' ')" = "gemini-test 60"
+check "1: двері — з чистим середовищем" no grep -q 'FROM_OUTSIDE\|ORCH_' "$R/door-env"
+check "1: lock не успадковано" no test -e "$R/fd9"
+# 2. Без змін — модель не кличемо; зміна — кличемо
+step; rc=$?
+check "2: без змін — модель не викликано" test "$rc/$(runs)" = 0/1
+check "2: серцебиття все одно ok" hb "result: ok"
+echo '{"body":"план","comments":[{"body":"один"},{"body":"## Серцебиття оркестратора"}]}' >"$D/issue-72"
+step
+check "2: власне серцебиття — не зміна" test "$(runs)" = 1
+echo '{"number":5,"head":"def"}' >"$D/pr-5"
+step
+check "2: нова голова PR — модель викликано" test "$(runs)" = 2
+check "2: план минулого кроку не перечитано" no test -e "$R/stale-plan"
+done_
+setup
+echo нічого >"$D/plan-1"; echo нічого >"$D/plan-2"
+step
+sed -i 's/ .*/ 1000/' "$H/state/seen"
+step
+check "2: раз на 6 год — модель і без змін" test "$(runs)" = 2
+done_
+
+# 3. STOP, пауза, спринт, T470
+setup; touch "$H/STOP"; step; rc=$?
+check "3: ~/STOP — нічого не викликано" test "$rc" = 0 -a ! -e "$R/calls" -a "$(runs)" = 0
+done_
+setup; ln -s /немає "$H/STOP"; step
+check "3: STOP-симлінк у нікуди — теж STOP" test "$(runs)" = 0 -a ! -e "$R/calls"
+done_
+setup; echo '{"stop":true,"sprint":72,"heartbeat":null}' >"$D/state"; step
+check "3: мітка STOP — кроку немає" test "$(runs)" = 0 -a ! -e "$R/heartbeat"
+done_
+setup; echo $(($(date +%s) + 500)) >"$H/state/quota-until"; step
+check "3: пауза квоти — кроку немає" test "$(runs)" = 0 -a ! -e "$R/calls"
+done_
+setup; echo '{"stop":false,"sprint":null,"heartbeat":null}' >"$D/state"; step
+check "3: немає спринту — пропуск" test "$(runs)" = 0
+done_
+for age in 600:0 7200:1; do
+  setup; echo нічого >"$D/plan-1"
+  printf '{"stop":false,"sprint":72,"heartbeat":{"host":"T470","at":"%s","ok_at":null}}' "$(date -u -d "-${age%:*} sec" +%FT%TZ)" >"$D/state"
+  step
+  check "3: серцебиття T470 віком ${age%:*} с → кіл ${age#*:}" test "$(runs)" = "${age#*:}"
+  done_
+done
+setup; echo нічого >"$D/plan-1"
+printf '{"stop":false,"sprint":72,"heartbeat":{"host":"A8","at":"%s","ok_at":null}}' "$(date -u +%FT%TZ)" >"$D/state"
+step
+check "3: власне свіже серцебиття не заважає" test "$(runs)" = 1
+done_
+setup; echo 1 >"$D/rc-state"; step; rc=$?
+check "3: стан не прочитано — кроку немає, код 1" test "$rc/$(runs)" = 1/0
+done_
+setup
+exec 8>"$H/state/step.lock"; flock 8; step; rc=$?; exec 8>&-
+check "3: зайнятий lock — вихід до будь-якого виклику" test "$rc" = 0 -a ! -e "$R/calls"
+done_
+setup; rm -rf "$R/origin.git"; step; rc=$?
+check "3: клон не оновлено — кроку немає" test "$rc/$(runs)" = 1/0
+done_
+setup; echo 1 >"$D/rc-pr-list"; step; rc=$?
+check "3: GitHub не відповів — кроку немає" test "$rc/$(runs)" = 1/0
+done_
+setup; echo нічого >"$D/plan-1"; echo 1 >"$D/rc-status"; step
+check "3: черга не відповіла — крок іде, модель це бачить" grep -q ПОМИЛКА "$R/input-1/queue.txt"
+done_
+
+# 4. План: межі
+setup
+cat >"$D/plan-1" <<'P'
+orch-gh.sh comment hart-inbox 72 $(touch${IFS}pwned)
+orch-gh.sh merge 5
+orch-step-gh.sh heartbeat x
+/usr/bin/id x
+orch-gh.sh comment hart-inbox 72 a.md; id
+orch-queue.sh enqueue a.json
+orch-queue.sh enqueue b.json
+orch-queue.sh pause
+P
+step
+check "4: \$(…) дійшло дверям буквально, не виконано" called 'orch-gh.sh comment hart-inbox 72 $(touch${IFS}pwned)'
+check "4: merge — відмова" no grep -q 'merge' "$R/calls"
+check "4: двері кроку й чужа програма — відмова" test "$(grep -c '^orch-step-gh.sh heartbeat' "$R/calls")" = 1
+check "4: друга задача за крок — відмова" test "$(grep -c enqueue "$R/calls")" = 1
+check "4: дієслово pause черги — відмова" no grep -q pause "$R/calls"
+check "4: відмови записано для наступного кроку" test "$(grep -c ВІДХИЛЕНО "$H/state/last-results.txt")" = 5
+done_
+setup
+for i in $(seq 20); do echo "orch-gh.sh ready $i"; done >"$D/plan-1"
+step
+check "4: понад 15 дій — решту відкинуто" test "$(grep -c ' ready ' "$R/calls")" = 15
+done_
+# 5. Кола
+setup
+echo 'orch-gh.sh issue hart-inbox 72' >"$D/plan-1"
+echo 'orch-gh.sh ready 5' >"$D/plan-2"
+step
+check "5: читання відкриває друге коло" test "$(runs)" = 2
+check "5: прочитане — у ~/input другого кола" grep -q план "$R/input-2/r1-1.txt"
+done_
+setup
+for i in 1 2 3 4 5; do echo 'orch-gh.sh pr-list' >"$D/plan-$i"; done
+step
+check "5: кіл не більше трьох" test "$(runs)" = 3
+done_
+
+# 6. Невдалі кроки: ok_at стоїть, стан «без змін» не записано
+for c in "0:no_plan:" "1:failed:" "124:timeout:" "1:quota:RESOURCE_EXHAUSTED (code 429)"; do
+  IFS=: read -r arc want text <<<"$c"
+  setup
+  echo 2026-01-01T00:00:00Z >"$H/state/ok-at"
+  echo "$arc" >"$D/agy-rc"; echo "$text" >"$D/agy-out"
+  step
+  check "6: $want — у серцебитті" hb "result: $want"
+  check "6: $want — ok_at старий" hb "ok_at: 2026-01-01T00:00:00Z"
+  check "6: $want — наступний крок спробує знову" no test -e "$H/state/seen"
+  [[ "$want" == quota ]] && check "6: quota — пауза записана" test "$(cat "$H/state/quota-until")" -gt "$(date +%s)"
+  [[ "$want" != quota ]] && check "6: $want — без паузи" no test -e "$H/state/quota-until"
+  done_
+done
+setup; echo 'orch-gh.sh ready 5' >"$D/plan-1"; echo 1 >"$D/agy-rc"; step
+check "6: agy впав — його план не виконано" no grep -q ready "$R/calls"
+done_
+setup; echo нічого >"$D/plan-1"; echo 1 >"$D/rc-heartbeat"; step; rc=$?
+check "6: серцебиття не записано — код 1" test "$rc" = 1
+done_
+
+# 7. dry-run і виклик
+setup; echo 3 >"$D/rc-state"; step --dry-run; rc=$?
+check "7: dry-run без ключа й логіну — 0, «пропущено», без моделі й запису" test "$rc/$(runs)" = 0/0 -a ! -e "$R/heartbeat"
+check "7: dry-run каже, чого бракує" test "$(grep -c пропущено "$R/out")" = 2
+check "7: dry-run OK" says "dry-run: OK"
+check "7: крок без ключа App — помилка" no step
+step --probe x; rc=$?
+check "7: невідомий аргумент — 126" test "$rc" = 126
+done_
+setup; echo 'model=x y' >"$R/conf"; step; rc=$?
+check "7: зіпсовані налаштування — кроку немає" test "$rc/$(runs)" = 1/0
+done_
+
+# ─── Мутації ────────────────────────────────────────────────────────────────
+mutant() { # mutant <назва> <було> <стало>
+  local m
+  m="$(mktemp -d /tmp/orch-step-mut.XXXXXX)"
+  python3 - "$SRC" "$m/orchestrator-step.sh" "$2" "$3" <<'P' || { bad "мутація «$1»: рядка немає"; return; }
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+if s.count(sys.argv[3]) != 1:
+    sys.exit(1)
+open(sys.argv[2], "w", encoding="utf-8").write(s.replace(sys.argv[3], sys.argv[4]))
+P
+  if QUIET=1 STEP_UNDER_TEST="$m/orchestrator-step.sh" bash "$0" >/dev/null 2>&1; then
+    echo "✗ мутація «$1» вижила"
+  else
+    echo "✓ мутація «$1» убита"
+  fi
+  rm -rf -- "$m"
+}
+if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
+  log="$(mktemp)"
+  {
+    mutant "без flock" 'flock -n 9 ||' 'true ||' &
+    mutant "без ~/STOP" '[[ -e "$STOP_FILE" || -L "$STOP_FILE" ]] &&' 'false &&' &
+    mutant "STOP-симлінк" '|| -L "$STOP_FILE" ]] &&' ']] &&' &
+    mutant "мітка STOP" '"$(jq -r .stop <<<"$state")" == false' '1 == 1' &
+    wait
+    mutant "T470 не рахується" '>= 3600' '>= 0' &
+    mutant "клон не оновлено — далі" '|| die "клон не оновлено' '|| say "клон не оновлено' &
+    mutant "ok_at після кожного кроку" '[[ "$class" == ok ]] && echo "$now"' 'echo "$now"' &
+    mutant "план після збою agy" '&& [[ "$rc" == 0 && -n "$plan" ]]' '&& [[ -n "$plan" ]]' &
+    wait
+    mutant "будь-яка програма" '^orch-(gh|queue)\.sh' '^[^ ]+' &
+    mutant "будь-яке дієслово" 'elif [[ "$WRITES" == *" $verb "* ]]' 'elif true' &
+    mutant "дві задачі за крок" '++enqueued > 1' '++enqueued > 9' &
+    mutant "без стелі дій" '++i > MAX_ACTIONS' '++i > 999' &
+    wait
+    mutant "без стелі кіл" 'round <= MAX_ROUNDS; round++' 'round <= 9; round++' &
+    mutant "серцебиття — зміна" '| startswith("## Серцебиття") | not' '| startswith("нема") | not' &
+    mutant "без змін — усе одно кличемо" 'if [[ "$print" == "$seen" ]]' 'if false' &
+    mutant "seen після збою" '[[ "$class" == ok ]] && echo "$print' 'echo "$print' &
+    wait
+    mutant "брудне середовище дверей" 'env -i PATH=' 'env PATH=' &
+    mutant "lock успадковано" '"$@" 9>&-; }' '"$@"; }' &
+    mutant "без паузи квоти" 'echo "$(($(date +%s) + COOLDOWN_S))"' 'true' &
+    mutant "GitHub мовчить — далі" '2>"$STATE/door.err" || die' '2>"$STATE/door.err" || say' &
+    wait
+  } >"$log" 2>&1
+  cat "$log"
+  grep -q '^✗' "$log" && fail=1
+  rm -f -- "$log"
+fi
+((fail)) && { echo "Є падіння."; exit 1; }
+[[ -n "${QUIET:-}" ]] || echo "Усі тести пройдено."

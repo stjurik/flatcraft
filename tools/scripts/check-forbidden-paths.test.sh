@@ -104,6 +104,7 @@ assert_exit "gh-app-token.sh (карбування токена App) → 1" 1 "t
 assert_exit "gh-app-token.test.sh (його оракул) → 1" 1 "tools/scripts/gh-app-token.test.sh"
 assert_exit "gh-app-token лише як частина назви (tools/scripts/x-gh-app-token.sh) → 0" 0 "tools/scripts/x-gh-app-token.sh"
 assert_exit "orch-queue.sh (двері оркестратора, libexec) → 1" 1 "tools/scripts/orch-queue.sh"
+assert_exit "orchestrator-step.sh (крок оркестратора, libexec) → 1" 1 "tools/scripts/orchestrator-step.sh"
 assert_exit "orch-outbox-read.py (читання outbox для дверей) → 1" 1 "tools/scripts/orch-outbox-read.py"
 assert_exit "check-agy-scope.sh (інструмент з allow A8) → 1" 1 "tools/scripts/check-agy-scope.sh"
 assert_exit "orch- не на початку назви (tools/scripts/x-orch-y.sh) → 0" 0 "tools/scripts/x-orch-y.sh"

@@ -33,6 +33,7 @@ HEAVY=(
   install-orchestrator-profile
   orch-gh
   orch-step-gh
+  orchestrator-step
 )
 
 # Ті самі теки прибирає sparse-checkout важких тестів у ci.yml (звіряє guards-plan.test.sh).

@@ -40,6 +40,7 @@ FORBIDDEN_PATTERNS=(
   # (S3b′, ADR-044): вони йдуть з ключами App і a8-ctl, поза пісочницею. Весь префікс
   # orch-: нові двері потрапляють сюди самі. check-agy-scope.sh — інструмент з allow.
   '^tools/scripts/orch-[^/]*$'
+  '^tools/scripts/orchestrator-step(\.test)?\.sh$'
   '^tools/scripts/check-agy-scope(\.test)?\.sh$'
   # Профілі дозволів agy: executor-permissions.json роль ставить на хост як
   # шаблон профілю виконавця gemini, permissions.json — профіль рецензента.
