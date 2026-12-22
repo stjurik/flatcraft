@@ -90,6 +90,8 @@ RO_ARGS+=(-v "$GITDIR:$GITDIR" -v "$GITDIR/config:$GITDIR/config:ro" -v "$GITDIR
 #     головний клон і його .git — лише для читання, а на запис іще
 #   A8_WT_ADMIN — адмінка worktree задачі (.git/worktrees/<id>: HEAD, index) і
 #   A8_OBJ_DIR — сховище об'єктів задачі (GIT_OBJECT_DIRECTORY). PR #277.
+#   A8_LH_SUM — файл контрольної суми lefthook задачі: накриває рівно
+#     .git/info/lefthook.checksum, решта .git лишається для читання. PR #397.
 #
 # КРЕДЕНШАЛИ НЕ ПЕРЕТИНАЮТЬСЯ (PR-B #262): у контейнері agy немає токена
 # Claude, у контейнері Claude немає креденшалів Google. Обидві половини — тут,
@@ -168,6 +170,19 @@ if ((!shared_home)); then
     fi
     OPT_ARGS+=(-v "$A8_OBJ_DIR:$A8_OBJ_DIR" -e GIT_OBJECT_DIRECTORY="$A8_OBJ_DIR"
       -e GIT_ALTERNATE_OBJECT_DIRECTORIES="$GITDIR/objects")
+  fi
+  # Контрольна сума lefthook — єдиний файл спільного .git, який `pnpm install`
+  # (prepare: lefthook install) мусить записати. Накриваємо рівно його файлом
+  # задачі (A8_LH_SUM, робить тік), а не відкриваємо .git чи .git/info на запис:
+  # у info/ лежать exclude, attributes, grafts, які читає git на хості (пілот
+  # #248, 20.12). Обидва кінці — звичайні файли, не симлінки, інакше відмова.
+  if [[ -n "${A8_LH_SUM:-}" ]]; then
+    lh_dst="$GITDIR/info/lefthook.checksum"
+    if [[ -L "$A8_LH_SUM" || ! -f "$A8_LH_SUM" || -L "$GITDIR/info" || -L "$lh_dst" || ! -f "$lh_dst" ]]; then
+      echo "a8-run-agent: A8_LH_SUM='$A8_LH_SUM' чи $lh_dst — не звичайний файл або симлінк, відмовляю" >&2
+      exit 2
+    fi
+    OPT_ARGS+=(-v "$A8_LH_SUM:$lh_dst")
   fi
 fi
 case "${A8_EXECUTOR:-claude}" in
