@@ -1999,19 +1999,23 @@ fi
 #   • ця задача стоїть ПІСЛЯ встановлення a8-egress-rules.sh.j2, якщо роль його ставить:
 #     за примусу скрипт оновлення сам кличе `a8-egress-rules apply`, і на чистій машині
 #     до встановлення правил впав би з 127 (рецензія Hydrogen, PR #400).
-# Межа: текстова перевірка одного файла; не доводить, що умова справжня (`or true`
-# пройде) і що задача не під `tags:`, яких застосування не бере. Живий стан — V26g
-# одразу після застосування, без ручного кроку.
+# Юніт — саме в полі `name:` модуля (а не підрядком у `- name:` задачі), значення
+# `src:`/`name:`/`state:` — без лапок, у подвійних чи одинарних (контрприклади Neon
+# №3–4, PR #400). Межа: текстова перевірка одного файла, задачі ріже по `^- `, тож
+# задачі egress усередині `block:` злилися б в одну і дали б хибне падіння; не
+# доводить, що умова справжня (`or true` пройде) і що задача не під `tags:`, яких
+# застосування не бере. Живий стан — V26g одразу після застосування, без ручного кроку.
 M26="$(strip_comments "$TASKS/main.yml" 2>/dev/null | cut -f2- || true)"
-if grep -qE '^[[:space:]]+src:[[:space:]]*"?a8-egress-refresh\.sh\.j2"?[[:space:]]*$' <<<"$M26"; then
+if grep -qE "^[[:space:]]+src:[[:space:]]*[\"']?a8-egress-refresh\\.sh\\.j2[\"']?[[:space:]]*\$" <<<"$M26"; then
   r26="$(awk '
     function flush() {
-      if (blk ~ /\n[ \t]+src:[ \t]*"?a8-egress-refresh\.sh\.j2"?[ \t]*\n/) {
+      if (blk ~ /\n[ \t]+src:[ \t]*["\047]?a8-egress-refresh\.sh\.j2["\047]?[ \t]*\n/) {
         inst = 1; v = blk; if (match(v, /\n[ \t]+register:[ \t]*[A-Za-z_][A-Za-z0-9_]*/)) { v = substr(v, RSTART, RLENGTH); sub(/.*register:[ \t]*/, "", v); reg = v } else reg = ""
         print "reg\t" reg
-      } else if (inst && reg != "" && blk ~ /a8-egress-refresh\.service/ && blk ~ /\n[ \t]+state:[ \t]*(started|restarted)[ \t]*\n/ &&
+      } else if (inst && reg != "" && blk ~ /\n[ \t]+name:[ \t]*["\047]?a8-egress-refresh\.service["\047]?[ \t]*\n/ &&
+        blk ~ /\n[ \t]+state:[ \t]*["\047]?(started|restarted)["\047]?[ \t]*\n/ &&
         (index(blk, reg " is changed") || index(blk, reg ".changed"))) print "start\t" n
-      if (blk ~ /\n[ \t]+src:[ \t]*"?a8-egress-rules\.sh\.j2"?[ \t]*\n/) print "rules\t" n
+      if (blk ~ /\n[ \t]+src:[ \t]*["\047]?a8-egress-rules\.sh\.j2["\047]?[ \t]*\n/) print "rules\t" n
       blk = "\n"; n++
     }
     /^- / { flush() }
