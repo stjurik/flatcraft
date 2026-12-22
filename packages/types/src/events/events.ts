@@ -46,8 +46,16 @@ export const PII_FORBIDDEN_KEYS = [
   "display_name",
 ] as const;
 
-/** Знімок параметрів виробу — довільний JSON геометрії (перевіряється на no-PII). */
-const GeometryParamsSchema = z.record(z.unknown());
+/**
+ * Матеріал і товщина поруч із геометрією: без них експорт не відтворити, а відгук
+ * із цеху («відхилення 1 мм») не пов'язати з K-фактором.
+ */
+const BlankParamsSchema = z
+  .object({ material_code: z.string(), thickness_mm: z.number() })
+  .passthrough();
+
+/** `export_id` = `exports.id` — ключ до рядка експорту й до `export_feedback`. */
+const ExportRequestedParamsSchema = BlankParamsSchema.extend({ export_id: z.string().uuid() });
 
 const baseShape = {
   template_slug: z.string().nullable(),
@@ -58,12 +66,12 @@ const baseShape = {
 export const EventPayloadSchema = z.discriminatedUnion("event_type", [
   z.object({
     event_type: z.literal("export_requested"),
-    params: GeometryParamsSchema,
+    params: ExportRequestedParamsSchema,
     ...baseShape,
   }),
   z.object({
     event_type: z.literal("validation_rejected"),
-    params: GeometryParamsSchema,
+    params: BlankParamsSchema,
     error_code: z.string(),
     ...baseShape,
   }),

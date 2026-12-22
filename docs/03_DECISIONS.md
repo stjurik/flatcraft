@@ -40,7 +40,7 @@
 | ADR-030 | Перфо-монтажна панель — ребриста (4 фланці + кутові отвори), не опційно            | Accepted (розширено ADR-031)                                    | 2026-06-25          |
 | ADR-031 | Уніфікація перфо-панелі в ОДИН параметричний шаблон (форма отвору — параметр)      | Accepted (supersedes ADR-029, розширює ADR-030)                 | 2026-06-26          |
 | ADR-032 | Observability & self-improvement loop                                              | Accepted                                                        | 2026-07-05          |
-| ADR-033 | Template Registry contract — єдиний реєстр шаблонів + conformance-suite            | Proposed                                                        | 2026-07-13          |
+| ADR-033 | Template Registry contract — єдиний реєстр шаблонів + conformance-suite            | Accepted                                                        | 2026-07-13          |
 | ADR-034 | Manufacturing process layer                                                        | Зарезервовано (run A3 не запущено, `docs/15` §A3)               | —                   |
 | ADR-035 | AI bugfix flow v2 — issue → тріаж → фікс (Actions) → локальне мультиагентне рев'ю  | Accepted                                                        | 2026-07-19          |
 | ADR-036 | Модель розробки 2.0 — треки, ритми, мультиагентний конвеєр                         | Accepted; §3 переглянуто 2026-09-24 — OQ-35                     | 2026-07-18          |
@@ -1433,7 +1433,7 @@ Umami (self-hosted) + Discord webhook покривають 100 % потреб MV
 
 ## ADR-033: Template Registry contract — єдиний реєстр шаблонів + conformance-suite
 
-**Статус:** Proposed (2026-07-13). Docs-only gate Phase 3.5 (`docs/02_ROADMAP.md`, промпт A2/B4 з `docs/15_LLM_PROMPTS.md`).
+**Статус:** Accepted (запропоновано 2026-07-13, docs-only gate Phase 3.5; приймає yurii merge PR, що змінив цей рядок). Реєстр діє: 6 з 6 шаблонів у `TEMPLATE_REGISTRY` з 2026-10-13 (PR #236, issue #201).
 
 **Контекст:**
 
