@@ -236,6 +236,12 @@ a8_orch_ctl_host_alias: a8-local
 # Модель — через agy, на квоті Google (рішення yurii 2026-12-22). Ідентифікатор —
 # orchestrator-autonomy.md §3.1; заміна моделі — лише цей рядок.
 a8_orch_model: gemini-4-hydrogen-high
+# Моделі рецензій — та сама таблиця §3.1. Ідентифікатора Sonnet 5.5 в agy документ не фіксує
+# («id — з `agy models`»), тож тут порожньо, доки його не прочитано на A8: крок тоді відмовляє
+# ролям main-claude, counter-claude і security, а не вгадує модель.
+a8_orch_review_main_model: gemini-4-hydrogen-high
+a8_orch_review_counter_model: gemini-4-neon-medium
+a8_orch_review_claude_model: ""
 # Тайм-аут одного кола. Кіл до трьох, тож 480 с × 3 менше за інтервал таймера (30 хв).
 a8_orch_round_timeout_s: 480
 a8_orch_quota_cooldown_s: 3600

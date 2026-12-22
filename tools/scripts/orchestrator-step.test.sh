@@ -24,11 +24,12 @@ setup() {
   mkdir -p "$H/state" "$H/outbox" "$H/.gemini" "$L" "$D"
   cp "$SRC" "$R/step.sh"
   chmod +x "$R/step.sh"
-  printf 'model=gemini-test\ntimeout_s=60\nquota_cooldown_s=900\n' >"$R/conf"
+  printf 'model=gemini-test\ntimeout_s=60\nquota_cooldown_s=900\nreview_main=gemini-main\nreview_counter=gemini-counter\nreview_claude=claude-test\n' >"$R/conf"
   git init -q --bare -b main "$R/origin.git"
   git clone -q "$R/origin.git" "$R/seed" 2>/dev/null
   mkdir -p "$R/seed/docs/promts"
   echo "промпт" >"$R/seed/docs/promts/orchestrator-step.md"
+  echo "рецензія" >"$R/seed/docs/promts/orchestrator-review.md"
   git -C "$R/seed" add -A
   git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm init
   git -C "$R/seed" push -q origin main 2>/dev/null
@@ -52,6 +53,7 @@ case "\$1" in
   heartbeat) cp "\$2" "$R/heartbeat" ;;
   issue) cat "$D/issue-\$3" ;;
   pr) cat "$D/pr-\$2" ;;
+  comment) cp "$H/outbox/\$4" "$R/comment" 2>/dev/null; exit 0 ;;
   *) cat "$D/\$1" 2>/dev/null; exit 0 ;;
 esac
 S
@@ -64,11 +66,17 @@ S
 #!/bin/bash
 n=\$((\$(cat "$R/agy-n" 2>/dev/null || echo 0) + 1)); echo "\$n" >"$R/agy-n"
 printf '%s\n' "\$1" "\$2" "\$3" >"$R/agy-args"
+echo "\$1" >>"$R/agy-models"
 cp -r "$H/input" "$R/input-\$n"
 [[ -e "$H/outbox/actions" ]] && echo yes >"$R/stale-plan"
 [[ -f "$D/plan-\$n" ]] && cp "$D/plan-\$n" "$H/outbox/actions"
 cp "$D/agy-out" "\$4/agy.out" 2>/dev/null || : >"\$4/agy.out"
 : >"\$4/agy.log"
+if [[ -e "$H/input/review.json" ]]; then
+  [[ -f "$D/review" ]] && cp "$D/review" "$H/outbox/review.md"
+  cp "$D/review-out" "\$4/agy.out" 2>/dev/null
+  echo 'x Propagating selected model override to backend: label="Gemini Test (High)"' >"\$4/agy.log"
+fi
 { : >&9; } 2>/dev/null && echo leaked >"$R/fd9"
 exit "\$(cat "$D/agy-rc" 2>/dev/null || echo 0)"
 S
@@ -226,17 +234,81 @@ setup; echo нічого >"$D/plan-1"; echo 1 >"$D/rc-heartbeat"; step; rc=$?
 check "6: серцебиття не записано — код 1" test "$rc" = 1
 done_
 
-# 7. dry-run і виклик
+# 7. Рецензія
+pr_with_diff() { # гілка PR 5 у origin; main тим часом пішов далі
+  git -C "$R/seed" checkout -qb feature
+  echo "рядок автора" >"$R/seed/feature.txt"
+  git -C "$R/seed" add -A
+  git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm feature
+  git -C "$R/seed" push -q origin HEAD:refs/pull/5/head 2>/dev/null
+  SHA="$(git -C "$R/seed" rev-parse HEAD)"
+  echo "{\"number\":5,\"head\":\"$SHA\"}" >"$D/pr-5"
+  git -C "$R/seed" checkout -q main
+  echo new >"$R/seed/later.txt"
+  git -C "$R/seed" add -A
+  git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm later
+  git -C "$R/seed" push -q origin main 2>/dev/null
+}
+setup; pr_with_diff
+echo "✅ блокуючого немає" >"$D/review"
+printf 'review 5 main\nreview 5 counter\n' >"$D/plan-1"
+step; rc=$?
+check "7: рецензію опубліковано в PR" called "orch-gh.sh comment flatcraft 5 review-comment.md"
+check "7: текст моделі — дослівно" grep -qx "✅ блокуючого немає" "$R/comment"
+check "7: у заголовку роль і модель з лога" grep -qx "## Рецензія: main, Gemini Test (High)" "$R/comment"
+check "7: у коментарі — голова PR" grep -qF "$SHA" "$R/comment"
+check "7: модель за роллю" test "$(paste -sd' ' "$R/agy-models")" = "gemini-test gemini-main"
+check "7: diff — зміни автора" grep -q "рядок автора" "$R/input-2/review.diff"
+check "7: diff — без чужих змін main" no grep -q later "$R/input-2/review.diff"
+check "7: приватного hart-inbox рецензент не бачить" test "$(ls "$R/input-2" | paste -sd' ')" = "review-files.txt review.diff review.json"
+check "7: друга рецензія за крок — відмова" grep -q "ВІДХИЛЕНО кроком: review 5 counter" "$H/state/last-results.txt"
+check "7: код гілки PR не виписано" no test -e "$H/hart/feature.txt"
+check "7: крок ok" test "$rc" = 0
+done_
+for role in counter:gemini-counter main-claude:claude-test counter-claude:claude-test security:claude-test; do
+  setup; pr_with_diff; echo ок >"$D/review"; echo "review 5 ${role%:*}" >"$D/plan-1"; step
+  check "7: ${role%:*} → ${role#*:}" test "$(tail -1 "$R/agy-models")" = "${role#*:}"
+  done_
+done
+setup; pr_with_diff; echo "review 5 main" >"$D/plan-1"; step
+check "7: рецензент нічого не написав — без коментаря" no test -e "$R/comment"
+check "7: рецензія не вдалась — причина видна" grep -q "рецензія не вдалась: no_plan" "$H/state/last-results.txt"
+check "7: рецензія не вдалась — наступний крок не «без змін»" no test -e "$H/state/seen"
+done_
+for c in "main:yes" "security:no"; do
+  setup; pr_with_diff; echo "review 5 ${c%:*}" >"$D/plan-1"; echo RESOURCE_EXHAUSTED >"$D/review-out"; step
+  if [[ "${c#*:}" == yes ]]; then
+    check "7: квота Google в рецензії — пауза" test -s "$H/state/quota-until"
+  else
+    check "7: квота Claude в рецензії кроку не зупиняє" no test -e "$H/state/quota-until"
+  fi
+  done_
+done
+setup; pr_with_diff; echo ок >"$D/review"; echo "{\"number\":5,\"head\":\"$(printf '%040d' 1)\"}" >"$D/pr-5"
+echo "review 5 main" >"$D/plan-1"; step
+check "7: голова змінилась під час кроку — рецензії немає" test ! -e "$R/comment" -a "$(runs)" = 1
+done_
+setup; echo "review 9 main" >"$D/plan-1"; step
+check "7: PR немає серед відкритих — відмова" grep -q "серед відкритих PR такого немає" "$H/state/last-results.txt"
+done_
+setup; pr_with_diff; sed -i '/review_claude/d' "$R/conf"; echo "review 5 security" >"$D/plan-1"; step
+check "7: моделі ролі не налаштовано — відмова, крок ok" test "$(runs)" = 1 -a -e "$H/state/seen"
+done_
+setup; pr_with_diff; echo ок >"$D/review"; sed -i 's/^MAX_DIFF=.*/MAX_DIFF=10/' "$R/step.sh"; echo "review 5 main" >"$D/plan-1"; step
+check "7: завеликий diff — без моделі" test "$(runs)" = 1
+done_
+
+# 8. dry-run і виклик
 setup; echo 3 >"$D/rc-state"; step --dry-run; rc=$?
-check "7: dry-run без ключа й логіну — 0, «пропущено», без моделі й запису" test "$rc/$(runs)" = 0/0 -a ! -e "$R/heartbeat"
-check "7: dry-run каже, чого бракує" test "$(grep -c пропущено "$R/out")" = 2
-check "7: dry-run OK" says "dry-run: OK"
-check "7: крок без ключа App — помилка" no step
+check "8: dry-run без ключа й логіну — 0, «пропущено», без моделі й запису" test "$rc/$(runs)" = 0/0 -a ! -e "$R/heartbeat"
+check "8: dry-run каже, чого бракує" test "$(grep -c пропущено "$R/out")" = 2
+check "8: dry-run OK" says "dry-run: OK"
+check "8: крок без ключа App — помилка" no step
 step --probe x; rc=$?
-check "7: невідомий аргумент — 126" test "$rc" = 126
+check "8: невідомий аргумент — 126" test "$rc" = 126
 done_
 setup; echo 'model=x y' >"$R/conf"; step; rc=$?
-check "7: зіпсовані налаштування — кроку немає" test "$rc/$(runs)" = 1/0
+check "8: зіпсовані налаштування — кроку немає" test "$rc/$(runs)" = 1/0
 done_
 
 # ─── Мутації ────────────────────────────────────────────────────────────────
@@ -268,7 +340,7 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "T470 не рахується" '>= 3600' '>= 0' &
     mutant "клон не оновлено — далі" '|| die "клон не оновлено' '|| say "клон не оновлено' &
     mutant "ok_at після кожного кроку" '[[ "$class" == ok ]] && echo "$now"' 'echo "$now"' &
-    mutant "план після збою agy" '&& [[ "$rc" == 0 && -n "$plan" ]]' '&& [[ -n "$plan" ]]' &
+    mutant "план після збою agy" '&& [[ "$rc" == 0 && -n "$answer" ]]' '&& [[ -n "$answer" ]]' &
     wait
     mutant "будь-яка програма" '^orch-(gh|queue)\.sh' '^[^ ]+' &
     mutant "будь-яке дієслово" 'elif [[ "$WRITES" == *" $verb "* ]]' 'elif true' &
@@ -278,11 +350,16 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "без стелі кіл" 'round <= MAX_ROUNDS; round++' 'round <= 9; round++' &
     mutant "серцебиття — зміна" '| startswith("## Серцебиття") | not' '| startswith("нема") | not' &
     mutant "без змін — усе одно кличемо" 'if [[ "$print" == "$seen" ]]' 'if false' &
-    mutant "seen після збою" '[[ "$class" == ok ]] && echo "$print' 'echo "$print' &
+    mutant "seen після збою" '[[ "$class" == ok && "$review_ok" == 1 ]] && echo' '[[ "$review_ok" == 1 ]] && echo' &
     wait
     mutant "брудне середовище дверей" 'env -i PATH=' 'env PATH=' &
     mutant "lock успадковано" '"$@" 9>&-; }' '"$@"; }' &
     mutant "без паузи квоти" 'echo "$(($(date +%s) + COOLDOWN_S))"' 'true' &
+    mutant "рецензент бачить hart-inbox" 'find "$INPUT" "$OUTBOX" -mindepth 1 -delete || return 1' 'true' &
+    mutant "голову не звірено" '[[ "$(g rev-parse refs/orch/review)" == "$sha" ]]' 'true' &
+    mutant "дві рецензії за крок" 'if [[ -n "$review_n" ]]; then' 'if false; then' &
+    mutant "seen після невдалої рецензії" '&& "$review_ok" == 1 ]] && echo' ']] && echo' &
+    wait
     mutant "GitHub мовчить — далі" '2>"$STATE/door.err" || die' '2>"$STATE/door.err" || say' &
     wait
   } >"$log" 2>&1
