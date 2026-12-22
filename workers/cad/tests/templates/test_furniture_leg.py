@@ -290,3 +290,14 @@ def test_dxf_і_pdf_байт_у_байт(client: TestClient) -> None:
     first, second = _post(client), _post(client)
     for kind in ("dxf", "pdf"):
         assert _artifact(first, kind) == _artifact(second, kind)
+
+
+def test_export_приймає_тіло_сайту(client: TestClient) -> None:
+    """Сайт надсилає ще кут і напрями гибів (`FurnitureLegParametersSchema`)."""
+    site: dict[str, Any] = {
+        "bend_angle_deg": 90,
+        "bends": [{"direction": "down"}, {"direction": "down"}],
+    }
+    res = _post(client, **site)
+    assert res.status_code == 200, res.text
+    assert _artifact(res, "dxf") == _artifact(_post(client), "dxf")
