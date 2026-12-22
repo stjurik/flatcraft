@@ -10,7 +10,7 @@ tools/scripts/install-agy-permissions.sh	руками	ставить дозво�
 tools/scripts/measure-deny.sh	руками	переміряти deny-правила після оновлення CLI	-
 tools/scripts/measure-trust.sh	руками	переміряти довіру до теки після оновлення CLI	-
 apps/api/src/scripts/weekly-digest.ts	чекає	cron у ролі monitoring	#393
-tools/scripts/agy-call.sh	чекає	двері рецензії оркестратора на A8	#338
+tools/scripts/agy-call.sh	чекає	двері рецензії оркестратора на A8 — docs/promts/s3-orchestrator-on-a8.md	#338
 tools/scripts/daily-digest.sh	чекає	цикл доби оркестратора; окремої задачі немає	#285
 tools/scripts/dash-collect.sh	чекає	розклад збирача пульта	#160
 tools/scripts/fail-classes.sh	чекає	оркестратор має кликати add, коли фіксує клас збою	#285
