@@ -23,9 +23,7 @@ def _ys(holes: tuple[Hole2D, ...]) -> list[float]:
 
 def test_контрольний_приклад_2x2() -> None:
     holes = layout_furniture_leg_holes(70, 45, 2.0, 1.0)
-    assert len(holes) == 4
-    assert _xs(holes) == [16.0, 50.0]
-    assert _ys(holes) == [8.0, 37.0]
+    assert [(h.x_mm, h.y_mm) for h in holes] == [(16, 8), (16, 37), (50, 8), (50, 37)]
     assert {(h.diameter_mm, h.shape) for h in holes} == {(4.0, "circle")}
 
 
@@ -41,6 +39,20 @@ def test_єдина_колонка_стає_посередині_ширини() 
 
 def test_три_ряди_розподілено_рівномірно() -> None:
     assert _xs(layout_furniture_leg_holes(70, 45, 2.0, 1.0, hole_rows=3)) == [16.0, 33.0, 50.0]
+
+
+def test_три_колонки_розподілено_рівномірно() -> None:
+    assert _ys(layout_furniture_leg_holes(70, 100, 2.0, 1.0, hole_cols=3)) == [16.0, 50.0, 84.0]
+
+
+def test_отвори_що_стають_впритул_до_мінімального_кроку_приймаються() -> None:
+    """Вільна зона рівно дорівнює потрібній: 14 мм по A і 28 мм по C."""
+    assert _xs(layout_furniture_leg_holes(55, 45, 5.0, 4.0, hole_rows=2)) == [16.0, 30.0]
+    assert _ys(layout_furniture_leg_holes(70, 60, 5.0, 4.0, hole_cols=3)) == [16.0, 30.0, 44.0]
+
+
+def test_більший_радіус_відсуває_ряд_від_гибу() -> None:
+    assert _xs(layout_furniture_leg_holes(70, 45, 4.0, 4.0))[-1] == 70 - (3 * 4 + 2 * 4 + 2)
 
 
 def test_товстий_лист_відсуває_ряд_далі_за_20_мм() -> None:
@@ -85,13 +97,28 @@ def test_обмеження_виконано_на_всьому_діапазон�
         (1, 2, 3),
         (1, 2, 3),
     ):
+        margin_a = max(16, 2 + 2 * t)  # у діапазоні A ≥ 50 мм завжди 4·d
+        margin_c = max(16 if c >= 50 else 8, 2 + 2 * t)
+        from_a = max(20, 3 * t + 2 * r + 2)
+        fits = a - from_a - margin_a >= (rows - 1) * (4 + 2 * t) and c - 2 * margin_c >= (
+            cols - 1
+        ) * (4 + 2 * t)
         try:
             holes = layout_furniture_leg_holes(a, c, t, r, hole_rows=rows, hole_cols=cols)
         except ValueError:
+            assert not fits, (a, c, t, rows, cols)
             continue
+        assert fits, (a, c, t, rows, cols)
         checked += 1
         xs, ys = _xs(holes), _ys(holes)
+        assert (len(xs), len(ys)) == (rows, cols)
+        assert {(h.x_mm, h.y_mm) for h in holes} == set(product(xs, ys))
         assert len(holes) == rows * cols
+        assert xs[-1] == pytest.approx(a - from_a)
+        if rows > 1:
+            assert xs[0] == margin_a
+        if cols > 1:
+            assert (ys[0], c - ys[-1]) == pytest.approx((margin_c, margin_c))
         assert xs[0] - 2 >= 2 * t
         assert ys[0] - 2 >= 2 * t
         assert c - ys[-1] - 2 >= 2 * t
