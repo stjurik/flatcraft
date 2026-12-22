@@ -508,6 +508,71 @@ assert d["reviews"][0]["state"]=="COMMENTED"
 ' && ok "pr 7: голова, чернетка, автор, база, статуси, перевірки, рецензії" || bad "pr: rc=$rc $(cat "$ROOT/err")"
 refused "pr з sha замість n" pr "$HEAD_SHA"
 
+# --- pr-list -------------------------------------------------------------------------
+fix GET "$R/flatcraft/pulls?state=open&per_page=100" 200 "" '[{"number":7,"title":"т","head":{"sha":"'"$HEAD_SHA"'","ref":"claude/x"},"base":{"ref":"main"},"draft":true,"user":{"login":"stjurik"},"labels":[{"name":"кошик:пульт"}],"updated_at":"t7","body":"зайве"},null]'
+run pr-list
+((rc == 0)) && q '
+import json,sys
+assert json.load(open(sys.argv[2]))==[{"number":7,"title":"т","head":"'"$HEAD_SHA"'","branch":"claude/x","base":"main","draft":True,"author":"stjurik","labels":["кошик:пульт"],"updated_at":"t7"}]
+' && [[ "$(calls)" == 1 ]] && ok "pr-list: відкриті PR одним запитом, лише названі поля" || bad "pr-list: rc=$rc $(cat "$ROOT/out" "$ROOT/err")"
+refused "pr-list з аргументом" pr-list hart-inbox
+
+# --- inbox-new, inbox-close ----------------------------------------------------------
+INEW=$R/hart-inbox/issues
+printf '# [руки yurii] Змерджити $(id) `x`\n\nТіло; рядок.\n' >"$ROOT/outbox/new.md"
+fix POST "$INEW" 201 "" '{"number":90,"html_url":"https://github.com/stjurik/hart-inbox/issues/90"}'
+run inbox-new new.md чекає-yurii справа чекає-yurii
+((rc == 0)) && q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+assert [c["method"] for c in cs]==["GET","POST"], cs
+assert cs[1]["url"].endswith("/repos/stjurik/hart-inbox/issues")
+assert json.loads(cs[1]["body"])=={"title":"[руки yurii] Змерджити $(id) `x`","body":"Тіло; рядок.\n","labels":["чекає-yurii","справа"]}
+assert json.load(open(sys.argv[2]))["number"]==90
+' && no_secret && ok "inbox-new: заголовок з першого рядка, тіло й мітки — дослівно" || bad "inbox-new: rc=$rc $(cat "$ROOT/err")"
+printf '#   A  \nтіло\n' >"$ROOT/outbox/dup.md" # «a» уже відкрито (фікстура inbox-list)
+run inbox-new dup.md справа
+((rc == 4)) && [[ "$(calls)" == 1 ]] && ok "inbox-new: такий заголовок уже відкрито → 4 без POST" || bad "inbox-new дубль: rc=$rc calls=$(calls)"
+refused "inbox-new без мітки" inbox-new new.md
+for lb in спринт STOP ai-approved; do # повідомлення саме про вшиту заборону, а не про список
+  run inbox-new new.md справа "$lb"
+  ((rc == 126)) && [[ "$(calls)" == 0 && ! -e "$ROOT/log/tokens" ]] && grep -q 'двері не чіпають' "$ROOT/err" &&
+    ok "inbox-new з міткою $lb → 126, вшита заборона" || bad "inbox-new з міткою $lb: rc=$rc $(cat "$ROOT/err")"
+done
+refused "inbox-new з міткою поза списком" inbox-new new.md клас-A
+refused "inbox-new з файлом поза outbox" inbox-new ../new.md справа
+new_bad() { # new_bad <назва> <вміст через printf>
+  # shellcheck disable=SC2059 # формат — і є вміст
+  printf "$2" >"$ROOT/outbox/nb.md"
+  refused "inbox-new: $1" inbox-new nb.md справа
+}
+new_bad "без «# » у першому рядку" 'Заголовок\nтіло\n'
+new_bad "порожній заголовок" '#  \nтіло\n'
+new_bad "без тіла" '# Заголовок\n \n'
+new_bad "керівний символ у заголовку" '# За\033[2Jголовок\nтіло\n'
+new_bad "заголовок понад 200" "# $(printf 'x%.0s' {1..201})\\nтіло\\n"
+new_bad "тіло-серцебиття" '# Заголовок\n\n## Серцебиття оркестратора\nhost: A8\n'
+fix GET "$INEW/80" 200 "" '{"number":80,"state":"open","labels":[{"name":"справа"}]}'
+fix PATCH "$INEW/80" 200 "" '{"number":80,"state":"closed"}'
+run inbox-close 80
+((rc == 0)) && q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+assert [(c["method"],c["body"]) for c in cs]==[("GET",None),("PATCH","{\"state\": \"closed\"}")], cs
+' && ok "inbox-close: рівно state=closed" || bad "inbox-close: rc=$rc $(cat "$ROOT/err")"
+fix GET "$INEW/81" 200 "" '{"number":81,"state":"closed","labels":[]}'
+run inbox-close 81
+((rc == 0)) && [[ "$(calls)" == 1 ]] && grep -q '"changed": false' "$ROOT/out" && ok "inbox-close закритого — без запису" || bad "inbox-close 81: rc=$rc"
+for lb in спринт stop клас-A; do
+  fix GET "$INEW/82" 200 "" '{"number":82,"state":"open","labels":[{"name":"'"$lb"'"}]}'
+  run inbox-close 82
+  ((rc == 4)) && [[ "$(calls)" == 1 ]] && ok "inbox-close: запис «$lb» → 4 без PATCH" || bad "inbox-close «$lb»: rc=$rc calls=$(calls)"
+done
+fix GET "$INEW/83" 200 "" '{"number":83,"state":"open","labels":null}'
+run inbox-close 83
+((rc == 1)) && [[ "$(calls)" == 1 ]] && ok "inbox-close: міток не видно → помилка, не закриття" || bad "inbox-close 83: rc=$rc"
+refused "inbox-close з репозиторієм" inbox-close flatcraft 80
+
 # --- помилка GitHub ------------------------------------------------------------------
 run issue hart-inbox 999
 ((rc == 1)) && grep -q 'HTTP 404: Not Found' "$ROOT/err" && [[ ! -s "$ROOT/out" ]] &&
@@ -752,6 +817,14 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "токен на все встановлення" 's/\[os.path.join\(LIBEXEC, "gh-app-token.sh"\), repo\]/[os.path.join(LIBEXEC, "gh-app-token.sh"), "flatcraft"]/'
   mutate "ready без перевірки стану" 's/    if bool\(pr.get\("draft"\)\) == want_draft:\n        return[^\n]*\n//'
   mutate "файл не з outbox-читача" 's/\[os.path.join\(LIBEXEC, "orch-outbox-read.py"\), name\]/["\/bin\/cat", name]/'
+  mutate "inbox-new: дубль заголовка дозволено" 's/            raise Unmet\(f"відкритий запис[^\n]*\n/            pass\n/'
+  mutate "inbox-new: мітка поза списком" 's/(def v_inbox_new.*?)        if name not in allowed:\n            refuse\([^\n]*\n/$1/s'
+  mutate "inbox-new: вшиту заборону знято" 's/(def v_inbox_new.*?)        if hard_denied\(name\):\n            refuse\([^\n]*\n/$1/s'
+  mutate "inbox-new: серцебиття в тілі" 's/    if looks_like_heartbeat\(body\):\n        refuse\([^\n]*\n//'
+  mutate "inbox-new: заголовок без перевірки" 's/ or len\(title\) > MAX_TITLE or not title.isprintable\(\):/:/'
+  mutate "inbox-close: спринт і STOP закриваються" 's/    if names & \{"спринт", "stop", "клас-a"\}:/    if False:/'
+  mutate "inbox-close: регістр мітки" 's/str\(obj\(lb\).get\("name"\)\).casefold\(\)/str(obj(lb).get("name"))/'
+  mutate "inbox-close: невидимі мітки — закриття" 's/ or not isinstance\(doc.get\("labels"\), list\):/:/; s/for lb in doc\["labels"\]\}/for lb in lst(doc.get("labels"))}/'
   mutate "мітка без знака прийнята" 's/if sign not in \("\+", "-"\) or not name:/if not name:/'
 fi
 
