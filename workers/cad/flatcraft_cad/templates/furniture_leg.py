@@ -15,7 +15,7 @@ from typing import Literal
 import cadquery as cq
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from flatcraft_cad.templates.base import BendSpec, Template
+from flatcraft_cad.templates.base import Template
 from flatcraft_cad.validate.bend import load_spec
 
 # §6 специфікації: інші товщини й матеріали у v1 не пропонуються.
@@ -32,6 +32,17 @@ def furniture_leg_bend_radius_mm(thickness_mm: float) -> float:
     raise ValueError(f"thickness_mm={thickness_mm} is not in the bend machine matrix")
 
 
+class FurnitureLegBendSpec(BaseModel):
+    """Напрям гибу ніжки — лише 'down' (§2 специфікації). Окремий від спільного
+    `BendSpec` (up/down): різні напрями означали б Z-профіль, а деталь — C-профіль,
+    тож креслення суперечило б 3D-моделі. Той самий прийом, що й `EnclosedShelfBendSpec`.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    direction: Literal["down"] = Field(default="down", description="Напрям згину: лише 'down'.")
+
+
 class FurnitureLegBuildParameters(BaseModel):
     """Параметри меблевої ніжки. A / H / B — зовнішні габарити (§8 специфікації)."""
 
@@ -45,8 +56,8 @@ class FurnitureLegBuildParameters(BaseModel):
     hole_rows: int = Field(ge=0, le=3, description="Рядів отворів уздовж пластини A.")
     hole_cols: int = Field(ge=0, le=3, description="Колонок отворів уздовж ширини C.")
     bend_angle_deg: Literal[90] = Field(default=90, description="Лише 90°.")
-    bends: tuple[BendSpec, BendSpec] = Field(
-        default=(BendSpec(), BendSpec()),
+    bends: tuple[FurnitureLegBendSpec, FurnitureLegBendSpec] = Field(
+        default=(FurnitureLegBendSpec(), FurnitureLegBendSpec()),
         description="Напрям гибів: [пластина→стінка, стінка→лапка]; обидва в один бік.",
     )
 

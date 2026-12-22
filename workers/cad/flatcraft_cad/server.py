@@ -182,13 +182,19 @@ def _params_with_defaults(
     sheet-гейту (TypeError → []) і давав 200 замість 422 (контрприклади
     Gemini 4 Argon до PR #273). Сирі поля, яких модель не знає (напр.
     `holes` у l_bracket), зберігаються.
+
+    Похідні поля (`@computed_field`, напр. `bend_radius_mm` меблевої ніжки) клієнт
+    не задає. На успішній гілці модель їх перезаписує, на невалідній — викидаємо:
+    інакше `"bend_radius_mm": "abc"` дійшов би до `float()` у bend-гейті (500 замість
+    422), а число дало б помилку про поле, якого користувач не бачить.
     """
     model_cls = _BUILD_PARAMS_BY_SLUG[slug]
     try:
         model = model_cls.model_validate({**parameters, "thickness_mm": thickness_mm})
     except Exception:  # noqa: BLE001
+        given = {k: v for k, v in parameters.items() if k not in model_cls.model_computed_fields}
         return {
-            **parameters,
+            **given,
             **_missing_field_defaults(model_cls, parameters),
             "thickness_mm": thickness_mm,
         }
