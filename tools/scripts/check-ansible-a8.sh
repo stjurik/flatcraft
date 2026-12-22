@@ -1995,7 +1995,10 @@ fi
 # a8-egress-refresh.sh.j2:
 #   • задача встановлення має `register: <змінна>`;
 #   • ПІСЛЯ неї є задача з `a8-egress-refresh.service` і `state: started|restarted`,
-#     умова якої посилається на ту змінну (`<змінна> is changed` чи `<змінна>.changed`).
+#     умова якої посилається на ту змінну (`<змінна> is changed` чи `<змінна>.changed`);
+#   • ця задача стоїть ПІСЛЯ встановлення a8-egress-rules.sh.j2, якщо роль його ставить:
+#     за примусу скрипт оновлення сам кличе `a8-egress-rules apply`, і на чистій машині
+#     до встановлення правил впав би з 127 (рецензія Hydrogen, PR #400).
 # Межа: текстова перевірка одного файла; не доводить, що умова справжня (`or true`
 # пройде) і що задача не під `tags:`, яких застосування не бере. Живий стан — V26g
 # одразу після застосування, без ручного кроку.
@@ -2007,8 +2010,9 @@ if grep -qE '^[[:space:]]+src:[[:space:]]*"?a8-egress-refresh\.sh\.j2"?[[:space:
         inst = 1; v = blk; if (match(v, /\n[ \t]+register:[ \t]*[A-Za-z_][A-Za-z0-9_]*/)) { v = substr(v, RSTART, RLENGTH); sub(/.*register:[ \t]*/, "", v); reg = v } else reg = ""
         print "reg\t" reg
       } else if (inst && reg != "" && blk ~ /a8-egress-refresh\.service/ && blk ~ /\n[ \t]+state:[ \t]*(started|restarted)[ \t]*\n/ &&
-        (index(blk, reg " is changed") || index(blk, reg ".changed"))) print "start"
-      blk = "\n"
+        (index(blk, reg " is changed") || index(blk, reg ".changed"))) print "start\t" n
+      if (blk ~ /\n[ \t]+src:[ \t]*"?a8-egress-rules\.sh\.j2"?[ \t]*\n/) print "rules\t" n
+      blk = "\n"; n++
     }
     /^- / { flush() }
     { blk = blk $0 "\n" }
@@ -2016,8 +2020,14 @@ if grep -qE '^[[:space:]]+src:[[:space:]]*"?a8-egress-refresh\.sh\.j2"?[[:space:
   reg26="$(grep -m1 $'^reg\t' <<<"$r26" | cut -f2 || true)"
   if [[ -z "$reg26" ]]; then
     violations+=("tasks/main.yml: задача з a8-egress-refresh.sh.j2 без register — новий домен діятиме лише з тіком таймера, до 30 хв (інваріант 26)")
-  elif ! grep -qx start <<<"$r26"; then
+  elif ! grep -q $'^start\t' <<<"$r26"; then
     violations+=("tasks/main.yml: після встановлення a8-egress-refresh немає задачі, що запускає a8-egress-refresh.service при «$reg26 is changed» — набір egress відстає від списку доменів до 30 хв (інваріант 26)")
+  else
+    start26="$(grep -m1 $'^start\t' <<<"$r26" | cut -f2)"
+    rules26="$(grep -m1 $'^rules\t' <<<"$r26" | cut -f2 || true)"
+    if [[ -n "$rules26" ]] && ((start26 < rules26)); then
+      violations+=("tasks/main.yml: a8-egress-refresh.service запускається до встановлення a8-egress-rules — за примусу на чистій машині впаде з 127 (інваріант 26)")
+    fi
   fi
 fi
 

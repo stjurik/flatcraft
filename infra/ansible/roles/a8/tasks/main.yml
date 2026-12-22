@@ -795,21 +795,6 @@
     - a8_egress_enabled | bool
     - not ansible_check_mode
 
-- name: Refresh the egress set now when its script changed
-  # Новий домен у a8_egress_domains змінює скрипт, але не набір: до наступного тіку
-  # таймера (до 30 хв) діяв старий набір. 2026-12-21 verify після застосування #399
-  # упав на V26g (AGY_OAUTH_BLOCKED) саме так, і пройшов лише після ручного
-  # `systemctl start a8-egress-refresh.service`. Тут — до правил примусу нижче:
-  # їм потрібен набір. Сервіс oneshot: started запускає скрипт і чекає на нього.
-  # Тримає інваріант 26 (check-ansible-a8.sh).
-  ansible.builtin.systemd_service:
-    name: a8-egress-refresh.service
-    state: started
-  when:
-    - a8_egress_enabled | bool
-    - a8_egress_refresh_script is changed
-    - not ansible_check_mode
-
 - name: Install egress enforcement script
   # Правила лягають У ПОЗИЦІЮ, а не в кінець ланцюга: у DOCKER-USER першим стоїть
   # stateful-RETURN (RELATED,ESTABLISHED), і вставка перед ним обрізала б
@@ -822,6 +807,26 @@
     group: root
     mode: "0755"
   when: a8_egress_enabled | bool
+
+- name: Refresh the egress set now when its script changed
+  # Новий домен у a8_egress_domains змінює скрипт, але не набір: до наступного тіку
+  # таймера (до 30 хв) діяв старий набір. 2026-12-21 verify після застосування #399
+  # упав на V26g (AGY_OAUTH_BLOCKED) саме так, і пройшов лише після ручного
+  # `systemctl start a8-egress-refresh.service`. Місце — між встановленням
+  # a8-egress-rules і його `apply` нижче: за a8_egress_enforce скрипт оновлення сам
+  # кличе `a8-egress-rules apply`, тож на чистій машині до встановлення правил він
+  # упав би з 127, а при зміні обох шаблонів застосував би стару копію правил
+  # (рецензія Hydrogen, PR #400). `apply` нижче вимагає набору — він уже свіжий.
+  # Сервіс oneshot: started запускає скрипт і чекає на нього. daemon_reload — свій,
+  # а не з задачі таймера вище. Тримає інваріант 26 (check-ansible-a8.sh).
+  ansible.builtin.systemd_service:
+    name: a8-egress-refresh.service
+    state: started
+    daemon_reload: true
+  when:
+    - a8_egress_enabled | bool
+    - a8_egress_refresh_script is changed
+    - not ansible_check_mode
 
 - name: Apply egress enforcement rules
   ansible.builtin.command: /usr/local/bin/a8-egress-rules apply

@@ -2869,6 +2869,21 @@ mut26 "запуск лише enabled, без started" "    name: a8-egress-refre
 " "    name: a8-egress-refresh.service
     enabled: true
 " "немає задачі, що запускає a8-egress-refresh.service"
+# Порядок: оновлення набору знову до встановлення a8-egress-rules (рецензія Hydrogen, #400).
+python3 - "$M26F" <<'PY26O'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+r = "- name: Install egress enforcement script\n"
+f = "- name: Refresh the egress set now when its script changed\n"
+a = "- name: Apply egress enforcement rules\n"
+assert s.count(r) == 1 and s.count(f) == 1 and s.count(a) == 1, "фікстура застаріла: задачі egress виглядають інакше"
+i, j, k = s.index(r), s.index(f), s.index(a)
+assert i < j < k, "фікстура застаріла: порядок задач egress інший"
+open(p, "w", encoding="utf-8").write(s[:i] + s[j:k] + s[i:j] + s[k:])
+PY26O
+assert_exit "мутація 26 (egress): оновлення набору до встановлення a8-egress-rules → 1" 1 "$mut" "запускається до встановлення a8-egress-rules"
+cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
 assert_exit "інваріант 26 (egress): після мутацій роль знову чиста → 0" 0 "$mut"
 
 if [[ "$fail" -eq 0 ]]; then
