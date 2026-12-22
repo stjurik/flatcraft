@@ -560,11 +560,17 @@ def v_inbox_close(args: list[str]) -> object:
     doc = expect("GET", path, "hart-inbox", (200,))
     if not isinstance(doc, dict) or not isinstance(doc.get("labels"), list):
         raise ApiError("запис — не об'єкт з мітками")
+    # API issues віддає й PR: без цієї перевірки номер PR закрив би PR.
+    if "pull_request" in doc:
+        raise Unmet("це PR, а не запис")
     names = {str(obj(lb).get("name")).casefold() for lb in doc["labels"]}
     if names & {"спринт", "stop", "клас-a"}:
         raise Unmet("запис із міткою спринт, STOP чи клас-A закриває людина")
     if doc.get("state") == "closed":
         return {"number": int(n), "state": "closed", "changed": False}
+    # Відкритий запис без міток ще ніхто не розібрав: закритий, він зник би з даних кроку.
+    if not names:
+        raise Unmet("запис без міток ще не розібрано — спершу мітка")
     expect("PATCH", path, "hart-inbox", (200,), {"state": "closed"})
     return {"number": int(n), "state": "closed", "changed": True}
 

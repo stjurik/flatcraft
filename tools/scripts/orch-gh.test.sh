@@ -562,6 +562,10 @@ for lb in спринт STOP ai-approved; do # повідомлення саме 
     ok "inbox-new з міткою $lb → 126, вшита заборона" || bad "inbox-new з міткою $lb: rc=$rc $(cat "$ROOT/err")"
 done
 refused "inbox-new з міткою поза списком" inbox-new new.md клас-A
+refused "inbox-new з міткою чужого репозиторію" inbox-new new.md кошик:пульт
+printf '# pr\nтіло\n' >"$ROOT/outbox/like-pr.md" # «pr» у фікстурі inbox-list — назва PR, не запису
+run inbox-new like-pr.md справа
+((rc == 0)) && ok "inbox-new: така сама назва в PR — не дубль" || bad "inbox-new like-pr: rc=$rc $(cat "$ROOT/err")"
 refused "inbox-new з файлом поза outbox" inbox-new ../new.md справа
 new_bad() { # new_bad <назва> <вміст через printf>
   # shellcheck disable=SC2059 # формат — і є вміст
@@ -593,6 +597,14 @@ done
 fix GET "$INEW/83" 200 "" '{"number":83,"state":"open","labels":null}'
 run inbox-close 83
 ((rc == 1)) && [[ "$(calls)" == 1 ]] && ok "inbox-close: міток не видно → помилка, не закриття" || bad "inbox-close 83: rc=$rc"
+fix GET "$INEW/84" 200 "" '{"number":84,"state":"open","labels":[]}'
+fix PATCH "$INEW/84" 200 "" '{"number":84,"state":"closed"}'
+run inbox-close 84
+((rc == 4)) && [[ "$(calls)" == 1 ]] && grep -q 'без міток' "$ROOT/err" && ok "inbox-close: відкритий запис без міток → 4 без PATCH" || bad "inbox-close 84: rc=$rc calls=$(calls)"
+fix GET "$INEW/85" 200 "" '{"number":85,"state":"open","labels":[{"name":"справа"}],"pull_request":{}}'
+fix PATCH "$INEW/85" 200 "" '{"number":85,"state":"closed"}'
+run inbox-close 85
+((rc == 4)) && [[ "$(calls)" == 1 ]] && grep -q 'це PR' "$ROOT/err" && ok "inbox-close: PR → 4 без PATCH" || bad "inbox-close 85: rc=$rc calls=$(calls)"
 refused "inbox-close з репозиторієм" inbox-close flatcraft 80
 
 # --- помилка GitHub ------------------------------------------------------------------
@@ -861,6 +873,8 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "inbox-close: спринт і STOP закриваються" 's/    if names & \{"спринт", "stop", "клас-a"\}:/    if False:/'
   mutate "inbox-close: регістр мітки" 's/str\(obj\(lb\).get\("name"\)\).casefold\(\)/str(obj(lb).get("name"))/'
   mutate "inbox-close: невидимі мітки — закриття" 's/ or not isinstance\(doc.get\("labels"\), list\):/:/; s/for lb in doc\["labels"\]\}/for lb in lst(doc.get("labels"))}/'
+  mutate "inbox-close: запис без міток" 's/    if not names:\n        raise Unmet/    if False:\n        raise Unmet/'
+  mutate "inbox-close: закриває PR" 's/    if "pull_request" in doc:/    if False:/'
   mutate "мітка без знака прийнята" 's/if sign not in \("\+", "-"\) or not name:/if not name:/'
 fi
 
