@@ -1,0 +1,500 @@
+{
+  "schema_version": 1,
+  "note": "Реєстр ролей і моделей (П-1 спринту 22.12): машиночитана копія orchestrator-autonomy.md §3.1 для пульта. Норма — §3.1 і рішення yurii; розходження ловить tools/scripts/model-registry.test.sh. Нова модель у журналі agy або зміна ролі — правка цього файла тим самим PR.",
+  "pools": [
+    { "id": "claude-code", "title": "Підписка Claude Code", "usage_name": null },
+    { "id": "agy-gemini", "title": "agy «Gemini»", "usage_name": "Gemini Models" },
+    {
+      "id": "agy-claude-gpt",
+      "title": "agy «Claude and GPT»",
+      "usage_name": "Claude and GPT models"
+    }
+  ],
+  "models": [
+    {
+      "id": "claude-code",
+      "title": "Claude (сесії Claude Code)",
+      "family": "claude",
+      "effort": null,
+      "pool": "claude-code",
+      "agy_id": null,
+      "journal": [],
+      "exam_from": null,
+      "status": "active"
+    },
+    {
+      "id": "hydrogen-high",
+      "title": "Gemini 4 Hydrogen",
+      "family": "gemini",
+      "effort": "high",
+      "pool": "agy-gemini",
+      "agy_id": "gemini-4-hydrogen-high",
+      "journal": ["Gemini 4 Hydrogen (High)"],
+      "exam_from": "2026-12-02",
+      "status": "active"
+    },
+    {
+      "id": "neon-medium",
+      "title": "Gemini 4 Neon",
+      "family": "gemini",
+      "effort": "medium",
+      "pool": "agy-gemini",
+      "agy_id": "gemini-4-neon-medium",
+      "journal": ["Gemini 4 Neon (Medium)"],
+      "exam_from": "2026-12-02",
+      "status": "active"
+    },
+    {
+      "id": "sonnet-agy-high",
+      "title": "Claude Sonnet 5.5 (через agy)",
+      "family": "claude",
+      "effort": "high",
+      "pool": "agy-claude-gpt",
+      "agy_id": "claude-sonnet-5-5-high",
+      "journal": ["Claude Sonnet 5.5 (High)"],
+      "exam_from": null,
+      "status": "active"
+    },
+    {
+      "id": "sonnet-session",
+      "title": "Claude Sonnet 5.5 (окрема сесія)",
+      "family": "claude",
+      "effort": null,
+      "pool": "claude-code",
+      "agy_id": null,
+      "journal": ["claude-sonnet-5-5 (окрема сесія)"],
+      "exam_from": null,
+      "status": "active"
+    },
+    {
+      "id": "helium-high",
+      "title": "Gemini Helium",
+      "family": "gemini",
+      "effort": "high",
+      "pool": "agy-gemini",
+      "agy_id": "gemini-helium-high",
+      "journal": [],
+      "exam_from": "2026-12-20",
+      "status": "exam"
+    },
+    {
+      "id": "flash-38-high",
+      "title": "Gemini 3.8 Flash",
+      "family": "gemini",
+      "effort": "high",
+      "pool": "agy-gemini",
+      "agy_id": "gemini-3.8-flash-high",
+      "journal": ["Gemini 3.8 Flash (High)", "невідомо → Gemini 3.8 Flash (High)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "flash-38-low",
+      "title": "Gemini 3.8 Flash",
+      "family": "gemini",
+      "effort": "low",
+      "pool": "agy-gemini",
+      "agy_id": null,
+      "journal": ["Gemini 3.8 Flash (Low)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "argon-medium",
+      "title": "Gemini 4 Argon",
+      "family": "gemini",
+      "effort": "medium",
+      "pool": "agy-gemini",
+      "agy_id": "gemini-4-argon-medium",
+      "journal": ["Gemini 4 Argon (Medium)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "argon-high",
+      "title": "Gemini 4 Argon",
+      "family": "gemini",
+      "effort": "high",
+      "pool": "agy-gemini",
+      "agy_id": "gemini-4-argon-high",
+      "journal": ["Gemini 4 Argon (High)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "gemini-31-pro-high",
+      "title": "Gemini 3.1 Pro",
+      "family": "gemini",
+      "effort": "high",
+      "pool": "agy-gemini",
+      "agy_id": null,
+      "journal": ["Gemini 3.1 Pro (High)", "невідомо → Gemini 3.1 Pro (High)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "agy-default",
+      "title": "Gemini (модель agy за замовчуванням, літо 2026)",
+      "family": "gemini",
+      "effort": null,
+      "pool": "agy-gemini",
+      "agy_id": null,
+      "journal": ["Gemini (agy default)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "opus-55-agy-high",
+      "title": "Claude Opus 5.5 (через agy)",
+      "family": "claude",
+      "effort": "high",
+      "pool": "agy-claude-gpt",
+      "agy_id": "claude-opus-5-5-high",
+      "journal": ["Claude Opus 5.5 (High)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "opus-55-session",
+      "title": "Claude Opus 5.5 (окрема сесія)",
+      "family": "claude",
+      "effort": null,
+      "pool": "claude-code",
+      "agy_id": null,
+      "journal": ["Claude Opus 5.5 (окрема сесія)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "opus-46-agy",
+      "title": "Claude Opus 4.6 (через agy)",
+      "family": "claude",
+      "effort": null,
+      "pool": "agy-claude-gpt",
+      "agy_id": null,
+      "journal": ["Claude Opus 4.6 (Thinking)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "opus-46-session",
+      "title": "Claude Opus 4.6 (окрема сесія)",
+      "family": "claude",
+      "effort": null,
+      "pool": "claude-code",
+      "agy_id": null,
+      "journal": ["невідомо → claude-opus-4-6 (окрема сесія)"],
+      "exam_from": null,
+      "status": "retired"
+    },
+    {
+      "id": "sonnet-46-agy",
+      "title": "Claude Sonnet 4.6 (через agy)",
+      "family": "claude",
+      "effort": null,
+      "pool": "agy-claude-gpt",
+      "agy_id": null,
+      "journal": ["Claude Sonnet 4.6 (Thinking)"],
+      "exam_from": null,
+      "status": "retired"
+    }
+  ],
+  "roles": [
+    {
+      "id": "architect",
+      "title": "Архітектор",
+      "input": "план спринту, питання оркестратора",
+      "output": "постановки з оракулом, тести приймання, PR в infra/",
+      "never": "merge, рішення класу A"
+    },
+    {
+      "id": "orchestrator",
+      "title": "Оркестратор",
+      "input": "запис спринту, черга A8, відкриті PR",
+      "output": "задачі в черзі, замовлені рецензії, дошка й зведення",
+      "never": "merge, код гілок PR на T470"
+    },
+    {
+      "id": "executor",
+      "title": "Виконавець A8, звичайний клас",
+      "input": "задача з черги з готовим тестом приймання",
+      "output": "PR-чернетка",
+      "never": "правка тестів приймання, infra/, правил"
+    },
+    {
+      "id": "executor-risky",
+      "title": "Виконавець A8, ризиковий клас",
+      "input": "задача ризикового класу або та, де оракул Gemini впав двічі",
+      "output": "PR-чернетка",
+      "never": "правка міграцій, infra/, правил"
+    },
+    {
+      "id": "review-claude-pr",
+      "title": "Основна рецензія PR від Claude",
+      "input": "diff PR і контекст",
+      "output": "вердикт і зауваження, дослівно в PR",
+      "never": "команди, правки"
+    },
+    {
+      "id": "review-gemini-pr",
+      "title": "Основна рецензія PR від Gemini",
+      "input": "diff PR і контекст",
+      "output": "вердикт і зауваження, дослівно в PR",
+      "never": "команди, правки"
+    },
+    {
+      "id": "counterexamples",
+      "title": "Контрприклади до ризикового PR",
+      "input": "diff після правок за основною рецензією",
+      "output": "входи, на яких код поводиться не так, як заявлено",
+      "never": "команди, правки; рецензія власного PR"
+    },
+    {
+      "id": "task-review",
+      "title": "Рецензія постановки ризикової задачі",
+      "input": "текст задачі й оракул до запуску",
+      "output": "контрприклади до постановки",
+      "never": "команди, правки"
+    },
+    {
+      "id": "security",
+      "title": "Погляд на безпеку",
+      "input": "ризиковий PR: дозволи й безпека, роль і демон A8",
+      "output": "гіпотези про безпеку, кожну перевіряють прогоном",
+      "never": "команди, правки"
+    },
+    {
+      "id": "volume",
+      "title": "Обсяг: логи, тест-кейси, чернетки, друга думка",
+      "input": "фрагменти логів, коду, документів",
+      "output": "чернетки й гіпотези",
+      "never": "рішення"
+    },
+    {
+      "id": "tie-break",
+      "title": "Третя думка, коли оркестратор і Hydrogen розійшлись",
+      "input": "обидві позиції",
+      "output": "третя позиція; не зійшлись — питання yurii",
+      "never": "згода замість yurii"
+    },
+    {
+      "id": "scout",
+      "title": "Розвідник: документ проти коду",
+      "input": "документ і код",
+      "output": "перелік розбіжностей, гіпотези",
+      "never": "рецензія PR"
+    }
+  ],
+  "assignments": [
+    {
+      "role": "architect",
+      "model": "claude-code",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-12-20", "ref": "hart-inbox #72" }
+    },
+    {
+      "role": "orchestrator",
+      "model": "claude-code",
+      "order": 1,
+      "when": "доки крок іде з T470",
+      "status": "active",
+      "decision": { "date": "2026-11-19", "ref": "hart-inbox #27" }
+    },
+    {
+      "role": "orchestrator",
+      "model": "hydrogen-high",
+      "order": 1,
+      "when": "після переходу кроку на A8; модель — дефолт ролі A8 з #423",
+      "status": "planned",
+      "decision": { "date": "2026-12-22", "ref": "ADR-044" }
+    },
+    {
+      "role": "executor",
+      "model": "neon-medium",
+      "order": 1,
+      "when": "пілот смуги Gemini, по одній задачі",
+      "status": "active",
+      "decision": { "date": "2026-11-19", "ref": "hart-inbox #27" }
+    },
+    {
+      "role": "executor-risky",
+      "model": "claude-code",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-10-14", "ref": "flatcraft #233" }
+    },
+    {
+      "role": "review-claude-pr",
+      "model": "hydrogen-high",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-12-02", "ref": "hart-inbox #31" }
+    },
+    {
+      "role": "review-claude-pr",
+      "model": "neon-medium",
+      "order": 2,
+      "when": "Hydrogen не відповів, а пул не вичерпано",
+      "status": "active",
+      "decision": { "date": "2026-12-02", "ref": "hart-inbox #31" }
+    },
+    {
+      "role": "review-gemini-pr",
+      "model": "sonnet-agy-high",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-10-31", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "review-gemini-pr",
+      "model": "sonnet-session",
+      "order": 2,
+      "when": "agy не відповів",
+      "status": "active",
+      "decision": { "date": "2026-10-31", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "counterexamples",
+      "model": "neon-medium",
+      "order": 1,
+      "when": "автор PR не Neon",
+      "status": "active",
+      "decision": { "date": "2026-12-02", "ref": "hart-inbox #31" }
+    },
+    {
+      "role": "counterexamples",
+      "model": "sonnet-agy-high",
+      "order": 2,
+      "when": "автор — Neon або Neon не відповів",
+      "status": "active",
+      "decision": { "date": "2026-10-31", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "counterexamples",
+      "model": "sonnet-session",
+      "order": 3,
+      "when": "agy не відповів",
+      "status": "active",
+      "decision": { "date": "2026-10-31", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "task-review",
+      "model": "neon-medium",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-12-02", "ref": "hart-inbox #31" }
+    },
+    {
+      "role": "task-review",
+      "model": "sonnet-agy-high",
+      "order": 2,
+      "when": "Neon не відповів",
+      "status": "active",
+      "decision": { "date": "2026-10-31", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "task-review",
+      "model": "sonnet-session",
+      "order": 3,
+      "when": "agy не відповів",
+      "status": "active",
+      "decision": { "date": "2026-10-31", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "security",
+      "model": "sonnet-agy-high",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-10-31", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "security",
+      "model": "sonnet-session",
+      "order": 2,
+      "when": "agy не відповів",
+      "status": "active",
+      "decision": { "date": "2026-10-31", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "volume",
+      "model": "hydrogen-high",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-12-02", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "tie-break",
+      "model": "neon-medium",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-12-02", "ref": "hart-inbox #31" }
+    },
+    {
+      "role": "scout",
+      "model": "hydrogen-high",
+      "order": 1,
+      "when": null,
+      "status": "active",
+      "decision": { "date": "2026-12-02", "ref": "orchestrator-autonomy.md §3.1" }
+    },
+    {
+      "role": "scout",
+      "model": "helium-high",
+      "order": 2,
+      "when": "паралельно з Hydrogen на тому самому документі, 10 викликів",
+      "status": "exam",
+      "decision": { "date": "2026-12-20", "ref": "hart-inbox #69" }
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-09-23",
+      "role": "review-claude-pr",
+      "from": "gemini-31-pro-high",
+      "to": "flash-38-high",
+      "why": "5 із 10 викликів іспиту з вигаданими фактами",
+      "ref": "CLAUDE.md §0 п.2"
+    },
+    {
+      "date": "2026-10-04",
+      "role": "counterexamples",
+      "from": "opus-46-agy",
+      "to": "sonnet-agy-high",
+      "why": "Opus 4.6 зник з agy",
+      "ref": "orchestrator-autonomy.md §3.1"
+    },
+    {
+      "date": "2026-10-20",
+      "role": "counterexamples",
+      "from": "sonnet-agy-high",
+      "to": "argon-medium",
+      "why": "рішення yurii 20.10 і 22.10 (рівень Medium)",
+      "ref": "orchestrator-autonomy.md §3.1"
+    },
+    {
+      "date": "2026-12-02",
+      "role": "review-claude-pr",
+      "from": "flash-38-high",
+      "to": "hydrogen-high",
+      "why": "Flash 3.8 зник з agy",
+      "ref": "hart-inbox #31"
+    },
+    {
+      "date": "2026-12-02",
+      "role": "counterexamples",
+      "from": "argon-medium",
+      "to": "neon-medium",
+      "why": "Argon зник з agy",
+      "ref": "hart-inbox #31"
+    }
+  ]
+}
