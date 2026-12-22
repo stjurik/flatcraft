@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from flatcraft_cad.export.dxf import (
     export_corner_angle_dxf,
     export_enclosed_shelf_dxf,
+    export_furniture_leg_dxf,
     export_l_bracket_dxf,
     export_perforated_panel_dxf,
     export_wall_shelf_dxf,
@@ -33,6 +34,7 @@ from flatcraft_cad.export.dxf import (
 from flatcraft_cad.export.pdf import (
     export_corner_angle_pdf,
     export_enclosed_shelf_pdf,
+    export_furniture_leg_pdf,
     export_l_bracket_pdf,
     export_perforated_panel_pdf,
     export_wall_shelf_pdf,
@@ -45,6 +47,10 @@ from flatcraft_cad.templates.enclosed_shelf import (
     EnclosedShelfBuildParameters,
     build_enclosed_shelf,
 )
+from flatcraft_cad.templates.furniture_leg import (
+    FurnitureLegBuildParameters,
+    build_furniture_leg,
+)
 from flatcraft_cad.templates.l_bracket import LBracketBuildParameters, build_l_bracket
 from flatcraft_cad.templates.perforated_panel import (
     PerforatedPanelBuildParameters,
@@ -55,6 +61,7 @@ from flatcraft_cad.templates.z_bracket import ZBracketBuildParameters, build_z_b
 from flatcraft_cad.unfold import (
     unfold_corner_angle,
     unfold_enclosed_shelf,
+    unfold_furniture_leg_with_holes,
     unfold_l_bracket,
     unfold_perforated_panel,
     unfold_wall_shelf,
@@ -64,6 +71,7 @@ from flatcraft_cad.validate import (
     sanitize_for_gates,
     validate_export,
     validate_export_enclosed_shelf,
+    validate_export_furniture_leg,
     validate_export_hole_shape,
     validate_export_holes,
     validate_export_perforation,
@@ -82,6 +90,7 @@ TemplateSlug = Literal[
     "wall_shelf",
     "perforated_panel",
     "enclosed_shelf",
+    "furniture_leg",
 ]
 
 
@@ -144,6 +153,7 @@ _BUILD_PARAMS_BY_SLUG: dict[TemplateSlug, type[BaseModel]] = {
     "wall_shelf": WallShelfBuildParameters,
     "perforated_panel": PerforatedPanelBuildParameters,
     "enclosed_shelf": EnclosedShelfBuildParameters,
+    "furniture_leg": FurnitureLegBuildParameters,
 }
 
 
@@ -448,6 +458,36 @@ def _generate_enclosed_shelf(req: ExportRequest, tmpdir: Path) -> tuple[bytes, b
     return dxf, pdf
 
 
+def _generate_furniture_leg(req: ExportRequest, tmpdir: Path) -> tuple[bytes, bytes]:
+    """Повертає (dxf_bytes, pdf_bytes) для меблевої ніжки."""
+    try:
+        params = FurnitureLegBuildParameters.model_validate(
+            {**req.parameters, "thickness_mm": req.thickness_mm},
+        )
+        k_factor = _k_factor_or_422(req, params.bend_radius_mm)
+        solid = build_furniture_leg(params)
+        unfolded = unfold_furniture_leg_with_holes(params, k_factor)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid_parameters: {exc}") from exc
+
+    dxf = export_furniture_leg_dxf(
+        unfolded,
+        tmpdir / "out.dxf",
+        bend_radius_mm=params.bend_radius_mm,
+        bend_directions=tuple(b.direction for b in params.bends),
+    ).read_bytes()
+    pdf = export_furniture_leg_pdf(
+        params,
+        unfolded,
+        tmpdir / "out.pdf",
+        solid=solid,
+        permalink_url=_permalink_url(req.export_id),
+        material_label=req.material_code,
+        density_kg_m3=req.density_kg_m3,
+    ).read_bytes()
+    return dxf, pdf
+
+
 def _json_safe(value: Any) -> Any:
     """Доробка 049 (issue #274, рецензія Flash на PR #287): рекурсивно
     замінює NaN/±Infinity рядком перед JSON-серіалізацією 422-відповіді.
@@ -521,6 +561,9 @@ def _build_app() -> FastAPI:
             *validate_export_sheet(
                 req.template_slug, gate_params, req.thickness_mm, req.material_code
             ),
+            *validate_export_furniture_leg(
+                req.template_slug, gate_params, req.thickness_mm, req.material_code
+            ),
             *validate_export_holes(
                 req.template_slug, gate_params, req.thickness_mm, req.material_code
             ),
@@ -542,6 +585,8 @@ def _build_app() -> FastAPI:
                 dxf_data, pdf_data = _generate_perforated_panel(req, tmpdir)
             elif req.template_slug == "enclosed_shelf":
                 dxf_data, pdf_data = _generate_enclosed_shelf(req, tmpdir)
+            elif req.template_slug == "furniture_leg":
+                dxf_data, pdf_data = _generate_furniture_leg(req, tmpdir)
             else:
                 # Pydantic Literal вже відсіює інші, але type-narrow для mypy.
                 raise HTTPException(status_code=400, detail="unsupported_template")
