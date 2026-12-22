@@ -211,7 +211,7 @@ PK `(template_id, material_id)`.
 
 **Індекси:** `(ts DESC)`, `(event_type, ts DESC)`, `(template_slug, ts DESC)`.
 
-**No-PII інваріант:** жодного email/IP; `params` — тільки геометрія, матеріал, товщина й технічні ідентифікатори (`export_id`, `attempt_id`). Retention 12 міс (§7). Тест
+**No-PII інваріант:** жодного email/IP; `params` — тільки геометрія, матеріал, товщина й технічні ідентифікатори (`export_id`, `attempt_id`). `export_id` веде до рядка `exports`: щойно там з'явиться `user_id` (акаунти), він стане непрямим ключем до користувача. Старі події не мають `material_code`, `thickness_mm`, `export_id`. Retention 12 міс (§7). Тест
 «no-PII keys» — обов'язковий у PR 2.
 
 ---

@@ -194,6 +194,7 @@ describe.skipIf(!DATABASE_URL)("exports персист телеметрії — 
       eventType: "validation_rejected",
       templateSlug: "z_bracket",
       errorCode: "RADIUS_NOT_ALLOWED",
+      params: { material_code: "cold_rolled_steel", thickness_mm: 5 },
     });
     const exportRows = await client.db.select().from(schema.exports);
     expect(exportRows).toHaveLength(0);

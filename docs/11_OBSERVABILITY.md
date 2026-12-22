@@ -88,7 +88,9 @@ CREATE INDEX events_template_idx ON events (template_slug, ts DESC);
   `count(distinct params->>'attempt_id')`, а не `count(*)` подій; розподіл за `error_code`
   (розділ 1 нижче) лишається `count(*)` по кожному коду.
 - `export_requested.params.export_id` = `exports.id` = `export_feedback.export_id` → **відгук із
-  цеху поруч із геометрією, матеріалом і товщиною**. Події до цієї зміни цих трьох полів не мають.
+  цеху поруч із геометрією, матеріалом і товщиною**.
+- Старі події нових полів не мають: `export_requested` — `export_id`, `material_code`,
+  `thickness_mm`; `validation_rejected` — `material_code`, `thickness_mm`. Запити мають це враховувати.
 - `cad_started` / `cad_completed` → **чиста тривалість CAD** (без мережі/черги).
 - `export_completed.duration_ms − cad_completed.duration_ms` → **overhead pipeline** (черга +
   R2-upload + мережа).
@@ -117,17 +119,22 @@ const EventBase = z.object({
   session_hash: z.string().nullable(),
 });
 
+// матеріал і товщина обов'язкові, решта — довільна геометрія виробу
+const BlankParamsSchema = z
+  .object({ material_code: z.string(), thickness_mm: z.number() })
+  .passthrough();
+const ExportRequestedParamsSchema = BlankParamsSchema.extend({ export_id: z.string().uuid() });
+
 const ExportRequestedPayload = EventBase.extend({
   event_type: z.literal("export_requested"),
-  // знімок параметрів виробу + export_id, material_code, thickness_mm
-  params: ExportRequestedParams,
+  params: ExportRequestedParamsSchema,
 });
 
 const ValidationRejectedPayload = EventBase.extend({
   event_type: z.literal("validation_rejected"),
   // params.attempt_id — crypto.randomUUID() на запит, спільний для всіх подій
   // однієї спроби (issue #215); не похідний від IP/session_hash, колонки нема.
-  params: z.record(z.unknown()),
+  params: BlankParamsSchema,
   error_code: z.string(), // напр. "RADIUS_NOT_ALLOWED", "HOLES_OVERLAP"
 });
 

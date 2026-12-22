@@ -39,6 +39,22 @@ describe("EventPayloadSchema — discriminated union", () => {
     },
   );
 
+  it.each(["material_code", "thickness_mm"])("validation_rejected без %s не проходить", (key) => {
+    const payload = (params: Record<string, unknown>) => ({
+      event_type: "validation_rejected",
+      template_slug: "z_bracket",
+      session_hash: null,
+      params,
+      error_code: "RADIUS_NOT_ALLOWED",
+    });
+    const full = { bend_radius_mm: 2.5, ...BLANK };
+    const partial: Record<string, unknown> = { ...full };
+    delete partial[key];
+    // Повна подія проходить — отже, відмова нижче саме через відсутнє поле.
+    expect(EventPayloadSchema.safeParse(payload(full)).success).toBe(true);
+    expect(EventPayloadSchema.safeParse(payload(partial)).success).toBe(false);
+  });
+
   it("validation_rejected вимагає error_code", () => {
     const bad = EventPayloadSchema.safeParse({
       event_type: "validation_rejected",

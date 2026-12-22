@@ -1228,6 +1228,15 @@ describe("POST /exports — async flow", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(rec.inserts).toHaveLength(0);
       expect(rec.events.some((e) => e.event_type === "export_requested")).toBe(false);
+      expect(rec.events).toHaveLength(1);
+      expect(rec.events[0]).toMatchObject({
+        event_type: "validation_rejected",
+        error_code: "MATERIAL_NOT_FOUND",
+        params: {
+          material_code: VALID_REQUEST.material_code,
+          thickness_mm: VALID_REQUEST.thickness_mm,
+        },
+      });
       expect((store3 as unknown as { jobs: Map<string, unknown> }).jobs.size).toBe(before);
 
       await app3.close();
