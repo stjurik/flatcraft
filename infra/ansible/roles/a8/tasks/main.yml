@@ -479,6 +479,38 @@
     - orch-labels.tsv
     - gh-app-token.sh
     - orch-step-gh.sh
+    - orch-agy-jail.sh
+    - orchestrator-step.sh
+
+- name: Install the agy permission template of the orchestrator
+  # Чотири правила без жодної команди; orch-agy-jail.sh відмовляє на будь-який інший вміст.
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../tools/agy/orchestrator-permissions.json"
+    dest: /usr/local/libexec/a8-orch/orchestrator-permissions.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the step directories of the orchestrator
+  # input — дані кроку (модель читає), state — пам'ять скрипта (модель її не бачить).
+  ansible.builtin.file:
+    path: "{{ a8_orch_home }}/{{ item }}"
+    state: directory
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0700"
+    follow: false
+  loop:
+    - input
+    - state
+
+- name: Install the orchestrator step settings
+  ansible.builtin.template:
+    src: orchestrator-step.conf.j2
+    dest: /etc/a8/orchestrator-step.conf
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Print the A8 orchestrator profile on the controller
   # Рішення Архітектора 04.12 (hart-inbox #35; ADR-044 п.4, редакція 5 у #338):
@@ -1312,6 +1344,27 @@
     name: a8-tick.timer
     enabled: "{{ a8_tick_timer_enabled | bool }}"
     state: "{{ 'started' if a8_tick_timer_enabled | bool else 'stopped' }}"
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Install the orchestrator step service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - orchestrator-step.service
+    - orchestrator-step.timer
+  notify: Reload systemd
+
+- name: Set orchestrator step timer state from a8_orch_timer_enabled
+  # Як у таймера черги: стан описує змінна в git, а не рука.
+  ansible.builtin.systemd_service:
+    name: orchestrator-step.timer
+    enabled: "{{ a8_orch_timer_enabled | bool }}"
+    state: "{{ 'started' if a8_orch_timer_enabled | bool else 'stopped' }}"
     daemon_reload: true
   when: not ansible_check_mode
 

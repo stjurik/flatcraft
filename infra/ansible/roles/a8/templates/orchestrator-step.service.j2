@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+[Unit]
+Description=orchestrator step: one fresh agy session, then exit (ADR-044)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ a8_orch_user }}
+Group={{ a8_orch_user }}
+ExecStart=/usr/local/libexec/a8-orch/orchestrator-step.sh
+UMask=0077
+# До трьох кіл моделі плюс запас на git, двері й GitHub.
+TimeoutStartSec={{ a8_orch_round_timeout_s * 3 + 300 }}

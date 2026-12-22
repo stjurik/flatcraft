@@ -527,6 +527,16 @@ restrict,command="/usr/local/bin/a8-ctl" ssh-ed25519 AAAA… a8-ctl@t470
 
 Далі: правило «цілим рядком» у хуку разом з allow дверей (S3b′-3). `agy-call.sh` у libexec ще не встановлено.
 
+### 7-quinquies. Крок оркестратора за таймером (S3c)
+
+`orchestrator-step.timer` кожні 30 хв запускає `orchestrator-step.sh` від `orchestrator`. Таймер **вимкнений**: `a8_orch_timer_enabled: false`; вмикається зміною змінної в git після проб S3f. Модель — `a8_orch_model` через agy, на квоті Google (рішення yurii 2026-12-22).
+
+Модель команд не виконує. Крок збирає дані в `~orchestrator/input`, `orch-agy-jail.sh` запускає agy в `bwrap` (на запис — лише `~/outbox` і тимчасова копія `~/.gemini`; ключів App, a8-ctl і Claude Code всередині не існує), а план з `outbox/actions` крок перевіряє рядок за рядком і кличе двері. Без змін у даних модель не викликається, але не довше 6 годин.
+
+- **Журнал:** `journalctl -u orchestrator-step`. Пам'ять скрипта — `~orchestrator/state/`.
+- **Зупинити:** файл `~orchestrator/STOP` або мітка `STOP` на будь-якому відкритому записі hart-inbox.
+- **V30:** `--dry-run` від `orchestrator` проходить, стан таймера збігається зі змінною; з увімкненим таймером «пропущено» (немає ключа App чи логіну agy) — помилка.
+
 ## 8. Змінні
 
 Усі — у [`defaults/main.yml`](defaults/main.yml), префікс `a8_`. Дефолти там **консервативні**: вони обслуговують підйом чистої машини, де ще нічого не перевірено.

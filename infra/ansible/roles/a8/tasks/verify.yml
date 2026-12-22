@@ -1080,6 +1080,8 @@
     - orch-labels.tsv
     - gh-app-token.sh
     - orch-step-gh.sh
+    - orch-agy-jail.sh
+    - orchestrator-step.sh
   register: a8_v_lx
 
 - name: V29b — checksums of the same scripts in the repository
@@ -1268,6 +1270,63 @@
       orch-step-gh.sh без дієслова rc={{ a8_v_step_door.rc }} (мусить бути 126, не відмова середовища) {{ a8_v_step_door.stderr | default('') }};
       orch-queue.sh у брудному середовищі play rc={{ a8_v_dirty_door.rc }} (мусить бути 126 «середовище з») {{ a8_v_dirty_door.stderr | default('') }}
     success_msg: "двері orch-queue.sh status, читач outbox і відмова orch-gh.sh від orchestrator — працюють; брудне середовище play двері відхиляють"
+    quiet: true
+
+# ─── V30. Крок оркестратора: встановлено, проходить насухо, таймер за змінною (S3c) ─
+- name: V30a — as orchestrator — dry run of the step from libexec
+  # Усе локальне: STOP, lock, клон на origin/main, налаштування. Моделі й запису немає.
+  ansible.builtin.command:
+    argv:
+      [
+        /usr/bin/env,
+        -u,
+        PYTHONNOUSERSITE,
+        /usr/local/libexec/a8-orch/orchestrator-step.sh,
+        --dry-run,
+      ]
+    chdir: /
+  register: a8_v_step
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V30b — read the step timer state
+  ansible.builtin.command:
+    argv: [systemctl, is-enabled, orchestrator-step.timer]
+  register: a8_v_step_timer
+  changed_when: false
+  failed_when: false
+
+- name: V30c — checksum of the agy permission template
+  ansible.builtin.stat:
+    path: /usr/local/libexec/a8-orch/orchestrator-permissions.json
+    checksum_algorithm: sha256
+  register: a8_v_step_tpl
+
+- name: V30c2 — checksum of the same template in the repository
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../tools/agy/orchestrator-permissions.json"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: a8_v_step_tpl_repo
+
+- name: V30d — the step runs dry and the timer matches a8_orch_timer_enabled
+  # «зайнято» і «STOP» — чинні стани живої машини. Увімкнений таймер з «пропущено»
+  # (немає ключа App чи логіну agy) — кожен крок падав би.
+  ansible.builtin.assert:
+    that:
+      - a8_v_step.rc == 0
+      - a8_v_step.stdout is search('dry-run: OK|зайнято|STOP|пауза квоти|пропуск')
+      - not (a8_orch_timer_enabled | bool) or 'пропущено' not in a8_v_step.stdout
+      - (a8_v_step_timer.stdout == 'enabled') == (a8_orch_timer_enabled | bool)
+      - a8_v_step_tpl.stat.exists
+      - a8_v_step_tpl.stat.checksum == a8_v_step_tpl_repo.stat.checksum
+    fail_msg: >-
+      крок --dry-run rc={{ a8_v_step.rc }}: {{ a8_v_step.stdout | default('') }} {{ a8_v_step.stderr | default('') }};
+      таймер {{ a8_v_step_timer.stdout | default('') }}, очікувано enabled={{ a8_orch_timer_enabled }}
+    success_msg: "крок оркестратора: {{ a8_v_step.stdout_lines | last | default('') }}; таймер {{ a8_v_step_timer.stdout }}"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────
