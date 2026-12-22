@@ -11,6 +11,11 @@ from flatcraft_cad.validate.enclosed_shelf import (
     validate_enclosed_shelf,
     validate_export_enclosed_shelf,
 )
+from flatcraft_cad.validate.furniture_leg import (
+    FurnitureLegError,
+    validate_export_furniture_leg,
+    validate_furniture_leg,
+)
 from flatcraft_cad.validate.hole_shape import (
     HoleShapeError,
     validate_export_hole_shape,
@@ -46,6 +51,7 @@ from flatcraft_cad.validate.types import (
 __all__ = [
     "BendError",
     "EnclosedShelfError",
+    "FurnitureLegError",
     "HoleError",
     "HoleShapeError",
     "ParameterTypeError",
@@ -58,12 +64,14 @@ __all__ = [
     "validate_enclosed_shelf",
     "validate_export",
     "validate_export_enclosed_shelf",
+    "validate_export_furniture_leg",
     "validate_export_hole_shape",
     "validate_export_holes",
     "validate_export_perforation",
     "validate_export_profile",
     "validate_export_sheet",
     "validate_export_types",
+    "validate_furniture_leg",
     "validate_hole_shape",
     "validate_holes",
     "validate_perforation",

@@ -157,6 +157,15 @@ def _axis_dimensions_mm(
             )
         return width, height
 
+    if template_slug == "furniture_leg":
+        plate, h, foot = f("plate_length_mm"), f("height_mm"), f("foot_length_mm")
+        length = (
+            plate + h + foot - 4 * (t + r) + 2 * ba
+            if plate is not None and h is not None and foot is not None
+            else None
+        )
+        return f("width_mm"), length
+
     if template_slug == "perforated_panel":
         length = f("length_mm")
         width_p = f("width_mm")
