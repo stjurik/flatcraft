@@ -6,8 +6,9 @@
 > не редагуй його під конкретну деталь. Референс заповненого екземпляра —
 > `docs/parts/l_bracket.md` (canonical шаблон, ADR-033/docs/12 §6); саме його
 > `agy` перевірятиме adversarial-кейсами на Етапі 3
-> (`docs/promts/master-registry-track.md`). `docs/promts/new-part-run.md` на
-> вході бере заповнений `docs/parts/<slug>.md`, НЕ цей бланк.
+> (`docs/promts/master-registry-track.md`). Промпт
+> `docs/promts/new-part-run.md` ще не написано; коли з'явиться, він братиме на
+> вході заповнений `docs/parts/<slug>.md`, НЕ цей бланк.
 
 > **Контекст для ШІ-агента:** Заповнений `docs/parts/<slug>.md` — єдине
 > джерело істини для реалізації нової деталі у платформі hart.crimea.ua |
