@@ -138,6 +138,9 @@ c1="${1##*/}"
 # Задача gemini: нові об'єкти — у сховище задачі, як у справжньому контейнері
 # (обгортка задає GIT_OBJECT_DIRECTORY); тоді імпорт тіку справді переносить їх.
 echo "objdir ${c1} ${A8_OBJ_DIR:+set} admin=${A8_WT_ADMIN:+set}" >>"$CALLS"
+# Контрольна сума lefthook: файл задачі (A8_LH_SUM) і ціль на хості — звичайні
+# файли; значень у журнал не пишемо, лише стан.
+echo "lhsum ${c1} sum=$([[ -n "${A8_LH_SUM:-}" ]] && { [[ -f "$A8_LH_SUM" && ! -L "$A8_LH_SUM" ]] && echo file || echo bad; } || echo none) host=$([[ -f "$REPO/.git/info/lefthook.checksum" && ! -L "$REPO/.git/info/lefthook.checksum" ]] && echo file || echo none)" >>"$CALLS"
 if [[ -n "${A8_OBJ_DIR:-}" ]]; then
   export GIT_OBJECT_DIRECTORY="$A8_OBJ_DIR" GIT_ALTERNATE_OBJECT_DIRECTORIES="$REPO/.git/objects"
 fi
@@ -976,6 +979,10 @@ run_executor_scenarios() {
   [[ "$(jl .result)" == no-credential && -n "$objs" ]] && ! grep -qv ' set admin=set$' <<<"$objs" &&
     ok "задача gemini: усі контейнери — зі своїм сховищем об'єктів і адмінкою worktree" ||
     bad "сховище задачі gemini: $(tr '\n' ';' <<<"$objs"); $(last)"
+  lhs="$(grep '^lhsum ' "$LOGS/runner-calls" | sort -u)"
+  [[ -n "$lhs" ]] && ! grep -qv ' sum=file host=file$' <<<"$lhs" &&
+    ok "задача gemini: усі контейнери — з файлом контрольної суми lefthook задачі; ціль на хості створено" ||
+    bad "lefthook.checksum задачі gemini: $(tr '\n' ';' <<<"$lhs")"
   b="$(git -C "$ROOT/repo" rev-parse -q --verify refs/heads/ai/g 2>/dev/null)"
   [[ -n "$b" ]] && git -C "$ROOT/repo" cat-file -e "$b:result.txt" 2>/dev/null &&
     [[ "$(git -C "$ROOT/repo" cat-file -p "$b:result.txt")" == MARKER ]] &&
@@ -994,6 +1001,49 @@ run_executor_scenarios() {
   objs="$(grep '^objdir ' "$LOGS/runner-calls" | sort -u)"
   [[ -n "$objs" ]] && ! grep -qv ' admin=$' <<<"$objs" && ! grep -q ' set ' <<<"$objs" &&
     ok "задача claude: без сховища задачі й адмінки — спільний .git, як і був" || bad "claude objdir: $(tr '\n' ';' <<<"$objs")"
+  lhs="$(grep '^lhsum ' "$LOGS/runner-calls" | sort -u)"
+  [[ -n "$lhs" ]] && ! grep -qv ' sum=none ' <<<"$lhs" &&
+    ok "задача claude: файла контрольної суми задачі немає — .git і так на запис" || bad "claude lhsum: $(tr '\n' ';' <<<"$lhs")"
+  teardown
+  # Ціль контрольної суми на хості — симлінк, живий або битий: тік не пише за
+  # ним і агента не запускає (пілот #248, 20.12). Відкидає вже перший hgit.
+  local lk
+  for lk in живий битий; do
+    [[ "$lk" == живий ]] || teardown
+    setup
+    [[ "$lk" == живий ]] && echo KEEP >"$ROOT/victim"
+    mkdir -p "$ROOT/repo/.git/info"
+    rm -f "$ROOT/repo/.git/info/lefthook.checksum"
+    ln -s "$ROOT/victim" "$ROOT/repo/.git/info/lefthook.checksum"
+    enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
+    AGENT_MODE=work tick
+    [[ "$(jl .result)" == failed && "$(jl .detail)" == *lefthook.checksum* &&
+      "$(cat "$ROOT/victim" 2>/dev/null)" == "$([[ "$lk" == живий ]] && echo KEEP)" ]] &&
+      [[ "$lk" == живий || ! -e "$ROOT/victim" ]] && ! grep -q '^run-agent' "$LOGS/runner-calls" 2>/dev/null &&
+      ok "ціль lefthook.checksum на хості — $lk симлінк → failed, жодного контейнера, ціль симлінка не змінено" ||
+      bad "ціль-симлінк ($lk): $(last); victim=$(cat "$ROOT/victim" 2>&1)"
+  done
+  teardown
+  # Гілки самого тіку, до яких симлінк не доходить (контрприклад Neon, PR #397):
+  # наявну суму головного клону (її пише смуга Claude) не обнулено; тека на
+  # місці файла → відмова до першого контейнера.
+  setup
+  mkdir -p "$ROOT/repo/.git/info"
+  echo KEEP >"$ROOT/repo/.git/info/lefthook.checksum"
+  enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
+  AGENT_MODE=work tick
+  [[ "$(jl .result)" == no-credential && "$(cat "$ROOT/repo/.git/info/lefthook.checksum")" == KEEP ]] &&
+    ok "наявний lefthook.checksum головного клону після задачі gemini не змінено" ||
+    bad "наявна сума: $(last); вміст=$(cat "$ROOT/repo/.git/info/lefthook.checksum" 2>&1)"
+  teardown
+  setup
+  mkdir -p "$ROOT/repo/.git/info/lefthook.checksum"
+  enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
+  AGENT_MODE=work tick
+  [[ "$(jl .result)" == failed && "$(jl .detail)" == lane-home:*lefthook.checksum* ]] &&
+    ! grep -q '^run-agent' "$LOGS/runner-calls" 2>/dev/null &&
+    ok "тека на місці lefthook.checksum → failed (lane-home), жодного контейнера" ||
+    bad "ціль-тека: $(last)"
   teardown
   setup
   enqueue 001-g "$(gem g 'grep -q MARKER result.txt')"
@@ -2529,6 +2579,10 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   mutate "повтору gemini немає" 's/  \[\[ "\$executor" == gemini \]\] && gemini_retry "\$orc"\n//'
   mutate "осиротілу теку agy-run не прибрано" 's/\nrm_tree "\$A8_LOGS_DIR\/agy-run"\n/\n/'
   mutate "worktree gemini з гілкою, а не відокремлений" 's/hgit worktree add --quiet --detach "\$wt" "\$base"/hgit worktree add --quiet -b "\$branch" "\$wt" "\$base"/'
+  mutate "контрольну суму lefthook не передано контейнерам" 's/  export A8_LH_SUM="\$lane_root\/lefthook.checksum"\n//'
+  mutate "ціль lefthook.checksum на хості не створено" 's/ && : >"\$lh_host"; \}/; }/'
+  mutate "наявну суму lefthook головного клону обнулено" 's/\{ \[\[ -f "\$lh_host".*?false; \}; \} &&/: >"\$lh_host" &&/s'
+  mutate "теку на місці lefthook.checksum прийнято" 's/\[\[ -f "\$lh_host" && /[[ -e "\$lh_host" && /'
   mutate "сховище задачі не передано контейнерам" 's/ A8_WT_ADMIN="\$wt_admin" A8_OBJ_DIR="\$lane_root\/obj.git\/objects"\n/\n/'
   mutate "імпорт без fetch.fsckObjects" 's/hgit -c fetch\.fsckObjects=true -c transfer\.fsckObjects=true fetch/hgit fetch/'
   mutate "збій імпорту: STOP перевірено до прибирання worktree" 's/    wt_left=""\n/    if stop_requested; then stop_task "під час агента"; fi\n    wt_left=""\n/'
