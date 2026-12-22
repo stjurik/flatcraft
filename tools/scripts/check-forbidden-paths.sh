@@ -42,6 +42,8 @@ FORBIDDEN_PATTERNS=(
   '^tools/scripts/orch-[^/]*$'
   '^tools/scripts/orchestrator-step(\.test)?\.sh$'
   '^tools/scripts/check-(agy-scope|leak)(\.test)?\.sh$'
+  # Клас PR для кроку оркестратора: скрипт із libexec і три, які він сам кличе.
+  '^tools/scripts/(review-class|journal-rules|agy-stats-summary|agy-opus-budget)(\.test)?\.sh$'
   # Профілі дозволів agy: executor-permissions.json роль ставить на хост як
   # шаблон профілю виконавця gemini, permissions.json — профіль рецензента.
   # Агент, що розширив би їх (`command(bash)`, `write_file(*)`), розширив би

@@ -482,6 +482,10 @@
     - orch-step-gh.sh
     - orch-agy-jail.sh
     - orchestrator-step.sh
+    - review-class.sh
+    - journal-rules.sh
+    - agy-stats-summary.sh
+    - agy-opus-budget.sh
 
 - name: Install the agy permission template of the orchestrator
   # Чотири правила без жодної команди; orch-agy-jail.sh відмовляє на будь-який інший вміст.

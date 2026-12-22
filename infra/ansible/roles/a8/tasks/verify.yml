@@ -1083,6 +1083,10 @@
     - orch-step-gh.sh
     - orch-agy-jail.sh
     - orchestrator-step.sh
+    - review-class.sh
+    - journal-rules.sh
+    - agy-stats-summary.sh
+    - agy-opus-budget.sh
   register: a8_v_lx
 
 - name: V29b — checksums of the same scripts in the repository

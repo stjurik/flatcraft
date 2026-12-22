@@ -30,6 +30,7 @@ setup() {
   mkdir -p "$R/seed/docs/promts"
   echo "промпт" >"$R/seed/docs/promts/orchestrator-step.md"
   echo "рецензія" >"$R/seed/docs/promts/orchestrator-review.md"
+  seq 40 >"$R/seed/shared.txt"
   git -C "$R/seed" add -A
   git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm init
   git -C "$R/seed" push -q origin main 2>/dev/null
@@ -53,12 +54,13 @@ case "\$1" in
   heartbeat) cp "\$2" "$R/heartbeat" ;;
   issue) cat "$D/issue-\$3" ;;
   pr) cat "$D/pr-\$2" ;;
-  comment) cp "$H/outbox/\$4" "$R/comment" 2>/dev/null; exit 0 ;;
+  comment) cp "$H/outbox/\$4" "$R/comment-\$2" 2>/dev/null; exit 0 ;;
   *) cat "$D/\$1" 2>/dev/null; exit 0 ;;
 esac
 S
   chmod +x "$L/orch-gh.sh"
   cp "$L/orch-gh.sh" "$L/orch-step-gh.sh"
+  cp "$HERE"/{review-class,journal-rules,agy-stats-summary,agy-opus-budget}.sh "$L/"
   cp "$L/orch-gh.sh" "$L/orch-queue.sh"
   printf '#!/bin/bash\ncat "$HOME/outbox/$1"\n' >"$L/orch-outbox-read.py"
   # agy-заглушка: коло N бере план $D/plan-N; код — $D/agy-rc; вивід — $D/agy-out.
@@ -238,13 +240,17 @@ done_
 pr_with_diff() { # гілка PR 5 у origin; main тим часом пішов далі
   git -C "$R/seed" checkout -qb feature
   echo "рядок автора" >"$R/seed/feature.txt"
+  echo "кінець" >>"$R/seed/shared.txt"
   git -C "$R/seed" add -A
-  git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm feature
+  git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm "feature
+
+Co-Authored-By: ${1:-Claude Sonnet 5.5} <x@x>"
   git -C "$R/seed" push -q origin HEAD:refs/pull/5/head 2>/dev/null
   SHA="$(git -C "$R/seed" rev-parse HEAD)"
   echo "{\"number\":5,\"head\":\"$SHA\"}" >"$D/pr-5"
   git -C "$R/seed" checkout -q main
   echo new >"$R/seed/later.txt"
+  sed -i '1i початок' "$R/seed/shared.txt" # зсуває рядки diff'у PR, не його зміст
   git -C "$R/seed" add -A
   git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm later
   git -C "$R/seed" push -q origin main 2>/dev/null
@@ -253,10 +259,11 @@ setup; pr_with_diff
 echo "✅ блокуючого немає" >"$D/review"
 printf 'review 5 main\nreview 5 counter\n' >"$D/plan-1"
 step; rc=$?
-check "7: рецензію опубліковано в PR" called "orch-gh.sh comment flatcraft 5 review-comment.md"
-check "7: текст моделі — дослівно" grep -qx "✅ блокуючого немає" "$R/comment"
-check "7: у заголовку роль і модель з лога" grep -qx "## Рецензія: main, Gemini Test (High)" "$R/comment"
-check "7: у коментарі — голова PR" grep -qF "$SHA" "$R/comment"
+check "7: рецензія — приватно, у запис спринту" called "orch-gh.sh comment hart-inbox 72 review-comment.md"
+check "7: у публічний PR сама не йде" no grep -q "comment flatcraft" "$R/calls"
+check "7: текст моделі — дослівно" grep -qx "✅ блокуючого немає" "$R/comment-hart-inbox"
+check "7: у заголовку роль і модель з лога" grep -qx "## Рецензія PR 5: main, Gemini Test (High)" "$R/comment-hart-inbox"
+check "7: у коментарі — голова PR" grep -qF "$SHA" "$R/comment-hart-inbox"
 check "7: модель за роллю" test "$(paste -sd' ' "$R/agy-models")" = "gemini-test gemini-main"
 check "7: diff — зміни автора" grep -q "рядок автора" "$R/input-2/review.diff"
 check "7: diff — без чужих змін main" no grep -q later "$R/input-2/review.diff"
@@ -264,6 +271,52 @@ check "7: приватного hart-inbox рецензент не бачить" 
 check "7: друга рецензія за крок — відмова" grep -q "ВІДХИЛЕНО кроком: review 5 counter" "$H/state/last-results.txt"
 check "7: код гілки PR не виписано" no test -e "$H/hart/feature.txt"
 check "7: крок ok" test "$rc" = 0
+# Наступний крок: рецензія й дані PR — у вході, публікація — рядком плану.
+printf '| 1 | перевірено |\n' >"$H/outbox-table"
+sed -i "s|^n=|cp '$H/outbox-table' '$H/outbox/table.md'; n=|" "$L/orch-agy-jail.sh"
+printf 'review 5 main\npublish 5 main table.md\npublish 5 main table.md\npublish 5 security table.md\n' >"$D/plan-3"
+step
+C="$R/input-3/pr-5-change.txt"
+check "7: рецензія чинна й не опублікована — видно" grep -q '^- main, голова .*чинна, у PR ще НЕ опубліковано; текст: review-5-main.md' "$C"
+check "7: текст рецензії — у вході" grep -qx "✅ блокуючого немає" "$R/input-3/review-5-main.md"
+check "7: клас PR" grep -q '^клас: звичайний' "$C"
+check "7: автор — за підписом коміту" grep -qx 'Автор коду: Claude' "$C"
+check "7: diff для звірки" grep -q "рядок автора" "$R/input-3/pr-5.diff"
+check "7: publish — у PR, з таблицею й дослівним текстом" test "$(grep -cx '| 1 | перевірено |\|✅ блокуючого немає' "$R/comment-flatcraft")" = 2
+check "7: publish двічі — один коментар" test "$(grep -c 'comment flatcraft' "$R/calls")" = 1
+check "7: publish без рецензії — відмова" grep -q "publish 5 security table.md — такої рецензії" "$H/state/last-results.txt"
+check "7: той самий зміст удруге не рецензуємо" grep -q "review 5 main — цей зміст" "$H/state/last-results.txt"
+# Чисте злиття main — рецензія чинна; правка — застаріла.
+git -C "$R/seed" checkout -q feature
+git -C "$R/seed" -c user.email=t@t -c user.name=t merge -q --no-edit main
+new_head() { git -C "$R/seed" push -q origin HEAD:refs/pull/5/head; echo "{\"number\":5,\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; }
+new_head; echo нічого >"$D/plan-4"; step
+check "7: злиття main — рецензія чинна, опублікована" grep -q 'чинна, у PR опубліковано' "$R/input-4/pr-5-change.txt"
+echo ще >>"$R/seed/feature.txt"
+git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qam more
+new_head; echo нічого >"$D/plan-5"; step
+check "7: відмову позаминулого кроку ще видно" grep -q "publish 5 security" "$R/input-5/previous-results.txt"
+check "7: правка — рецензія застаріла" grep -q 'ЗАСТАРІЛА' "$R/input-5/pr-5-change.txt"
+echo '[]' >"$D/pr-list"; echo нічого >"$D/plan-6"; step
+check "7: PR закрито — пам'ять прибрано" test ! -s "$H/state/reviews/index.tsv" -a ! -e "$H/state/reviews/5-main.md"
+done_
+setup; pr_with_diff; echo ок >"$D/review"
+echo "review 5 counter" >"$D/plan-1"; echo "review 5 counter-claude" >"$D/plan-3"; step; echo x >"$D/issue-80.x"; echo '{"body":"б","comments":[]}' >"$D/issue-80"; step
+check "7: контрприклади — одні на PR" test "$(grep -c "контрприклади на цей PR уже були" "$H/state/last-results.txt")/$(runs)" = 1/3
+done_
+setup; pr_with_diff; echo ок >"$D/review"; sed -i 's/comment) /comment) exit 1; /' "$L/orch-gh.sh"; echo "review 5 main" >"$D/plan-1"; step
+check "7: коментар відмовив — рецензія лишилась у пам'яті" grep -qx ок "$H/state/reviews/5-main.md"
+done_
+for a in "Gemini 4 Neon:Gemini (Neon)" "Gemini 4 Hydrogen:Gemini" "Хтось:не названо"; do
+  setup; pr_with_diff "${a%:*}"; echo нічого >"$D/plan-1"; step
+  check "7: підпис «${a%:*}» → ${a#*:}" grep -qx "Автор коду: ${a#*:}" "$R/input-1/pr-5-change.txt"
+  done_
+done
+setup; pr_with_diff; rm "$L/review-class.sh"; echo нічого >"$D/plan-1"; step
+check "7: клас не визначено — ризиковий" grep -q '^клас: ризиковий' "$R/input-1/pr-5-change.txt"
+done_
+setup; echo "$(date -u +%F) 9" >"$H/state/created"; printf 'orch-gh.sh inbox-new a.md справа\norch-gh.sh inbox-new b.md справа\n' >"$D/plan-1"; step
+check "7: десять нових записів на добу" test "$(grep -c inbox-new "$R/calls")" = 1
 done_
 for role in counter:gemini-counter main-claude:claude-test counter-claude:claude-test security:claude-test; do
   setup; pr_with_diff; echo ок >"$D/review"; echo "review 5 ${role%:*}" >"$D/plan-1"; step
@@ -271,7 +324,7 @@ for role in counter:gemini-counter main-claude:claude-test counter-claude:claude
   done_
 done
 setup; pr_with_diff; echo "review 5 main" >"$D/plan-1"; step
-check "7: рецензент нічого не написав — без коментаря" no test -e "$R/comment"
+check "7: рецензент нічого не написав — без коментаря" no test -e "$R/comment-hart-inbox"
 check "7: рецензія не вдалась — причина видна" grep -q "рецензія не вдалась: no_plan" "$H/state/last-results.txt"
 check "7: рецензія не вдалась — наступний крок не «без змін»" no test -e "$H/state/seen"
 done_
@@ -286,7 +339,7 @@ for c in "main:yes" "security:no"; do
 done
 setup; pr_with_diff; echo ок >"$D/review"; echo "{\"number\":5,\"head\":\"$(printf '%040d' 1)\"}" >"$D/pr-5"
 echo "review 5 main" >"$D/plan-1"; step
-check "7: голова змінилась під час кроку — рецензії немає" test ! -e "$R/comment" -a "$(runs)" = 1
+check "7: голова змінилась під час кроку — рецензії немає" test ! -e "$R/comment-hart-inbox" -a "$(runs)" = 1
 done_
 setup; echo "review 9 main" >"$D/plan-1"; step
 check "7: PR немає серед відкритих — відмова" grep -q "серед відкритих PR такого немає" "$H/state/last-results.txt"
@@ -356,7 +409,18 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "lock успадковано" '"$@" 9>&-; }' '"$@"; }' &
     mutant "без паузи квоти" 'echo "$(($(date +%s) + COOLDOWN_S))"' 'true' &
     mutant "рецензент бачить hart-inbox" 'find "$INPUT" "$OUTBOX" -mindepth 1 -delete || return 1' 'true' &
-    mutant "голову не звірено" '[[ "$(g rev-parse refs/orch/review)" == "$sha" ]]' 'true' &
+    mutant "голову не звірено" '[[ "$(g rev-parse "refs/orch/pr-$1")" == "$2" ]]' 'true' &
+    wait
+    mutant "рецензія одразу в PR" 'comment hart-inbox "$sprint" review-comment.md' 'comment flatcraft "$review_n" review-comment.md' &
+    mutant "publish двічі" '[[ "$(cut -f5 <<<"$row")" == no ]]' 'true' &
+    mutant "зміст з номерами рядків" '/^(index |@@ )/d' '/^nope/d' &
+    mutant "контрприклади повторно" '$2 ~ /^counter/ { f = 1 }' '0 { f = 1 }' &
+    wait
+    mutant "та сама рецензія двічі" '$2 == r && $4 == id { f = 1 }' '0 { f = 1 }' &
+    mutant "без добової стелі" '>= MAX_CREATED_DAY' '>= 999' &
+    mutant "клас мовчки зник" '|| echo "клас: ризиковий' '|| echo "?' &
+    mutant "давні відмови забуто" 'cat "$STATE/history.txt" "$STATE/last-results.txt"' 'cat "$STATE/last-results.txt"' &
+    wait
     mutant "дві рецензії за крок" 'if [[ -n "$review_n" ]]; then' 'if false; then' &
     mutant "seen після невдалої рецензії" '&& "$review_ok" == 1 ]] && echo' ']] && echo' &
     wait
