@@ -29,7 +29,7 @@ import { useReducedMotion } from "../hooks/use-reduced-motion.js";
 import { viewportQuality } from "../lib/viewport-quality.js";
 import { computeCameraPlacement } from "./camera-placement.js";
 
-function compileShape(commands: readonly ShapeCommand[]): Shape {
+export function compileShape(commands: readonly ShapeCommand[]): Shape {
   const shape = new Shape();
   for (const cmd of commands) {
     switch (cmd.kind) {

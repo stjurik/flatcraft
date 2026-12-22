@@ -16,6 +16,7 @@
 import {
   CORNER_ANGLE_DEFAULT_PARAMETERS,
   ENCLOSED_SHELF_DEFAULT_PARAMETERS,
+  FURNITURE_LEG_DEFAULT_PARAMETERS,
   L_BRACKET_DEFAULT_PARAMETERS,
   PERFORATED_PANEL_DEFAULT_PARAMETERS,
   WALL_SHELF_DEFAULT_PARAMETERS,
@@ -177,6 +178,18 @@ export const SEED_TEMPLATES: ReadonlyArray<TemplateSeed> = [
     isPublished: true,
     defaultParameters: PERFORATED_PANEL_DEFAULT_PARAMETERS,
     previewImageUrl: "/template-previews/perforated_panel.png",
+  },
+  {
+    slug: "furniture_leg",
+    nameUk: "Меблева ніжка",
+    nameEn: "Furniture leg",
+    descriptionUk:
+      "Ніжка для меблів із цільного листа: монтажна пластина з отворами під шурупи, стінка й опорна лапка.",
+    descriptionEn:
+      "One-piece sheet metal furniture leg: mounting plate with screw holes, wall and foot.",
+    isPublished: true,
+    defaultParameters: FURNITURE_LEG_DEFAULT_PARAMETERS,
+    previewImageUrl: "/template-previews/furniture_leg.png",
   },
   {
     slug: "enclosed_shelf",

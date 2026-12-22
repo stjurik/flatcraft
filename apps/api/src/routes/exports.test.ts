@@ -5,7 +5,7 @@
  * final state. SSE-streaming тестується окремо в integration (e2e),
  * бо app.inject() не тримає persistent connection.
  */
-import type { EventPayload } from "@flatcraft/types";
+import { FURNITURE_LEG_DEFAULT_PARAMETERS, type EventPayload } from "@flatcraft/types";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -219,6 +219,37 @@ describe("POST /exports — async flow", () => {
     });
     expect(res.statusCode).toBe(202);
   });
+
+  it.each([
+    [2, "cold_rolled_steel", 202, null],
+    [2.5, "cold_rolled_steel", 422, "THICKNESS_NOT_ALLOWED"],
+    [2, "aluminum_5754", 422, "MATERIAL_NOT_ALLOWED"],
+  ] as const)(
+    "furniture_leg t=%d мм, %s → %d",
+    async (thickness_mm, material_code, status, code) => {
+      fetchSpy.mockResolvedValue(
+        new Response(JSON.stringify(UPSTREAM_OK_BODY), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      const res = await app.inject({
+        method: "POST",
+        url: "/exports",
+        payload: {
+          template_slug: "furniture_leg",
+          parameters: FURNITURE_LEG_DEFAULT_PARAMETERS,
+          material_code,
+          thickness_mm,
+        },
+      });
+      expect(res.statusCode).toBe(status);
+      if (code !== null) {
+        expect(res.body).toContain(code);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("issue #237 п.1: enclosed_shelf з bends[1].direction='down' → 4xx, job не створюється", async () => {
     const before = (store as unknown as { jobs: Map<string, unknown> }).jobs.size;
@@ -929,6 +960,43 @@ describe("POST /exports — async flow", () => {
       expect(types).toEqual(["export_requested", "cad_started", "export_failed"]);
       const failed = rec.events.find((e) => e.event_type === "export_failed");
       expect(failed).toMatchObject({ error_code: "CAD_WORKER_500" });
+      expect(rec.completions.at(-1)?.patch.status).toBe("failed");
+
+      await app2.close();
+    });
+
+    it("cad-worker мовчить → job failed за таймаутом, а не «running» назавжди", async () => {
+      const rec = recordingTelemetry();
+      const app2 = await createServer({
+        logger: false,
+        dbUrl: DUMMY_DB_URL,
+        jobStore: new JobStore({ retentionMs: 60_000 }),
+        telemetry: rec.telemetry,
+        materialDensity: stubMaterialDensity,
+        cadTimeoutMs: 20,
+      });
+      // Як справжній fetch: відповіді немає, доки не спрацює signal.
+      fetchSpy.mockImplementation(
+        (_url: unknown, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      );
+
+      const create = await app2.inject({ method: "POST", url: "/exports", payload: VALID_REQUEST });
+      expect(create.statusCode).toBe(202);
+      const { id } = create.json<{ id: string }>();
+      await vi.waitFor(async () => {
+        const job = await app2.inject({ method: "GET", url: `/exports/${id}` });
+        expect(job.json()).toMatchObject({ status: "failed" });
+        // Без технічного тексту: сайт показує власне повідомлення мовою сторінки.
+        expect(job.json()).not.toHaveProperty("error");
+      });
+
+      expect(rec.events.at(-1)).toMatchObject({
+        event_type: "export_failed",
+        error_code: "CAD_TIMEOUT",
+      });
       expect(rec.completions.at(-1)?.patch.status).toBe("failed");
 
       await app2.close();

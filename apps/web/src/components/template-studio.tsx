@@ -31,7 +31,8 @@ export type TemplateStudioSlug =
   | "corner_angle"
   | "wall_shelf"
   | "perforated_panel"
-  | "enclosed_shelf";
+  | "enclosed_shelf"
+  | "furniture_leg";
 
 export interface EditorRenderProps<T> {
   readonly value: T;
@@ -103,6 +104,7 @@ const SLUGS_WITH_BENDS: ReadonlySet<TemplateStudioSlug> = new Set([
   "corner_angle",
   "wall_shelf",
   "enclosed_shelf",
+  "furniture_leg",
   // ADR-030/031: перфо-монтажна панель — 4 гиби (ребра) → matrix-валідація.
   "perforated_panel",
 ]);
