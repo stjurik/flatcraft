@@ -180,13 +180,12 @@ FAIL_CLASSES_DIR="$T/nl" run add b-cls "два" https://e.org/2 >/dev/null
 # означає пропущену задачу: саме так лічильник мовчав до 2026-12-22 (#285).
 registry_errors() { # registry_errors <тека> — друкує кожну ваду реєстру
   awk -F'\t' '
-    FNR == 1 { file++ }
-    file == 1 {
-      if (NF != 3 || $3 !~ /^(-|[0-9]+)$/) print "classes.tsv:" FNR ": хибний рядок"
+    FILENAME == ARGV[1] {
+      if (NF != 3 || $1 !~ /^[a-z0-9-]+$/ || $3 !~ /^(-|[0-9]+)$/) print "classes.tsv:" FNR ": хибний рядок"
       if ($1 in issue) print "classes.tsv:" FNR ": клас " $1 " двічі"
       issue[$1] = $3; next
     }
-    NF != 4 || $1 !~ /^[0-9]+-[0-9]+-[0-9]+$/ || $4 !~ /^https?:/ { print "cases.tsv:" FNR ": хибний рядок" }
+    NF != 4 || $1 !~ /^[0-9]+-[0-9]+-[0-9]+$/ || $4 !~ /^https?:\/\// { print "cases.tsv:" FNR ": хибний рядок" }
     !($2 in issue) { print "cases.tsv:" FNR ": клас " $2 " не зареєстровано" }
     { n[$2]++ }
     END { for (c in n) if (n[c] >= 3 && issue[c] == "-") print "клас " c ": випадків " n[c] ", а задачі немає" }
@@ -203,6 +202,8 @@ printf '2026-01-03\tx\tв\thttps://e.org/3\n' >>"$T/reg/cases.tsv"
 [[ "$(registry_errors "$T/reg")" == *"задачі немає"* ]] && ok "три випадки без задачі → помилка" || bad "три випадки без задачі не помічено"
 printf '2026-01-03\ty\tв\thttps://e.org/3\n' >>"$T/reg/cases.tsv"
 [[ "$(registry_errors "$T/reg")" == *"y не зареєстровано"* ]] && ok "незареєстрований клас → помилка" || bad "незареєстрований клас не помічено"
+: >"$T/reg/classes.tsv"
+[[ "$(registry_errors "$T/reg")" == *"x не зареєстровано"* ]] && ok "порожній classes.tsv → випадки не зареєстровано" || bad "порожній classes.tsv розібрано хибно"
 
 if ((fail == 0)); then
   echo "Усі тести пройдено"
