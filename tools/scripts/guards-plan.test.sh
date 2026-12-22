@@ -15,12 +15,15 @@ check() { # назва, очікуване, фактичне
     fail=1
   fi
 }
-needs() { check "$1" "$2" "$(printf "$3" | bash "$PLAN" needs-heavy)"; }
+needs() { check "$1" "$2" "$(printf '%b' "$3" | bash "$PLAN" needs-heavy)"; }
 
 needs "сайт, воркер і документи — без важких" false 'apps/web/a.tsx\npackages/db/b.ts\nworkers/cad/c.py\ndocs/x.md\nCLAUDE.md\n'
 needs "скрипт серед продуктових файлів — усе" true 'apps/web/a.tsx\ntools/scripts/a8-tick-logic.sh\n'
 needs "скрипт першим рядком — усе" true 'tools/scripts/orch-gh.sh\napps/web/a.tsx\n'
 needs "останній рядок без переведення теж рахується" true 'apps/web/a.tsx\ninfra/ansible/a8.yml'
+needs "сам план — усе" true 'tools/scripts/guards-plan.sh\n'
+needs "будь-який скрипт — усе" true 'docs/x.md\ntools/scripts/agy-stats-summary.sh\n'
+needs "*.md не в корені й не в docs — усе" true 'tools/README.md\n'
 needs "infra — усе" true 'infra/compose/Caddyfile\n'
 needs ".github — усе" true '.github/workflows/ci.yml\n'
 needs ".claude — усе" true '.claude/settings.autonomous.json\n'
@@ -41,14 +44,18 @@ got="$({
 want="$(for t in "$HERE"/*.test.sh; do basename "$t" .test.sh; done | sort)"
 check "легкі + важкі = усі тести, без повторів" "$want" "$got"
 
+[[ "$(bash "$PLAN" heavy-json)" == '["'*'"]' ]]
+check "важких не нуль (порожня матриця зламала б job)" 0 "$?"
+
 parts="$(sed -n 's/^ *part: *\[\(.*\)\].*/\1/p' "$CI" | tr -d ' ')"
 check "матриця легких у ci.yml покриває всі частини" "$(seq -s, 1 "$total")" "$parts"
 
-# sparse-checkout важких прибирає рівно те, що SAFE дозволяє не перевіряти.
-want_sparse="$(printf '%s\n' '/*' '!/apps/' '!/packages/' '!/workers/' '!/docs/' '!/*.md')"
+# sparse-checkout важких прибирає рівно те, що план дозволяє не перевіряти. Без
+# `cone-mode: false` шаблони з «!» не діють, тож вимагаємо і його.
+want_sparse="$(bash "$PLAN" sparse; echo 'sparse-checkout-cone-mode: false')"
 for wf in "$CI" "$NIGHTLY"; do
-  sparse="$(awk '/sparse-checkout: \|/{on=1; next} on && /^ *(sparse-checkout-cone-mode|- )/{exit} on{gsub(/^ +/, ""); print}' "$wf")"
-  check "sparse-checkout у $(basename "$wf") збігається з SAFE" "$want_sparse" "$sparse"
+  sparse="$(awk '/sparse-checkout: \|/{on=1; next} on && /^ *- /{exit} on{gsub(/^ +/, ""); print} on && /^sparse-checkout-cone-mode/{exit}' "$wf")"
+  check "sparse-checkout у $(basename "$wf") збігається з планом" "$want_sparse" "$sparse"
 done
 
 bash "$PLAN" light 5 4 >/dev/null 2>&1
