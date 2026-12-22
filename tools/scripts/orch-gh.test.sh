@@ -39,6 +39,7 @@ chmod 755 "$LX/orch-gh.sh" "$LX/orch-outbox-read.py"
 cat >"$LX/gh-app-token.sh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$1" >>"\$STUB_LOG/tokens"
+env >"\$STUB_LOG/token.env"
 printf '%s\n' "$TOKEN"
 EOF
 chmod 755 "$LX/gh-app-token.sh"
@@ -183,6 +184,24 @@ refused "comment: не UTF-8" comment hart-inbox 35 bin.md
 refused "comment: репозиторій поза переліком" comment other 35 note.md
 refused "comment: n з ;" comment hart-inbox '35;id' note.md
 refused "comment: n з \$(…)" comment hart-inbox '$(id)' note.md
+# Умова 2(б2), ADR-044 п.5: стороння змінна викликача (FROM_MODEL) не доходить до жодного
+# дочірнього процесу — ні до карбування токена, ні до читача outbox, ні до curl.
+cp "$LX/orch-outbox-read.py" "$ROOT/reader.real"
+printf '#!/bin/bash\nenv >"$STUB_LOG/reader.env"\nexec /usr/bin/python3 -I %q "$@"\n' "$ROOT/reader.real" >"$LX/orch-outbox-read.py"
+EXTRA=(FROM_MODEL=x)
+run comment hart-inbox 35 note.md
+EXTRA=()
+cp "$ROOT/reader.real" "$LX/orch-outbox-read.py"
+leak=$(grep -lE '^(FROM_MODEL|ORCH_LIBEXEC|ORCH_CURL)=' "$ROOT/log/token.env" "$ROOT/log/reader.env" 2>&1 || true)
+if ((rc == 0)) && [[ -s "$ROOT/log/token.env" && -s "$ROOT/log/reader.env" && -z "$leak" ]] && q '
+import json,sys
+c=json.loads(open(sys.argv[1]).readline())
+assert not {"FROM_MODEL","ORCH_LIBEXEC","ORCH_CURL"} & set(c["env"]), c["env"]
+'; then
+  ok "умова 2(б2): FROM_MODEL не доходить до токена, читача outbox і curl"
+else
+  bad "умова 2(б2): rc=$rc, витік у: ${leak:-curl?} $(head -c 200 "$ROOT/err")"
+fi
 refused "comment: n — шлях" comment hart-inbox '../1' note.md
 refused "comment: зайвий аргумент" comment hart-inbox 35 note.md x
 
@@ -748,6 +767,8 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "n — будь-що" 's/NUM = re.compile\(r"\[1-9\]\[0-9\]\{0,6\}\\Z"\)/NUM = re.compile(r".+\\Z")/'
   mutate "--since без перевірки" 's/        if not ISO.match\(args\[3\]\):\n            refuse\([^\n]*\n//'
   mutate "update-branch без expected_head_sha" 's/\{"expected_head_sha": head\}/{}/'
+  mutate "середовище викликача в карбування токена" 's/\n {16}env=CLEAN_ENV,\n {16}check=False,/\n                env=dict(os.environ, **CLEAN_ENV),\n                check=False,/'
+  mutate "середовище викликача в читач outbox" 's/\n {12}env=CLEAN_ENV,\n {12}check=False,/\n            env=dict(os.environ, **CLEAN_ENV),\n            check=False,/'
   mutate "середовище викликача в curl" 's/stderr=subprocess.PIPE, env=CLEAN_ENV,\n/stderr=subprocess.PIPE, env=dict(os.environ, **CLEAN_ENV),\n/'
   mutate "токен на все встановлення" 's/\[os.path.join\(LIBEXEC, "gh-app-token.sh"\), repo\]/[os.path.join(LIBEXEC, "gh-app-token.sh"), "flatcraft"]/'
   mutate "ready без перевірки стану" 's/    if bool\(pr.get\("draft"\)\) == want_draft:\n        return[^\n]*\n//'
