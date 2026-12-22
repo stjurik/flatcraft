@@ -60,7 +60,7 @@ for f in "$@"; do
   }
 done
 
-exec python3 - "${LEAK_ORIGIN_FILE:-$HOME/.flatcraft/leak/origin-host}" "$@" <<'PY'
+exec python3 -I - "${LEAK_ORIGIN_FILE:-$HOME/.flatcraft/leak/origin-host}" "$@" <<'PY'
 import ipaddress
 import re
 import sys
