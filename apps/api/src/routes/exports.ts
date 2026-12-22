@@ -219,10 +219,14 @@ export function buildExportRoutes(options: ExportRoutesOptions = {}): FastifyPlu
           ...validateExportHoles(req.body, spec),
         ];
         // Телеметрія (ADR-032): session_hash з IP+добовий salt — сирий IP не
-        // зберігається. params — знімок геометрії (не PII).
+        // зберігається. params — знімок виробу: геометрія, матеріал, товщина (не PII).
         const sh = sessionHash(req.ip);
         const templateSlug = req.body.template_slug;
-        const params = req.body.parameters as Record<string, unknown>;
+        const params = {
+          ...(req.body.parameters as Record<string, unknown>),
+          material_code: req.body.material_code,
+          thickness_mm: req.body.thickness_mm,
+        };
         if (errors.length > 0) {
           // Issue #215: одна подія на кожен УНІКАЛЬНИЙ код (не лише errors[0]) —
           // інакше digest/топ-кодів бачить тільки першу знайдену причину, а не
@@ -288,7 +292,7 @@ export function buildExportRoutes(options: ExportRoutesOptions = {}): FastifyPlu
           template_slug: templateSlug,
           process: DEFAULT_PROCESS,
           session_hash: sh,
-          params,
+          params: { ...params, export_id: job.id },
         });
         // background: не await runJob — щоб клієнт одразу отримав jobId.
         // density_kg_m3 — з бази (вище), перемагає будь-яке однойменне поле,

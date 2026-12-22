@@ -103,6 +103,17 @@ a8_egress_domains:
   - pypi.org # uv
   - files.pythonhosted.org # колеса пакетів для uv
   - generativelanguage.googleapis.com # agy/Gemini у ролі рев'юера
+  # Смуга виконавця: agy у контейнері (DNS-вимір `agy models` на A8, 2026-12-21).
+  # Без oauth2 agy не оновить прострочений токен входу і попросить «sign in»,
+  # хоча логін у копії ~/.gemini є (V26g 2026-12-20). Решта четверо досяжні й
+  # без власного рядка (мабуть, спільні адреси з generativelanguage) — рядок
+  # тримає їх досяжними й після ротації адрес. lh3.googleusercontent.com і
+  # antigravity-unleash.goog agy теж питає, але відповідає й без них — не додаємо.
+  - oauth2.googleapis.com # agy: оновлення токена входу Google
+  - daily-cloudcode-pa.googleapis.com # agy
+  - aicode.googleapis.com # agy
+  - www.googleapis.com # agy
+  - play.googleapis.com # agy
 
 # CIDR'и, які додаються без DNS-резолву.
 a8_egress_extra_cidrs: []

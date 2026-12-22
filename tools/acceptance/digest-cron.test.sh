@@ -177,7 +177,13 @@ no_leak() {
   ok "$name: сирого виводу раннера й URL вебхуків немає"
 }
 
-render "$T/digest.sh" "$DIGEST_URL" || exit 2
+# Перший рендер: шаблон, що не рендериться (синтаксис, змінна поза переліком задачі), — це «не
+# прийнято», а не збій середовища: jinja2 і yaml перевірено вище.
+render "$T/digest.sh" "$DIGEST_URL" || {
+  echo "✗ шаблон не рендериться зі змінними задачі"
+  echo "НЕ прийнято."
+  exit 1
+}
 
 # ── 1. Успіх ─────────────────────────────────────────────────────────────────────────────
 run ok "$T/digest.sh" FAKE_DOCKER=ok
@@ -221,7 +227,7 @@ for v in "" "   " "https://discord.com/api/webhooks/__REPLACE_with_digest_webhoo
   label="вебхук «$v»"
   [[ $rc == 2 ]] && ok "$label: код 2" || bad "$label: код $rc, очікувався 2"
   [[ "$(docker_calls)" == 0 ]] && ok "$label: docker не викликано" || bad "$label: docker викликано"
-  alert_ok "$label" "не надіслано"
+  alert_ok "$label" "вебхук не задано"
 done
 
 # ── 6. exec упав і Discord недоступний ─────────────────────────────────────────────────────

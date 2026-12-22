@@ -59,11 +59,11 @@ mkdir -p "$T/bin" "$T/home/.config/rclone"
 ALERT_URL="http://alert.invalid/hook-ALERTSECRET"
 NOW="$(date -u -d '2026-12-18 12:00:00' +%s)"
 
-# render <куди> [поріг, год] [бакет]: рендер як у модуля template (trim_blocks, StrictUndefined).
+# render <куди> [поріг, год] [бакет] [мінімум, байт]: рендер як у модуля template (trim_blocks, StrictUndefined).
 render() {
-  python3 - "$TPL" "$1" "${2:-26}" "${3:-flatcraft-backups}" "$ALERT_URL" <<'PY'
+  python3 - "$TPL" "$1" "${2:-26}" "${3:-flatcraft-backups}" "$ALERT_URL" "${4:-1024}" <<'PY'
 import sys, jinja2
-tpl, dst, max_h, bucket, alert = sys.argv[1:6]
+tpl, dst, max_h, bucket, alert, min_b = sys.argv[1:7]
 env = jinja2.Environment(trim_blocks=True, keep_trailing_newline=True, undefined=jinja2.StrictUndefined)
 out = env.from_string(open(tpl, encoding="utf-8").read()).render(
     ansible_managed="test",
@@ -71,7 +71,7 @@ out = env.from_string(open(tpl, encoding="utf-8").read()).render(
     app_user_home="/home/deploy",
     s3_bucket_backups=bucket,
     backup_watch_max_age_hours=int(max_h),
-    backup_watch_min_bytes=1024,
+    backup_watch_min_bytes=int(min_b),
     alert_webhook=alert,
 )
 open(dst, "w", encoding="utf-8").write(out)
@@ -192,7 +192,13 @@ no_leak() {
   ok "$name: сирого виводу rclone і URL вебхука немає"
 }
 
-render "$T/watch.sh" || exit 2
+# Перший рендер: шаблон, що не рендериться (синтаксис, змінна поза переліком задачі), — це «не
+# прийнято», а не збій середовища: jinja2 і yaml перевірено вище.
+render "$T/watch.sh" || {
+  echo "✗ шаблон не рендериться зі змінними задачі"
+  echo "НЕ прийнято."
+  exit 1
+}
 H=3600
 
 # ── 1. Кілька дампів не за порядком, чужий об'єкт; найновіший — 3 год ─────────────────────
@@ -235,6 +241,11 @@ D30="$(dump $((30 * H)))"
 DF="$(dump $((1 * H)))"
 run zero "$T/watch.sh" "$(list "$(obj "$DF" 0)")"
 alert_ok "свіжий дамп 0 байт" "$DF" "байт"
+render "$T/watch-5000.sh" 26 flatcraft-backups 5000 || exit 2
+run small "$T/watch-5000.sh" "$(list "$(obj "$DF" 4999)")"
+alert_ok "мінімум 5000, свіжий дамп 4999 байт" "$DF" "4999" "5000"
+run minedge "$T/watch-5000.sh" "$(list "$(obj "$DF" 5000)")"
+fresh "мінімум 5000, дамп рівно 5000 байт" "$DF" 1
 run isdir "$T/watch.sh" "$(list "$(obj "$DF" 0 true)" "$(obj "$D30")")"
 alert_ok "свіжа тека з іменем дампа + справжній 30 год" "$D30" "30"
 run similar "$T/watch.sh" "$(list "$(obj "tmp-$DF")" "$(obj "$DF.partial")" "$(obj "${DF%.age}")" "$(obj "$D30")")"
@@ -328,7 +339,11 @@ rot = [mod(t, "copy") for t in tasks if isinstance(mod(t, "copy"), dict) and str
 (ok if any("/var/log/flatcraft/backup-watch.log" in str(c.get("content", "")) for c in rot) else no)("backup-watch.log у logrotate ролі")
 
 src = open(f"{role}/templates/backup-watch.sh.j2", encoding="utf-8").read()
-lines = [l for l in src.splitlines() if re.search(r"(^|[\s;|&($`])rclone(\s|$)", l) and not l.lstrip().startswith("#")]
+# Виклик — лише слово на місці команди: згадка rclone в тексті алерту чи в коментарі викликом не є.
+src = re.sub(r"\\\n\s*", " ", src)
+call = re.compile(r"(?:^|[;|&`]|\$\(|^\s*\(|\b(?:then|do|else|if|elif|while|until|exec|command)\b|!)\s*"
+                  r"(?:(?:env|\w+=\S*|timeout(?:\s+-\S+)*\s+\S+)\s+)*(?:/\S*/)?rclone(?:\s|$)")
+lines = [l for l in src.splitlines() if call.search(l) and not l.lstrip().startswith("#")]
 (ok if lines and all("lsjson" in l for l in lines) else no)(f"у шаблоні кожен виклик rclone — з lsjson ({len(lines)} рядк.)")
 
 readme = open(f"{role}/README.md", encoding="utf-8").read()
