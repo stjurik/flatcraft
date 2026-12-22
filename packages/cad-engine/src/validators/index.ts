@@ -31,6 +31,12 @@ export {
   type PerforationValidationInput,
 } from "./perforation.js";
 export {
+  validateFurnitureLeg,
+  validateFurnitureLegMaterial,
+  type FurnitureLegGateCode,
+  type FurnitureLegGateError,
+} from "./furniture-leg.js";
+export {
   validateEnclosedShelfRib,
   validateEnclosedShelfSidePerforation,
   type EnclosedShelfGateCode,
