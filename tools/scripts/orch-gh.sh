@@ -361,7 +361,8 @@ def leak_check(text: str) -> None:
 
     Модель сама його запустити не може, а приватні записи з адресами читає (ADR-044 п.5,
     умова 6). Збій, тайм-аут чи відсутній файл відомої адреси — теж відмова. Текст іде через
-    memfd: на диску копії не лишається. Ловить лише адреси, не переказ приватного запису."""
+    memfd: на диску копії не лишається. Ловить лише адреси, що потрапили в текст випадково: ні переказ
+    приватного запису, ні навмисно спотворену адресу не зупинить."""
     fd = os.memfd_create("orch-gh-leak")
     try:
         with os.fdopen(os.dup(fd), "wb") as f:
@@ -370,7 +371,7 @@ def leak_check(text: str) -> None:
             [os.path.join(LIBEXEC, "check-leak.sh"), f"/dev/fd/{fd}"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={**CLEAN_ENV, "LEAK_ORIGIN_FILE": LEAK_FILE}, pass_fds=(fd,),
-            timeout=LEAK_TIMEOUT, check=False,
+            cwd="/", timeout=LEAK_TIMEOUT, check=False,
         )  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
         refuse("check-leak не відпрацював — публікувати не можна")
@@ -549,7 +550,9 @@ def v_inbox_new(args: list[str]) -> object:
             raise Unmet(f"відкритий запис з таким заголовком уже є: {i.get('number')}")
     doc = obj(expect("POST", f"{repo_path('hart-inbox')}/issues", "hart-inbox", (201,),
                      {"title": title, "body": body.strip() + "\n", "labels": names}))  # fmt: skip
-    return {"number": doc.get("number"), "html_url": doc.get("html_url")}
+    if not isinstance(doc.get("number"), int):
+        raise ApiError("GitHub не назвав номера нового запису")
+    return {"number": doc["number"], "html_url": doc.get("html_url")}
 
 
 def v_inbox_close(args: list[str]) -> object:
@@ -563,7 +566,9 @@ def v_inbox_close(args: list[str]) -> object:
     # API issues віддає й PR: без цієї перевірки номер PR закрив би PR.
     if "pull_request" in doc:
         raise Unmet("це PR, а не запис")
-    names = {str(obj(lb).get("name")).casefold() for lb in doc["labels"]}
+    names = {str(obj(lb).get("name") or "").casefold() for lb in doc["labels"]}
+    if "" in names:
+        raise ApiError("мітка запису без назви")
     if names & {"спринт", "stop", "клас-a"}:
         raise Unmet("запис із міткою спринт, STOP чи клас-A закриває людина")
     if doc.get("state") == "closed":
@@ -571,7 +576,9 @@ def v_inbox_close(args: list[str]) -> object:
     # Відкритий запис без міток ще ніхто не розібрав: закритий, він зник би з даних кроку.
     if not names:
         raise Unmet("запис без міток ще не розібрано — спершу мітка")
-    expect("PATCH", path, "hart-inbox", (200,), {"state": "closed"})
+    done = expect("PATCH", path, "hart-inbox", (200,), {"state": "closed"})
+    if obj(done).get("state") != "closed":
+        raise ApiError("GitHub не підтвердив закриття")
     return {"number": int(n), "state": "closed", "changed": True}
 
 

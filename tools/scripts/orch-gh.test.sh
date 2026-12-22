@@ -180,6 +180,11 @@ run comment flatcraft 12 pub.md
 LEAK_FILE=$ROOT/no-such refused "comment flatcraft: немає файла відомої адреси" comment flatcraft 12 pub.md
 mv "$LX/check-leak.sh" "$ROOT/check-leak.real"
 refused "comment flatcraft: check-leak немає в libexec" comment flatcraft 12 pub.md
+# shellcheck disable=SC2016
+printf '#!/bin/sh\npwd >"%s"\nexit 1\n' "$ROOT/leak-cwd" >"$LX/check-leak.sh"
+chmod 755 "$LX/check-leak.sh"
+refused "comment flatcraft: check-leak відмовив" comment flatcraft 12 pub.md
+[[ "$(cat "$ROOT/leak-cwd")" == / ]] && ok "check-leak запущено з /" || bad "check-leak: тека $(cat "$ROOT/leak-cwd")"
 mv "$ROOT/check-leak.real" "$LX/check-leak.sh"
 printf 'сервер 203.0.113.77\n' >"$ROOT/outbox/known.md"
 refused "comment flatcraft: відома адреса" comment flatcraft 12 known.md
@@ -589,8 +594,8 @@ assert [(c["method"],c["body"]) for c in cs]==[("GET",None),("PATCH","{\"state\"
 fix GET "$INEW/81" 200 "" '{"number":81,"state":"closed","labels":[]}'
 run inbox-close 81
 ((rc == 0)) && [[ "$(calls)" == 1 ]] && grep -q '"changed": false' "$ROOT/out" && ok "inbox-close закритого — без запису" || bad "inbox-close 81: rc=$rc"
-for lb in спринт stop клас-A; do
-  fix GET "$INEW/82" 200 "" '{"number":82,"state":"open","labels":[{"name":"'"$lb"'"}]}'
+for lb in спринт stop клас-A; do # захищена мітка — поруч зі звичайною
+  fix GET "$INEW/82" 200 "" '{"number":82,"state":"open","labels":[{"name":"справа"},{"name":"'"$lb"'"}]}'
   run inbox-close 82
   ((rc == 4)) && [[ "$(calls)" == 1 ]] && ok "inbox-close: запис «$lb» → 4 без PATCH" || bad "inbox-close «$lb»: rc=$rc calls=$(calls)"
 done
@@ -605,6 +610,15 @@ fix GET "$INEW/85" 200 "" '{"number":85,"state":"open","labels":[{"name":"спр
 fix PATCH "$INEW/85" 200 "" '{"number":85,"state":"closed"}'
 run inbox-close 85
 ((rc == 4)) && [[ "$(calls)" == 1 ]] && grep -q 'це PR' "$ROOT/err" && ok "inbox-close: PR → 4 без PATCH" || bad "inbox-close 85: rc=$rc calls=$(calls)"
+for lb in '{}' 'null' '"справа"' '{"name":""}'; do
+  fix GET "$INEW/86" 200 "" '{"number":86,"state":"open","labels":[{"name":"справа"},'"$lb"']}'
+  run inbox-close 86
+  ((rc == 1)) && [[ "$(calls)" == 1 ]] && ok "inbox-close: мітка $lb → помилка, не закриття" || bad "inbox-close 86 $lb: rc=$rc calls=$(calls)"
+done
+fix GET "$INEW/87" 200 "" '{"number":87,"state":"open","labels":[{"name":"справа"}]}'
+fix PATCH "$INEW/87" 200 "" '{"number":87,"state":"open"}'
+run inbox-close 87
+((rc == 1)) && grep -q 'не підтвердив закриття' "$ROOT/err" && ok "inbox-close: стан у відповіді не closed → помилка" || bad "inbox-close 87: rc=$rc"
 refused "inbox-close з репозиторієм" inbox-close flatcraft 80
 
 # --- помилка GitHub ------------------------------------------------------------------
@@ -871,9 +885,12 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "inbox-new: серцебиття в тілі" 's/    if looks_like_heartbeat\(body\):\n        refuse\([^\n]*\n//'
   mutate "inbox-new: заголовок без перевірки" 's/ or len\(title\) > MAX_TITLE or not title.isprintable\(\):/:/'
   mutate "inbox-close: спринт і STOP закриваються" 's/    if names & \{"спринт", "stop", "клас-a"\}:/    if False:/'
-  mutate "inbox-close: регістр мітки" 's/str\(obj\(lb\).get\("name"\)\).casefold\(\)/str(obj(lb).get("name"))/'
+  mutate "inbox-close: регістр мітки" 's/str\(obj\(lb\).get\("name"\) or ""\).casefold\(\)/str(obj(lb).get("name") or "")/'
   mutate "inbox-close: невидимі мітки — закриття" 's/ or not isinstance\(doc.get\("labels"\), list\):/:/; s/for lb in doc\["labels"\]\}/for lb in lst(doc.get("labels"))}/'
   mutate "inbox-close: запис без міток" 's/    if not names:\n        raise Unmet/    if False:\n        raise Unmet/'
+  mutate "inbox-close: мітка без назви" 's/    if "" in names:/    if False:/'
+  mutate "inbox-close: відповідь не звірено" 's/    if obj\(done\).get\("state"\) != "closed":/    if False:/'
+  mutate "check-leak: робоча тека викликача" 's/cwd="\/", timeout=LEAK_TIMEOUT/timeout=LEAK_TIMEOUT/'
   mutate "inbox-close: закриває PR" 's/    if "pull_request" in doc:/    if False:/'
   mutate "мітка без знака прийнята" 's/if sign not in \("\+", "-"\) or not name:/if not name:/'
 fi
