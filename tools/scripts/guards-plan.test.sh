@@ -47,6 +47,18 @@ check "легкі + важкі = усі тести, без повторів" "$w
 [[ "$(bash "$PLAN" heavy-json)" == '["'*'"]' ]]
 check "важких не нуль (порожня матриця зламала б job)" 0 "$?"
 
+# Сам сторож — серед легких: у важких він мовчав би саме на тих PR, які пропускають важкі.
+check "guards-plan іде на кожному PR" 1 "$(bash "$PLAN" light 1 1 | grep -cx guards-plan)"
+
+check "heavy-json — масив імен наявних тестів" "" "$(bash "$PLAN" heavy-json | python3 -I -c '
+import json, os, sys
+bad = [n for n in json.load(sys.stdin) if not os.path.isfile(f"{sys.argv[1]}/{n}.test.sh")]
+print(*bad)' "$HERE" 2>&1)"
+
+# Перелік названо вдруге навмисно: розширити його (`tools/agy`, `infra/…`) чи спорожнити —
+# означає пропускати важкі тести частіше, тож зміна мусить бути видима й тут.
+check "безпечні лише чотири теки" "/* !/apps/ !/packages/ !/workers/ !/docs/ !/*.md" "$(bash "$PLAN" sparse | paste -sd' ')"
+
 parts="$(sed -n 's/^ *part: *\[\(.*\)\].*/\1/p' "$CI" | tr -d ' ')"
 check "матриця легких у ci.yml покриває всі частини" "$(seq -s, 1 "$total")" "$parts"
 
