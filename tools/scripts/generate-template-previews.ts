@@ -1,7 +1,7 @@
 /**
  * Phase 2.16.b: генератор preview-PNG для каталога шаблонів.
  *
- * Запускає headless Chromium через Playwright, відвідує кожну з 5 студій
+ * Запускає headless Chromium через Playwright, відвідує кожну студію
  * на локальному dev-стеку, чекає R3F-canvas, робить скріншот контейнера
  * `[data-testid="<slug>-viewport"]` (вже з border + bg-surface-sunken,
  * консистентно з карткою) і зберігає у `apps/web/public/template-previews/`.
@@ -25,6 +25,8 @@ const REPO_ROOT = join(SCRIPT_DIR, "..", "..");
 
 interface TemplateSpec {
   readonly slug: string;
+  /** Сторінка студії; за замовчуванням `/templates/<slug>`. */
+  readonly path?: string;
   readonly viewportTestId: string;
 }
 
@@ -34,13 +36,19 @@ const TEMPLATES: ReadonlyArray<TemplateSpec> = [
   { slug: "corner_angle", viewportTestId: "corner-angle-viewport" },
   { slug: "wall_shelf", viewportTestId: "wall-shelf-viewport" },
   { slug: "perforated_panel", viewportTestId: "perforated-panel-viewport" },
+  // Шаблон неопублікований — його студія живе на сторінці Виробу.
+  {
+    slug: "enclosed_shelf",
+    viewportTestId: "enclosed-shelf-viewport",
+    path: "/products/closed-shelf-standard",
+  },
 ];
 
 const BASE_URL = process.env["PREVIEW_BASE_URL"] ?? "http://localhost:3000";
 const OUTPUT_DIR = join(REPO_ROOT, "apps/web/public/template-previews");
 
 async function captureOne(page: Page, spec: TemplateSpec): Promise<void> {
-  const url = `${BASE_URL}/templates/${spec.slug}`;
+  const url = `${BASE_URL}${spec.path ?? `/templates/${spec.slug}`}`;
   // eslint-disable-next-line no-console
   console.log(`  → ${url}`);
   await page.goto(url, { waitUntil: "domcontentloaded" });
@@ -62,10 +70,11 @@ async function main(): Promise<void> {
   await mkdir(OUTPUT_DIR, { recursive: true });
 
   const browser = await chromium.launch({ headless: true });
-  // Capture при 2× DPR — preview-image вийде ~1600×900 (для 16:9 viewport-region)
+  // Capture при 2× DPR — preview-image вийде ~1400×1000
   // і красиво виглядатиме на retina у каталозі (card thumb рендериться у ~360×270).
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
+    // Висота підібрана так, щоб панель моделі вийшла ~4:3, як картка каталогу.
+    viewport: { width: 1280, height: 620 },
     deviceScaleFactor: 2,
     // Force `prefers-reduced-motion: no-preference` — щоб OrbitControls не вимикався.
     reducedMotion: "no-preference",

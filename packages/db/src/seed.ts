@@ -158,7 +158,7 @@ export const SEED_TEMPLATES: ReadonlyArray<TemplateSeed> = [
     slug: "wall_shelf",
     nameUk: "Полиця настінна",
     nameEn: "Wall shelf",
-    descriptionUk: "U-channel настінна полиця з mounting holes на back-стінці.",
+    descriptionUk: "Настінна полиця з отворами для кріплення на задній стінці.",
     descriptionEn: "U-channel wall shelf with mounting holes on the back.",
     // Phase 2.10.c — CadQuery-builder + 1/2 bends + auto-grid mount holes.
     isPublished: true,
@@ -170,9 +170,9 @@ export const SEED_TEMPLATES: ReadonlyArray<TemplateSeed> = [
     nameUk: "Перфо-монтажна панель",
     nameEn: "Perforated mounting panel",
     descriptionUk:
-      "Ребриста монтажна панель (гнутий лоток): перфо-площина + 4 ребра жорсткості + кутові установочні отвори. Форма перфо-отвору — круг або квадрат (ADR-031).",
+      "Ребриста монтажна панель (гнутий лоток): перфорована площина, 4 ребра жорсткості й установочні отвори в кутах. Отвори круглі або квадратні.",
     descriptionEn:
-      "Ribbed mounting panel (bent tray): perforated face + 4 stiffening ribs + corner mounting holes. Hole shape — circle or square (ADR-031).",
+      "Ribbed mounting panel (bent tray): perforated face + 4 stiffening ribs + corner mounting holes. Round or square holes.",
     // ADR-031: уніфікований шаблон (раніше окремий perforated_panel_square).
     isPublished: true,
     defaultParameters: PERFORATED_PANEL_DEFAULT_PARAMETERS,

@@ -22,7 +22,7 @@ const dummy = new Object3D();
  * ініціалізації через args[2], тож `key={positions.length}` пересоздає mesh,
  * коли кількість змінюється (зміна розмірів/кроку).
  */
-export function InstancedHoles({ geometry, positions, color = "#fb923c" }: InstancedHolesProps) {
+export function InstancedHoles({ geometry, positions, color = "#3b3a37" }: InstancedHolesProps) {
   const ref = useRef<InstancedMesh>(null);
   const material = useMemo(() => new MeshStandardMaterial({ color }), [color]);
 
