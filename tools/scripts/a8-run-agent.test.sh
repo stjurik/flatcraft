@@ -99,7 +99,7 @@ fi
 # 1а. Закріплені адреси egress: кожен правильний рядок — --add-host, решта пропущена, і
 # зіпсований останній рядок контейнера не валить. Файла немає чи він симлінк — без закріплень.
 printf '%s\n' 'oauth2.googleapis.com 192.0.2.10' 'oauth2.googleapis.com 192.0.2.11' 'pypi.org 192.0.2.20' \
-  'a.example 192.0.2.30 зайве' '--privileged 192.0.2.31x' 'b.example не-адреса' >"$ROOT/egress-hosts"
+  'a.example 192.0.2.30 зайве' '--privileged 192.0.2.31' 'a:b 192.0.2.32' 'c.example 192.0.2.33x' 'b.example не-адреса' >"$ROOT/egress-hosts"
 for who in claude gemini; do
   rc=0
   run A8_EXECUTOR=$who $([[ $who == gemini ]] && echo "A8_AGY_HOME=$ROOT/agy-home A8_HOME_SRC=$LANE") || rc=$?
@@ -113,6 +113,15 @@ rc=0
 run A8_EXECUTOR=claude || rc=$?
 ((rc == 0)) && ! has_arg --add-host && ok "файл закріплень — симлінк → не читаємо" || bad "симлінк закріплень прочитано (rc=$rc)"
 rm -f "$ROOT/egress-hosts"
+# Root прочитає й 0000, тож під root цей випадок нічого не доводить.
+if ((EUID != 0)); then
+  echo 'pypi.org 192.0.2.20' >"$ROOT/egress-hosts" && chmod 0000 "$ROOT/egress-hosts"
+  rc=0
+  run A8_EXECUTOR=claude || rc=$?
+  ((rc == 0)) && ! has_arg --add-host && ok "файл закріплень нечитабельний → контейнер стартує без них" ||
+    bad "нечитабельний файл закріплень: rc=$rc"
+  rm -f "$ROOT/egress-hosts"
+fi
 rc=0
 run A8_EXECUTOR=claude || rc=$?
 ((rc == 0)) && ! has_arg --add-host && ok "файла закріплень немає → контейнер стартує без них" || bad "без файла закріплень: rc=$rc"
@@ -347,6 +356,8 @@ elif [[ -z "${A8_RUNNER_UNDER_TEST:-}" ]]; then
   mutate "закріплені адреси не передаються" 's/OPT_ARGS\+=\(--add-host "\$name:\$ip"\)/:/'
   mutate "закріплення: рядок із зайвим полем" 's/\[\[ -z "\$rest" && /[[ /'
   mutate "закріплення: адреса без перевірки" 's/ && "\$ip" =~ \S+ \]\]/ ]]/'
+  mutate "закріплення: ім'я без перевірки" 's/ && "\$name" =~ \S+ &&/ \&\&/'
+  ((EUID == 0)) || mutate "закріплення: читабельність не перевірено" 's/ && -r "\$HOSTS_FILE"//'
   mutate "закріплення: симлінк прийнято" 's/ && ! -L "\$HOSTS_FILE"//'
   mutate "gemini передає -e CLAUDE_CODE_OAUTH_TOKEN" \
     's/(    OPT_ARGS\+=\(-v "\$A8_AGY_HOME)/    OPT_ARGS+=(-e CLAUDE_CODE_OAUTH_TOKEN)\n$1/'

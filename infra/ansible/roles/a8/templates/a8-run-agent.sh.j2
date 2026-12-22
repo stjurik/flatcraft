@@ -107,9 +107,9 @@ OPT_ARGS=()
 # 2026-12-22: DNS контейнера дав адресу поза набором). Файл пише a8-egress-refresh; немає
 # його (egress вимкнено, перші хвилини після ребуту) — контейнер резолвить сам, як раніше.
 HOSTS_FILE="{{ a8_egress_hosts_file }}"
-if [[ -f "$HOSTS_FILE" && ! -L "$HOSTS_FILE" ]]; then
+if [[ -f "$HOSTS_FILE" && ! -L "$HOSTS_FILE" && -r "$HOSTS_FILE" ]]; then
   while read -r name ip rest; do
-    [[ -z "$rest" && "$name" =~ ^[a-z0-9.-]+$ && "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] &&
+    [[ -z "$rest" && "$name" =~ ^[a-z0-9][a-z0-9.-]*$ && "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] &&
       OPT_ARGS+=(--add-host "$name:$ip")
   done <"$HOSTS_FILE"
 fi

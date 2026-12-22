@@ -47,7 +47,7 @@ cat >"$R/bin/ipset" <<SH
 d="$R/sets"
 case "\$1" in
   create) touch "\$d/\$2" ;;
-  flush) : >"\$d/\$2" ;;
+  flush) : >"\$d/\$2"; echo flush >>"$R/flushes" ;;
   add) echo "\$3" >>"\$d/\$2" ;;
   swap) mv "\$d/\$2" "\$d/x"; mv "\$d/\$3" "\$d/\$2"; mv "\$d/x" "\$d/\$3"
     # Мить swap: закріплень, яких ще немає в наборі, бути не може.
@@ -60,6 +60,8 @@ SH
 # getent: відповідь DNS — з файла dns/<домен>; немає файла — збій резолву.
 cat >"$R/bin/getent" <<SH
 #!/usr/bin/env bash
+# hold: перший запуск завис на DNS (не довше 20 с), щоб другий застав його посередині.
+for ((i = 0; i < 200; i++)); do [[ -e "$R/hold" ]] || break; : >"$R/held"; sleep 0.1; done
 [[ -f "$R/dns/\$2" ]] || exit 2
 sed 's/\$/ STREAM/' "$R/dns/\$2"
 SH
@@ -127,6 +129,23 @@ step 28 "$R/refresh-short"
 check "домен прибрано зі списку: адреса зникла одразу" not_in_set 192.0.2.3
 check "домен прибрано зі списку: закріплення зникло" hosts_are "pypi.test 192.0.2.50" "pypi.test 192.0.2.51"
 
+# Два запуски водночас: другий не чіпає набору, доки перший не закінчив.
+render "$R/refresh" oauth.test pypi.test
+: >"$R/flushes"
+: >"$R/hold"
+PATH="$R/bin:$PATH" bash "$R/refresh" >"$R/out1" 2>&1 &
+p1=$!
+for ((i = 0; i < 100; i++)); do [[ -e "$R/held" ]] && break; sleep 0.1; done
+PATH="$R/bin:$PATH" bash "$R/refresh" >"$R/out2" 2>&1 &
+p2=$!
+sleep 1
+check "другий запуск чекає на перший" test "$(wc -l <"$R/flushes")" = 1
+rm -f "$R/hold"
+wait "$p1"; rc1=$?
+wait "$p2"; rc2=$?
+check "обидва запуски завершились успішно, другий теж оновив набір" test "$rc1 $rc2 $(wc -l <"$R/flushes")" = "0 0 2"
+check "після двох запусків кожна закріплена адреса дозволена" pins_allowed
+
 if [[ -z "${EGRESS_UNDER_TEST:-}" && $fail == 0 ]]; then
   mutate() { # mutate <назва> <perl-вираз>
     local m="$R/mutant.j2"
@@ -141,6 +160,8 @@ if [[ -z "${EGRESS_UNDER_TEST:-}" && $fail == 0 ]]; then
   }
   mutate "без пам'яті старих адрес" 's/\[\[ -f "\$SEEN" \]\] && old=/false && old=/'
   mutate "пам'ять без строку" 's/ && \$1 >= min//'
+  mutate "без замка" 's/flock -w 300 9/true/'
+  mutate "замок спільний, а не винятковий" 's/flock -w 300 9/flock -s -w 300 9/'
   mutate "час із майбутнього" 's/ && \$1 <= max//'
   mutate "домен поза списком лишається" 's/ && index\(domains, " " \$2 " "\)//'
   mutate "адреса без перевірки" 's/\$3 ~ re && //'

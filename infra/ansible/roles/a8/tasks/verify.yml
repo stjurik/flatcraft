@@ -391,9 +391,13 @@
       while read -r ip; do
         ipset test '{{ a8_egress_ipset }}' "$ip" 2>/dev/null && echo "DNS_IN_SET $ip" || echo "DNS_MISSING $ip"
       done
-    # Закріплені адреси: кожна, яку отримає контейнер, мусить бути дозволеною.
+    # Закріплені адреси: кожна, яку отримає контейнер, мусить бути дозволеною. Замок — щоб
+    # не читати набір і файл посеред оновлення. Читає файл a8-run-agent від агента, не root.
     if [ -s '{{ a8_egress_hosts_file }}' ]; then
+      exec 9<"$(dirname '{{ a8_egress_hosts_file }}')/refresh.lock" && flock -s -w 300 9 || echo PINS_LOCK_FAILED
       echo PINS_PRESENT
+      [ ! -L '{{ a8_egress_hosts_file }}' ] &&
+        runuser -u '{{ a8_agent_user }}' -- test -r '{{ a8_egress_hosts_file }}' && echo PINS_READABLE_BY_AGENT
       while read -r name ip; do
         ipset test '{{ a8_egress_ipset }}' "$ip" 2>/dev/null || echo "PIN_NOT_ALLOWED $name $ip"
       done <'{{ a8_egress_hosts_file }}'
@@ -410,6 +414,8 @@
       - "'DNS_IN_SET' in a8_v_egress.stdout"
       - "'DNS_MISSING' not in a8_v_egress.stdout"
       - "'PINS_PRESENT' in a8_v_egress.stdout"
+      - "'PINS_READABLE_BY_AGENT' in a8_v_egress.stdout"
+      - "'PINS_LOCK_FAILED' not in a8_v_egress.stdout"
       - "'PIN_NOT_ALLOWED' not in a8_v_egress.stdout"
     fail_msg: >-
       ipset/таймер/DNS/закріплені адреси: {{ a8_v_egress.stdout | replace('\n', ' ') }}

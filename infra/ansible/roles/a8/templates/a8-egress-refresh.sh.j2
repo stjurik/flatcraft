@@ -33,6 +33,17 @@ KEEP_S=$(({{ a8_egress_keep_hours }} * 3600))
 IPV4='^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$'
 TMP="${SET}_tmp"
 
+# Один запуск за раз. Таймер іде через systemd-службу, а drop-in docker і рука — напряму,
+# тож systemd їх не впорядковує. Без замка другий запуск спорожнив би $TMP перед swap
+# першого, і контейнери лишились би навіть без DNS. Другий чекає, а не виходить одразу:
+# після старту docker саме він повертає правила примусу (крок 5).
+install -d -m 0755 "$(dirname "$HOSTS")"
+exec 9>"$(dirname "$HOSTS")/refresh.lock"
+flock -w 300 9 || {
+  echo "a8-egress-refresh: інший запуск тримає замок понад 300 с — виходжу без змін" >&2
+  exit 1
+}
+
 ipset create "$SET" hash:net -exist
 ipset create "$TMP" hash:net -exist
 ipset flush "$TMP"
@@ -60,7 +71,7 @@ done
 # 2. Домени зі списку ролі. Рядок SEEN: «<епоха> <домен> <адреса>». Домен, прибраний зі
 # списку, зникає з набору одразу, а не через KEEP_S: рядки беруться лише для чинних.
 now="$(date +%s)"
-mkdir -p "$(dirname "$SEEN")" "$(dirname "$HOSTS")"
+mkdir -p "$(dirname "$SEEN")"
 fresh="$(
 {% for domain in a8_egress_domains %}
   getent ahostsv4 "{{ domain }}" 2>/dev/null | awk -v t="$now" -v d="{{ domain }}" '{print t, d, $1}' | sort -u || true
