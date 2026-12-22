@@ -76,6 +76,7 @@ done <<'EOF'
 CI|.github/workflows/ci.yml
 CI|lefthook.yml
 CI|tools/scripts/prove-red-before-green.sh
+CI|tools/scripts/guards-plan.sh
 CI|tools/scripts/check-journals.sh
 CI|tools/scripts/check-journals.test.sh
 CI|package.json
