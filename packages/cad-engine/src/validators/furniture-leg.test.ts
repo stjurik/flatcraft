@@ -65,7 +65,7 @@ describe("серверний гейт furniture_leg", () => {
       ["hole_rows", "HOLES_DO_NOT_FIT"],
     ]);
     expect(gate({ plate_length_mm: 50, hole_rows: 0 })).toEqual([]);
-    expect(gate({ width_mm: 30, hole_cols: 0 }, 5)).toEqual([]);
+    expect(gate({ plate_length_mm: 50, hole_rows: 3, hole_cols: 0 })).toEqual([]);
   });
 
   it("полиця, коротша за мінімум верстата, — помилка гибу", () => {
