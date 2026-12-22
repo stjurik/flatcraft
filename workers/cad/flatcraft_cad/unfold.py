@@ -959,3 +959,66 @@ def unfold_furniture_leg(
         bend_positions_mm=(bend1, bend2),
         bend_allowance_mm=ba,
     )
+
+
+def layout_furniture_leg_holes(
+    plate_length_mm: float,
+    width_mm: float,
+    thickness_mm: float,
+    bend_radius_mm: float,
+    hole_diameter_mm: float = 4.0,
+    hole_rows: int = 2,
+    hole_cols: int = 2,
+) -> tuple[Hole2D, ...]:
+    """Розкладає отвори монтажної пластини A (`docs/parts/furniture_leg.md` §4–§5).
+
+    X — від вільного краю A, Y — від краю ширини C. Ряд біля вертикалі стоїть за
+    20 мм від краю A (місце для викрутки), але не ближче, ніж дозволяє гиб.
+    """
+    if hole_rows <= 0 or hole_cols <= 0:
+        return ()
+
+    d, t = hole_diameter_mm, thickness_mm
+
+    def margin(side_mm: float) -> float:
+        base = 2 * d if side_mm < 50.0 else 4 * d
+        return max(base, d / 2 + 2 * t)
+
+    safe_from_a = 3 * t + 2 * bend_radius_mm + d / 2
+    anchor_a = plate_length_mm - max(20.0, safe_from_a)
+    pitch_min = d + 2 * t
+
+    margin_a = margin(plate_length_mm)
+    zone_a = anchor_a - margin_a
+    if zone_a < 0:
+        raise ValueError(
+            f"Монтажна пластина занадто коротка для отворів: A={plate_length_mm} мм, "
+            f"потрібно щонайменше {margin_a + max(20.0, safe_from_a)} мм"
+        )
+    need_a = (hole_rows - 1) * pitch_min
+    if zone_a < need_a:
+        raise ValueError(
+            f"{hole_rows} ряди отворів не вміщуються на пластині A={plate_length_mm} мм: "
+            f"потрібно {need_a} мм, є {zone_a} мм"
+        )
+
+    margin_c = margin(width_mm)
+    zone_c = width_mm - 2 * margin_c
+    need_c = (hole_cols - 1) * pitch_min
+    if zone_c < need_c:
+        raise ValueError(
+            f"{hole_cols} колонки отворів не вміщуються на ширині C={width_mm} мм: "
+            f"потрібно {need_c} мм, є {zone_c} мм"
+        )
+
+    xs = (
+        (anchor_a,)
+        if hole_rows == 1
+        else tuple(margin_a + zone_a * i / (hole_rows - 1) for i in range(hole_rows))
+    )
+    ys = (
+        (width_mm / 2,)
+        if hole_cols == 1
+        else tuple(margin_c + zone_c * i / (hole_cols - 1) for i in range(hole_cols))
+    )
+    return tuple(Hole2D(x_mm=x, y_mm=y, diameter_mm=d) for x in xs for y in ys)
