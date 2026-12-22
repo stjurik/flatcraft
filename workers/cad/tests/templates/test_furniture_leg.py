@@ -18,6 +18,7 @@ from moto import mock_aws
 from pydantic import ValidationError
 from pypdf import PdfReader
 
+from flatcraft_cad.export.dimensions import compute_finished_dimensions
 from flatcraft_cad.export.isometry_solid import with_isometry_holes
 from flatcraft_cad.export.pdf import compute_bom
 from flatcraft_cad.server import app
@@ -221,6 +222,7 @@ class TestExportRejects:
             ({}, {"height_mm": "NaN"}, "INVALID_PARAMETER_TYPE", "height_mm"),
             ({}, {"plate_length_mm": "Infinity"}, "INVALID_PARAMETER_TYPE", "plate_length_mm"),
             ({}, {"hole_rows": True}, "INVALID_PARAMETER_TYPE", "hole_rows"),
+            ({}, {"bend_angle_deg": "NaN"}, "INVALID_PARAMETER_TYPE", "bend_angle_deg"),
         ],
     )
     def test_422_з_кодом_і_полем(
@@ -269,6 +271,12 @@ class TestExportRejects:
         res = _post(client, bends=[{"direction": d} for d in pair])
         assert res.status_code == 422, res.text
         assert "bends" in res.text
+
+
+@pytest.mark.parametrize(("a", "b", "x"), [(120, 40, 120), (50, 150, 150)])
+def test_габарит_за_довшою_з_пластини_й_лапки(a: float, b: float, x: float) -> None:
+    dims = compute_finished_dimensions("furniture_leg", _model(plate_length_mm=a, foot_length_mm=b))
+    assert (dims.x_mm, dims.y_mm, dims.z_mm) == (x, 100, 45)
 
 
 def test_радіус_із_запиту_не_змінює_файлів(client: TestClient) -> None:
