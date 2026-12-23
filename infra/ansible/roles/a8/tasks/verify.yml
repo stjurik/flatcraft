@@ -1745,7 +1745,7 @@
       sha256 A8={{ a8_v_agy_profile.stat.checksum | default('—') }} repo={{ a8_v_agy_profile_repo.stat.checksum }};
       контейнер Claude (rc={{ a8_v_claude_side.rc }}): {{ a8_v_claude_side.stdout_lines | default([]) | join(' ') }};
       копія {{ a8_agy_config_dir }} з профілем виконавця: rc={{ a8_v_agy_copy.rc }} {{ a8_v_agy_copy.stderr | default('') }};
-      контейнер agy (rc={{ a8_v_gemini_side.rc }}): {{ a8_v_gemini_side.stdout_lines | default([]) | select('match', '^[A-Z_]+$') | join(' | ') }};
+      контейнер agy (rc={{ a8_v_gemini_side.rc }}): {{ a8_v_gemini_side.stdout_lines | default([]) | select('match', '^[A-Z0-9_]+$') | join(' | ') }};
       stderr agy: {{ (a8_v_gemini_side.stderr_lines | default([]))[-6:] | join(' | ') }}
       (agy не знайдено чи бракує бібліотеки — agy не самодостатній, його теку — в a8_agy_extra_ro_paths;
       просить логін при AGY_OAUTH_BLOCKED — egress не пускає до oauth2.googleapis.com і agy не оновить токен;
