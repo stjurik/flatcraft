@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
 done
 case "$model" in
   gemini-3.8-flash-high) label="Gemini 3.8 Flash (High)" ;;
-  gemini-4-hydrogen-high) label="Gemini 4 Hydrogen (High)" ;;
+  gemini-4-hydrogen-high) label="${STUB_HYDROGEN_LABEL:-Gemini 4 Hydrogen (High)}" ;;
   gemini-4-neon-medium) label="${STUB_NEON_LABEL:-Gemini 4 Neon (Medium)}" ;;
   *) label="Unknown" ;;
 esac
@@ -113,6 +113,27 @@ cn2="$(ctx neon2)"
 "$SCRIPT" "$TMP/wt" "$cn2" gemini-4-neon-medium neon2 >/dev/null 2>&1
 [ "$?" = 0 ] && okn2=1 || okn2=0
 check "Neon: модель у таблиці, мітка збіглась → rc=0" "$okn2"
+# Назва без «4», яку agy пише з 2026-12-23, — та сама модель; у журнал іде стара назва,
+# інакше agy-stats-summary.sh порахував би її новою моделлю.
+for pair in "HYDROGEN|gemini-4-hydrogen-high|Gemini Hydrogen (High)|Gemini 4 Hydrogen (High)" \
+  "NEON|gemini-4-neon-medium|Gemini Neon (Medium)|Gemini 4 Neon (Medium)"; do
+  IFS='|' read -r who id short full <<<"$pair"
+  ca="$(ctx "alias$who")"
+  env "STUB_${who}_LABEL=$short" "$SCRIPT" "$TMP/wt" "$ca" "$id" "alias-${who,,}" >/dev/null 2>&1
+  [ "$?" = 0 ] && oka=1 || oka=0
+  check "$short: інша назва тієї самої моделі → rc=0" "$oka"
+  if grep -qF "| $full |" "$TMP/logs/alias-${who,,}.row.md" 2>/dev/null; then oka=1; else oka=0; fi
+  check "$short: у журнал пишеться «$full»" "$oka"
+done
+# Псевдонім не послаблює звірку: чужа модель, інший рівень чи невідома назва — код 5.
+i=0
+for bad in "Gemini Hydrogen (High)" "Gemini Neon (High)" "Gemini 5 Neon (Medium)"; do
+  i=$((i + 1))
+  cb="$(ctx "aliasbad$i")"
+  STUB_NEON_LABEL="$bad" "$SCRIPT" "$TMP/wt" "$cb" gemini-4-neon-medium "alias-bad$i" >/dev/null 2>&1
+  [ "$?" = 5 ] && okb=1 || okb=0
+  check "Neon: у лозі «$bad» → rc=5" "$okb"
+done
 # Рядка «Propagating …» немає → сумнів іде проти моделі ЗА ЗАМОВЧУВАННЯМ (поле `model` у
 # settings.json agy, рішення yurii 2026-09-23), а не запитаної; ідентифікатор — міткою
 # (рецензія #342).

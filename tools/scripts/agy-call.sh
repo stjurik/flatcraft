@@ -68,6 +68,14 @@ declare -A MODEL_LABEL=(
   [gemini-4-argon-medium]="Gemini 4 Argon (Medium)"
   [claude-sonnet-5-5-high]="Claude Sonnet 5.5 (High)"
 )
+# Інша назва тієї самої моделі: 2026-12-23 agy почав писати в лог Hydrogen і Neon без «4»
+# (рецензії #434, #437). Обидві назви — та сама модель, а в журнал завжди йде назва з
+# MODEL_LABEL: лічильник ключує іспит за нею, і нова назва почала б моделі іспит з нуля.
+# Лише дослівні відомі назви — будь-яка інша лишається кодом 5.
+declare -A LABEL_ALIAS=(
+  ["Gemini Hydrogen (High)"]="Gemini 4 Hydrogen (High)"
+  ["Gemini Neon (Medium)"]="Gemini 4 Neon (Medium)"
+)
 # Пул — лише для рядка звіту про квоту. Для Hydrogen і Neon окремого рядка в /usage не бачили
 # (оркестратор, 01.12) — беремо «Gemini Models»; НЕ ПЕРЕВІРЕНО для Neon.
 declare -A MODEL_POOL=(
@@ -233,6 +241,7 @@ while IFS= read -r line; do
 done <"$LOG_FILE"
 
 if [[ -n "$DETECTED_LABEL" ]]; then
+  DETECTED_LABEL="${LABEL_ALIAS[$DETECTED_LABEL]:-$DETECTED_LABEL}"
   MODEL_COL="$DETECTED_LABEL"
   LABEL_MISMATCH=0
   [[ "$DETECTED_LABEL" == "$LABEL_FOR_MODEL" ]] || LABEL_MISMATCH=1
