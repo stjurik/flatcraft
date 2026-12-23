@@ -28,7 +28,16 @@
 # `/32`), відому IPv4 у записах IPv6 (mapped, 6to4, NAT64), markdown-екранування й
 # дефанг `[.]`, IPv4 з провідними нулями, `IP.порт` з tcpdump.
 #
+# Кожен рядок перевіряється двічі: як написано і «як його побачить читач» (`rendered`):
+# без невидимих символів, HTML-сутностей, розмітки й пробілів навколо крапок. Друга форма
+# лише додає збіги — жодного з першої вона не скасовує.
+#
+# ЦЕ ДЕТЕКТОР ВИПАДКОВИХ ВИТОКІВ, А НЕ БАР'ЄР ПРОТИ НАВМИСНИХ. Хто хоче винести адресу
+# повз нього, той зможе: словами, base64, двома коментарями. «Чисто» означає «випадково
+# вставленої адреси не видно», і не більше.
+#
 # ЧОГО НЕ ДОВОДИТЬ.
+#   - Адресу, розбиту переносом рядка, записану через дефіси (PTR) чи закодовану.
 #   - Секрети взагалі (токени, ключі) й імена машин — лише адреси й рядки відомого файла.
 #   - Рідкісні записи IPv4: ціле (2130706433), шістнадцяткове (0x7f000001),
 #     вісімкове як таке (0177.0.0.1 не розпізнається зовсім: частина з чотирьох цифр;
@@ -61,9 +70,11 @@ for f in "$@"; do
 done
 
 exec python3 -I - "${LEAK_ORIGIN_FILE:-$HOME/.flatcraft/leak/origin-host}" "$@" <<'PY'
+import html
 import ipaddress
 import re
 import sys
+import unicodedata
 
 known_path, files = sys.argv[1], sys.argv[2:]
 
@@ -84,6 +95,8 @@ DOTTED = re.compile(r"(?<![0-9])[0-9]+(?:\.[0-9]+){3,}")
 # Кандидат IPv6 — послідовність hex-цифр, двокрапок і крапок; саму адресу в ньому
 # шукає find_ipv6.
 V6_TOKEN = re.compile(r"[0-9A-Fa-f:.]+")
+# Найдовший запис IPv6: шість груп і IPv4 у хвості.
+V6_MAX = 45
 
 
 def word_char(c):
@@ -147,12 +160,15 @@ def find_ipv6(line):
                 continue
             if s >= 2 and text[s - 2 : s] == "::":
                 continue
-            for end in range(len(text), s + 1, -1):
+            # Межа довжини: без неї довгий рядок із hex-груп (дамп, лог) коштує хвилини.
+            for end in range(min(len(text), s + V6_MAX), s + 1, -1):
                 if t0 + end < len(line) and word_char(line[t0 + end]):
                     continue
                 cand = text[s:end]
                 if cand.count(":") < 2:
                     break
+                if cand.count("::") > 1:  # не адреса; відсів дешевший за розбір
+                    continue
                 # Голе `::` у прозі — позначка стиснення, а не адреса; `::1` — адреса.
                 if not re.search(r"[0-9A-Fa-f]", cand):
                     continue
@@ -164,10 +180,39 @@ def find_ipv6(line):
     return out
 
 
-def normalize(line):
-    # Markdown-екранування (`10\.0\.0\.1`, `secret\-origin`) і дефанг (`10[.]0[.]0[.]1`)
-    # не міняють адреси.
-    return line.replace("\\.", ".").replace("\\-", "-").replace("\\_", "_").replace("[.]", ".")
+# Знаки, які читач бачить як крапку чи двокрапку, а NFKC не зводить до них.
+LOOKALIKE = str.maketrans({"\u3002": ".", "\u2236": ":", "\ua789": ":", "\u02d0": ":"})
+ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z]{2,31});")
+HTML_TAG = re.compile(r"<!--.{0,200}?-->|</?[A-Za-z][^<>]{0,200}>")
+# Екранування markdown (`192\.0\.2\.1`, `secret\-origin`) на GitHub не видно.
+MD_ESCAPE = re.compile(r"\\(?=[!-/:-@\[-`{-~])")
+# Дефанг: `192[.]0(.)2[dot]1`.
+DEFANG = re.compile(r"[\[({](\.|:|dot)[\])}]", re.IGNORECASE)
+PERCENT = re.compile(r"%(2e|3a)", re.IGNORECASE)
+# Розмітка впритул до крапки чи двокрапки між hex-цифрами: `192.**0**.2.1`. Лише впритул:
+# інакше добуток `1.5*2.5*3.5` став би адресою.
+MARKUP = re.compile(r"(?<=[0-9A-Fa-f])[*_`~]{0,6}(::?|\.)[*_`~]{0,6}(?=[0-9A-Fa-f])")
+# Пробіли — лише навколо крапки й лише з обох боків: `пп. 1. 2. 3. 4` — перелік.
+SPACED_DOT = re.compile(r"(?<=[0-9]) {1,3}\. {1,3}(?=[0-9])")
+
+
+def visible(c):
+    # Cf — нульової ширини, bidi, BOM; Mn і Me — варіанти накреслення й рамки емодзі.
+    # Літери на зразок «й» NFKC уже зібрав в один знак.
+    return c in "\t\n" or unicodedata.category(c) not in ("Cc", "Cf", "Mn", "Me")
+
+
+def rendered(line):
+    """Рядок, яким його побачить читач на GitHub; лише для пошуку."""
+    s = ENTITY.sub(lambda m: html.unescape(m.group(0)), line)
+    s = unicodedata.normalize("NFKC", s).translate(LOOKALIKE)
+    s = "".join(c for c in s if visible(c))
+    s = HTML_TAG.sub("", s)
+    s = MD_ESCAPE.sub("", s)
+    s = DEFANG.sub(lambda m: "." if m.group(1).lower() == "dot" else m.group(1), s)
+    s = PERCENT.sub(lambda m: "." if m.group(1).lower() == "2e" else ":", s)
+    s = MARKUP.sub(r"\1", s)
+    return SPACED_DOT.sub(".", s)
 
 
 def forms(addr):
@@ -212,14 +257,14 @@ else:
     for k in known:
         # Адреси беремо й з «прикрашених» рядків: `203.0.113.77 # origin`,
         # `deploy@198.51.100.9:22`, `192.0.2.44/32`.
-        nk = normalize(k)
+        nk = rendered(k)
         for _, a in find_ipv4(nk) + find_ipv6(nk):
             known_ips |= forms(a)
         a = parse_ip(k)
         if a is not None:
             known_ips |= forms(a)
 # Ім'я хоста не залежить від регістру — порівнюємо текст без регістру.
-known_fold = [normalize(k).casefold() for k in known]
+known_fold = {form.casefold() for k in known for form in (k, rendered(k))} - {""}
 
 blocked, warned = [], []
 
@@ -231,10 +276,11 @@ def report(bucket, f, i, what):
 for f in files:
     with open(f, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh, 1):
-            scan = normalize(line)
-            hit = any(p in scan.casefold() for p in known_fold)
-            found = find_ipv4(scan) + find_ipv6(scan)
-            v6_tails = v4_after_colon(scan)
+            found, v6_tails, hit = {}, set(), False
+            for scan in dict.fromkeys((line, rendered(line))):
+                hit = hit or any(p in scan.casefold() for p in known_fold)
+                found |= dict.fromkeys(find_ipv4(scan) + find_ipv6(scan))
+                v6_tails |= v4_after_colon(scan)
             if hit or any(forms(addr) & known_ips for _, addr in found):
                 # Решту адрес цього рядка теж не друкуємо: серед них може бути відома.
                 report(blocked, f, i, "збіг з файлом відомої адреси (вміст не друкується)")
