@@ -1641,6 +1641,8 @@
       # і без нього, а з простроченим просить «sign in» (V26g 2026-12-20, вимір
       # 2026-12-21, README «Смуга виконавця», п.4). Без цієї перевірки V26
       # залежала б від того, коли agy востаннє запускали на хості.
+      # lh3.googleusercontent.com — так само окремо: `agy models` його не потребує, а
+      # виклик моделі без нього виходить з кодом 1 (пілот #248, 2026-12-23).
       # Worktree — порожня тека, а не головний клон: задачу зі своїм $HOME на
       # головному клоні обгортка відмовляє (він змонтувався б на запис). Головний
       # клон тут — лише для читання, його node_modules/.bin поза PATH, і .git
@@ -1661,6 +1663,7 @@
             touch {{ a8_repo_dir }}/.git/a8-verify-ro 2>/dev/null && { rm -f {{ a8_repo_dir }}/.git/a8-verify-ro; echo GIT_WRITABLE; } || echo GIT_READONLY;
             git -C {{ a8_repo_dir }} rev-parse -q --verify HEAD >/dev/null && echo GIT_READABLE || echo GIT_UNREADABLE;
             curl -s -o /dev/null -m 8 https://oauth2.googleapis.com/ && echo AGY_OAUTH_REACHABLE || echo AGY_OAUTH_BLOCKED;
+            curl -s -o /dev/null -m 8 https://lh3.googleusercontent.com/ && echo AGY_LH3_REACHABLE || echo AGY_LH3_BLOCKED;
             /usr/local/bin/agy models && echo AGY_OK
       environment:
         A8_EXECUTOR: gemini
@@ -1731,6 +1734,7 @@
       - "'GIT_READONLY' in a8_v_gemini_side.stdout"
       - "'GIT_READABLE' in a8_v_gemini_side.stdout"
       - "'AGY_OAUTH_REACHABLE' in a8_v_gemini_side.stdout"
+      - "'AGY_LH3_REACHABLE' in a8_v_gemini_side.stdout"
       - "'AGY_OK' in a8_v_gemini_side.stdout"
       - a8_v_gemini_refuse.rc == 2
       - "'CLAUDE_CODE_OAUTH_TOKEN' in a8_v_gemini_refuse.stderr"
@@ -1745,6 +1749,7 @@
       stderr agy: {{ (a8_v_gemini_side.stderr_lines | default([]))[-6:] | join(' | ') }}
       (agy не знайдено чи бракує бібліотеки — agy не самодостатній, його теку — в a8_agy_extra_ro_paths;
       просить логін при AGY_OAUTH_BLOCKED — egress не пускає до oauth2.googleapis.com і agy не оновить токен;
+      AGY_LH3_BLOCKED — egress не пускає до lh3.googleusercontent.com, і виклик моделі впаде до початку роботи;
       просить логін при AGY_OAUTH_REACHABLE — мабуть, недійсний сам логін agent: перевірити `sudo -u agent -H agy models` на хості);
       відмова з токеном Claude: rc={{ a8_v_gemini_refuse.rc }} (очікував 2) {{ a8_v_gemini_refuse.stderr | default('') }};
       SHARED_HOME_VISIBLE у виводі agy — контейнер agy бачить спільний container-home (A8_HOME_SRC не діє);
