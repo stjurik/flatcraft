@@ -80,6 +80,17 @@ function PerforatedPanelThumb(): ReactElement {
   );
 }
 
+function FurnitureLegThumb(): ReactElement {
+  // C-профіль: монтажна пластина з отворами, стінка, опорна лапка.
+  return (
+    <svg {...SVG_PROPS} data-testid="template-thumb-furniture_leg">
+      <path d="M 75 12 L 35 12 Q 30 12 30 17 L 30 58 Q 30 63 35 63 L 52 63" />
+      <circle cx="50" cy="12" r="2.5" fill="currentColor" stroke="none" />
+      <circle cx="65" cy="12" r="2.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 function FallbackThumb(): ReactElement {
   // Generic квадрат — для будь-якого slug поза 5 MVP-шаблонами.
   return (
@@ -95,6 +106,7 @@ const REGISTRY: Record<string, () => ReactElement> = {
   corner_angle: CornerAngleThumb,
   wall_shelf: WallShelfThumb,
   perforated_panel: PerforatedPanelThumb,
+  furniture_leg: FurnitureLegThumb,
 };
 
 interface TemplateThumbProps {

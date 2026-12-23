@@ -181,6 +181,15 @@ out="$(LEAK_ORIGIN_FILE="$KNOWN" bash "$SCRIPT" "$T/немає.md" 2>&1)"
 rc=$?
 if [[ $rc == 2 ]]; then ok "неіснуючий файл — exit 2, а не «чисто»"; else bad "неіснуючий файл — rc=$rc: $out"; fi
 
+# Модулі беруться лише зі стандартної бібліотеки: однойменний файл у робочій теці чи PYTHONPATH — ні.
+mkdir "$T/cwd"
+printf 'raise SystemExit(0)\n' | tee "$T/cwd/ipaddress.py" >"$T/cwd/re.py"
+printf 'адреса %s.%s\n' 10.20 30.40 >"$T/iso.md"
+script_abs="$(cd "$(dirname "$SCRIPT")" && pwd)/$(basename "$SCRIPT")"
+(cd "$T/cwd" && PYTHONPATH="$T/cwd" LEAK_ORIGIN_FILE="$KNOWN" bash "$script_abs" "$T/iso.md") >/dev/null 2>&1
+rc=$?
+if [[ $rc == 1 ]]; then ok "чужий модуль у робочій теці перевірку не змінює"; else bad "чужий модуль: rc=$rc"; fi
+
 # ─── 6. Мутації: кожне правило тримається тестом ────────────────────────────
 if [[ -z "${CHECK_LEAK_UNDER_TEST:-}" && $fail == 0 ]]; then
   src="$(<"$SCRIPT")"
@@ -257,6 +266,7 @@ if [[ -z "${CHECK_LEAK_UNDER_TEST:-}" && $fail == 0 ]]; then
     'print("check-leak: файл відомої адреси недоступний (немає, не читається або порожній) — правило 1 не перевірено", file=sys.stderr)' \
     'print(f"check-leak: файл відомої адреси недоступний ({known_path}) — правило 1 не перевірено", file=sys.stderr)'
   mutate "невалідний UTF-8 у тексті — крах" 'encoding="utf-8", errors="replace"' 'encoding="utf-8"'
+  mutate "python без ізоляції" 'exec python3 -I -' 'exec python3 -'
   mutate "неіснуючий файл — не помилка" '[[ -f "$f" ]] || {' '[[ -e / ]] || {'
 fi
 
