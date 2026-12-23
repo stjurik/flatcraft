@@ -29,13 +29,16 @@ bad() {
   echo "✗ $1"
   fail=1
 }
-TOKEN=ghs_STUBTOKEN0123456789abcdefghijklmnop
+# Чинний формат GitHub: ghs_APPID_JWT, ~520 знаків, із «.» і «-».
+TOKEN="ghs_1234567_eyJhbGciOiJ.$(printf 'Ab9-_x%.0s' {1..70}).$(printf 'Zz0_-%.0s' {1..16})"
 
 LX=$ROOT/libexec
 mkdir -p "$LX" "$ROOT/outbox" "$ROOT/fix" "$ROOT/log"
 cp "$UNDER" "$LX/orch-gh.sh"
-cp "$HERE/orch-outbox-read.py" "$HERE/orch-labels.tsv" "$LX/"
-chmod 755 "$LX/orch-gh.sh" "$LX/orch-outbox-read.py"
+cp "$HERE/orch-outbox-read.py" "$HERE/orch-labels.tsv" "$HERE/check-leak.sh" "$LX/"
+chmod 755 "$LX/orch-gh.sh" "$LX/orch-outbox-read.py" "$LX/check-leak.sh"
+# «Відома адреса» для check-leak — з документаційного діапазону: інша така ж лише попередження.
+echo 203.0.113.77 >"$ROOT/origin-host"
 cat >"$LX/gh-app-token.sh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$1" >>"\$STUB_LOG/tokens"
@@ -94,7 +97,7 @@ run() { # run <аргументи дверей>; stdout → out, stderr → err,
   rm -f "$ROOT/log/"*
   rc=0
   env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "${EXTRA[@]}" ORCH_LIBEXEC="$LX" ORCH_CURL="$ROOT/curl" \
-    STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" ORCH_GIT_TMP="${GIT_TMP:-$ROOT/gittmp}" \
+    ORCH_LEAK_FILE="${LEAK_FILE:-$ROOT/origin-host}" STUB_LOG="$ROOT/log" STUB_FIX="$ROOT/fix" ORCH_OUTBOX="$ROOT/outbox" ORCH_GIT_TMP="${GIT_TMP:-$ROOT/gittmp}" \
     ${ORCH_GIT_BIN:+ORCH_GIT_BIN="$ORCH_GIT_BIN"} ${ORCH_GIT_TIMEOUT:+ORCH_GIT_TIMEOUT="$ORCH_GIT_TIMEOUT"} \
     ${ORCH_GIT_URL:+ORCH_GIT_URL="$ORCH_GIT_URL"} \
     "$LX/orch-gh.sh" "$@" >"$ROOT/out" 2>"$ROOT/err" </dev/null || rc=$?
@@ -167,6 +170,31 @@ for hbtext in '## Серцебиття оркестратора\nhost: T470\nat:
   refused "comment: текст серцебиття ($(printf '%b' "$hbtext" | head -c 12 | od -An -c | tr -s ' ' | head -c 30))" comment hart-inbox 35 hb.md
 done
 rm -f "$ROOT/outbox/hb.md"
+
+# Публічний flatcraft: текст спершу проходить check-leak (ADR-044 п.5, умова 6).
+fix POST "$R/flatcraft/issues/12/comments" 201 "" '{"id":78,"html_url":"x"}'
+fix POST "$R/hart-inbox/issues/12/comments" 201 "" '{"id":79,"html_url":"x"}'
+printf 'Чисто: приклад 198.51.100.5.\n' >"$ROOT/outbox/pub.md"
+run comment flatcraft 12 pub.md
+((rc == 0)) && [[ "$(calls)" == 1 ]] && ok "comment flatcraft: текст без адреси → один POST" ||
+  bad "comment flatcraft: rc=$rc $(cat "$ROOT/err")"
+LEAK_FILE=$ROOT/no-such refused "comment flatcraft: немає файла відомої адреси" comment flatcraft 12 pub.md
+mv "$LX/check-leak.sh" "$ROOT/check-leak.real"
+refused "comment flatcraft: check-leak немає в libexec" comment flatcraft 12 pub.md
+# shellcheck disable=SC2016
+printf '#!/bin/sh\npwd >"%s"\nexit 1\n' "$ROOT/leak-cwd" >"$LX/check-leak.sh"
+chmod 755 "$LX/check-leak.sh"
+refused "comment flatcraft: check-leak відмовив" comment flatcraft 12 pub.md
+[[ "$(cat "$ROOT/leak-cwd")" == / ]] && ok "check-leak запущено з /" || bad "check-leak: тека $(cat "$ROOT/leak-cwd")"
+mv "$ROOT/check-leak.real" "$LX/check-leak.sh"
+printf 'сервер 203.0.113.77\n' >"$ROOT/outbox/known.md"
+refused "comment flatcraft: відома адреса" comment flatcraft 12 known.md
+grep -qF 203.0.113.77 "$ROOT/err" && bad "відома адреса надрукована у stderr" || ok "відома адреса у stderr не друкується"
+printf 'перший рядок\nадреса %s.%s\n' 10.20 30.40 >"$ROOT/outbox/other.md"
+refused "comment flatcraft: інша адреса" comment flatcraft 12 other.md
+run comment hart-inbox 12 other.md
+((rc == 0)) && ok "comment hart-inbox: приватний запис check-leak не проходить" || bad "hart-inbox: rc=$rc $(cat "$ROOT/err")"
+rm -f "$ROOT/outbox/"{pub,known,other}.md
 refused "comment: файл поза outbox (../x)" comment hart-inbox 35 ../note.md
 refused "comment: абсолютний шлях поза outbox" comment hart-inbox 35 /etc/passwd
 ln -s "$ROOT/outbox/note.md" "$ROOT/outbox/link.md"
@@ -508,6 +536,92 @@ assert d["reviews"][0]["state"]=="COMMENTED"
 ' && ok "pr 7: голова, чернетка, автор, база, статуси, перевірки, рецензії" || bad "pr: rc=$rc $(cat "$ROOT/err")"
 refused "pr з sha замість n" pr "$HEAD_SHA"
 
+# --- pr-list -------------------------------------------------------------------------
+fix GET "$R/flatcraft/pulls?state=open&per_page=100" 200 "" '[{"number":7,"title":"т","head":{"sha":"'"$HEAD_SHA"'","ref":"claude/x"},"base":{"ref":"main"},"draft":true,"user":{"login":"stjurik"},"labels":[{"name":"кошик:пульт"}],"updated_at":"t7","body":"зайве"},null]'
+run pr-list
+((rc == 0)) && q '
+import json,sys
+assert json.load(open(sys.argv[2]))==[{"number":7,"title":"т","head":"'"$HEAD_SHA"'","branch":"claude/x","base":"main","draft":True,"author":"stjurik","labels":["кошик:пульт"],"updated_at":"t7"}]
+' && [[ "$(calls)" == 1 ]] && ok "pr-list: відкриті PR одним запитом, лише названі поля" || bad "pr-list: rc=$rc $(cat "$ROOT/out" "$ROOT/err")"
+refused "pr-list з аргументом" pr-list hart-inbox
+
+# --- inbox-new, inbox-close ----------------------------------------------------------
+INEW=$R/hart-inbox/issues
+printf '# [руки yurii] Змерджити $(id) `x`\n\nТіло; рядок.\n' >"$ROOT/outbox/new.md"
+fix POST "$INEW" 201 "" '{"number":90,"html_url":"https://github.com/stjurik/hart-inbox/issues/90"}'
+run inbox-new new.md чекає-yurii справа чекає-yurii
+((rc == 0)) && q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+assert [c["method"] for c in cs]==["GET","POST"], cs
+assert cs[1]["url"].endswith("/repos/stjurik/hart-inbox/issues")
+assert json.loads(cs[1]["body"])=={"title":"[руки yurii] Змерджити $(id) `x`","body":"Тіло; рядок.\n","labels":["чекає-yurii","справа"]}
+assert json.load(open(sys.argv[2]))["number"]==90
+' && no_secret && ok "inbox-new: заголовок з першого рядка, тіло й мітки — дослівно" || bad "inbox-new: rc=$rc $(cat "$ROOT/err")"
+printf '#   A  \nтіло\n' >"$ROOT/outbox/dup.md" # «a» уже відкрито (фікстура inbox-list)
+run inbox-new dup.md справа
+((rc == 4)) && [[ "$(calls)" == 1 ]] && ok "inbox-new: такий заголовок уже відкрито → 4 без POST" || bad "inbox-new дубль: rc=$rc calls=$(calls)"
+refused "inbox-new без мітки" inbox-new new.md
+for lb in спринт STOP ai-approved; do # повідомлення саме про вшиту заборону, а не про список
+  run inbox-new new.md справа "$lb"
+  ((rc == 126)) && [[ "$(calls)" == 0 && ! -e "$ROOT/log/tokens" ]] && grep -q 'двері не чіпають' "$ROOT/err" &&
+    ok "inbox-new з міткою $lb → 126, вшита заборона" || bad "inbox-new з міткою $lb: rc=$rc $(cat "$ROOT/err")"
+done
+refused "inbox-new з міткою поза списком" inbox-new new.md клас-A
+refused "inbox-new з міткою чужого репозиторію" inbox-new new.md кошик:пульт
+printf '# pr\nтіло\n' >"$ROOT/outbox/like-pr.md" # «pr» у фікстурі inbox-list — назва PR, не запису
+run inbox-new like-pr.md справа
+((rc == 0)) && ok "inbox-new: така сама назва в PR — не дубль" || bad "inbox-new like-pr: rc=$rc $(cat "$ROOT/err")"
+refused "inbox-new з файлом поза outbox" inbox-new ../new.md справа
+new_bad() { # new_bad <назва> <вміст через printf>
+  # shellcheck disable=SC2059 # формат — і є вміст
+  printf "$2" >"$ROOT/outbox/nb.md"
+  refused "inbox-new: $1" inbox-new nb.md справа
+}
+new_bad "без «# » у першому рядку" 'Заголовок\nтіло\n'
+new_bad "порожній заголовок" '#  \nтіло\n'
+new_bad "без тіла" '# Заголовок\n \n'
+new_bad "керівний символ у заголовку" '# За\033[2Jголовок\nтіло\n'
+new_bad "заголовок понад 200" "# $(printf 'x%.0s' {1..201})\\nтіло\\n"
+new_bad "тіло-серцебиття" '# Заголовок\n\n## Серцебиття оркестратора\nhost: A8\n'
+fix GET "$INEW/80" 200 "" '{"number":80,"state":"open","labels":[{"name":"справа"}]}'
+fix PATCH "$INEW/80" 200 "" '{"number":80,"state":"closed"}'
+run inbox-close 80
+((rc == 0)) && q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+assert [(c["method"],c["body"]) for c in cs]==[("GET",None),("PATCH","{\"state\": \"closed\"}")], cs
+' && ok "inbox-close: рівно state=closed" || bad "inbox-close: rc=$rc $(cat "$ROOT/err")"
+fix GET "$INEW/81" 200 "" '{"number":81,"state":"closed","labels":[]}'
+run inbox-close 81
+((rc == 0)) && [[ "$(calls)" == 1 ]] && grep -q '"changed": false' "$ROOT/out" && ok "inbox-close закритого — без запису" || bad "inbox-close 81: rc=$rc"
+for lb in спринт stop клас-A; do # захищена мітка — поруч зі звичайною
+  fix GET "$INEW/82" 200 "" '{"number":82,"state":"open","labels":[{"name":"справа"},{"name":"'"$lb"'"}]}'
+  run inbox-close 82
+  ((rc == 4)) && [[ "$(calls)" == 1 ]] && ok "inbox-close: запис «$lb» → 4 без PATCH" || bad "inbox-close «$lb»: rc=$rc calls=$(calls)"
+done
+fix GET "$INEW/83" 200 "" '{"number":83,"state":"open","labels":null}'
+run inbox-close 83
+((rc == 1)) && [[ "$(calls)" == 1 ]] && ok "inbox-close: міток не видно → помилка, не закриття" || bad "inbox-close 83: rc=$rc"
+fix GET "$INEW/84" 200 "" '{"number":84,"state":"open","labels":[]}'
+fix PATCH "$INEW/84" 200 "" '{"number":84,"state":"closed"}'
+run inbox-close 84
+((rc == 4)) && [[ "$(calls)" == 1 ]] && grep -q 'без міток' "$ROOT/err" && ok "inbox-close: відкритий запис без міток → 4 без PATCH" || bad "inbox-close 84: rc=$rc calls=$(calls)"
+fix GET "$INEW/85" 200 "" '{"number":85,"state":"open","labels":[{"name":"справа"}],"pull_request":{}}'
+fix PATCH "$INEW/85" 200 "" '{"number":85,"state":"closed"}'
+run inbox-close 85
+((rc == 4)) && [[ "$(calls)" == 1 ]] && grep -q 'це PR' "$ROOT/err" && ok "inbox-close: PR → 4 без PATCH" || bad "inbox-close 85: rc=$rc calls=$(calls)"
+for lb in '{}' 'null' '"справа"' '{"name":""}'; do
+  fix GET "$INEW/86" 200 "" '{"number":86,"state":"open","labels":[{"name":"справа"},'"$lb"']}'
+  run inbox-close 86
+  ((rc == 1)) && [[ "$(calls)" == 1 ]] && ok "inbox-close: мітка $lb → помилка, не закриття" || bad "inbox-close 86 $lb: rc=$rc calls=$(calls)"
+done
+fix GET "$INEW/87" 200 "" '{"number":87,"state":"open","labels":[{"name":"справа"}]}'
+fix PATCH "$INEW/87" 200 "" '{"number":87,"state":"open"}'
+run inbox-close 87
+((rc == 1)) && grep -q 'не підтвердив закриття' "$ROOT/err" && ok "inbox-close: стан у відповіді не closed → помилка" || bad "inbox-close 87: rc=$rc"
+refused "inbox-close з репозиторієм" inbox-close flatcraft 80
+
 # --- помилка GitHub ------------------------------------------------------------------
 run issue hart-inbox 999
 ((rc == 1)) && grep -q 'HTTP 404: Not Found' "$ROOT/err" && [[ ! -s "$ROOT/out" ]] &&
@@ -591,6 +705,13 @@ c=[c for c in map(json.loads, open(sys.argv[1])) if c["method"]=="POST"][0]
 b=json.loads(c["body"]); assert b["state"]=="success" and b["context"]=="review", b' &&
   ok "review-status --after-update: чисте злиття main → статус review = success на голові" ||
   bad "чисте злиття: rc=$rc $(cat "$ROOT/err")"
+# git теж стартує з чистим середовищем: змінна сесії моделі до нього не доходить.
+printf '#!/bin/bash\nenv >>%q\nexec /usr/bin/git "$@"\n' "$ROOT/git.env" >"$ROOT/envgit" && chmod 755 "$ROOT/envgit"
+EXTRA=(FROM_MODEL=x)
+ORCH_GIT_BIN=$ROOT/envgit ORCH_GIT_URL=$ORIGIN_URL run review-status 20 "$MERGE" --after-update "$REV"
+EXTRA=()
+((rc == 0)) && [[ -s "$ROOT/git.env" ]] && ! grep -q '^FROM_MODEL=' "$ROOT/git.env" &&
+  ok "review-status: git стартує з чистим середовищем" || bad "середовище git: rc=$rc $(head -c 300 "$ROOT/err")"
 unmet() { # unmet <назва> <аргументи> — 4, статус не поставлено
   local name=$1
   shift
@@ -690,6 +811,8 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
     fi
   }
   mutate "ai-*/STOP/спринт не вшито" 's/return low.startswith\("ai-"\) or low in \("stop", "спринт"\)/return False/'
+  mutate "стара межа токена: 255 знаків" 's/\{20,4096\}/{20,255}/'
+  mutate "стара межа токена: без крапки й дефіса" 's/_\.-\]\{20,4096\}/_]{20,4096}/'
   mutate "мітка в DELETE не кодується" "s/urllib.parse.quote\(name, safe=''\)/name/"
   mutate "пагінація — лише перша сторінка" 's/        url = next_link\(link\)\n/        url = None\n/'
   mutate "межу 1000 знято" 's/if len\(items\) > MAX_ITEMS:/if False:/'
@@ -708,6 +831,13 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "Link з // прийнято" 's/ or "\/\/" in path:/:/'
   mutate "stderr читача outbox не передається" 's/        refuse\("читач outbox не запустився"\)\n    relay_stderr\(r.stderr\)/        refuse("читач outbox не запустився")/'
   mutate "comment пропускає серцебиття" 's/    if looks_like_heartbeat\(text\):\n        refuse\([^\n]*\n//'
+  mutate "comment flatcraft без check-leak" 's/    if repo == "flatcraft":\n        leak_check\(text\)\n//'
+  mutate "check-leak: результат не звіряється" 's/(refuse\("check-leak не.*?)    if r.returncode != 0:/$1    if False:/s'
+  mutate "check-leak: блок — відмова, «не перевірено» — ні" 's/(refuse\("check-leak не.*?)    if r.returncode != 0:/$1    if r.returncode == 1:/s'
+  mutate "check-leak: лише збій запуску не відмова" 's/        refuse\("check-leak не відпрацював[^\n]*\n/        return\n/'
+  mutate "check-leak без файла відомої адреси" 's/"LEAK_ORIGIN_FILE": LEAK_FILE/"LEAK_ORIGIN_FILE": "none"/'
+  mutate "check-leak і для приватного hart-inbox" 's/    if repo == "flatcraft":\n        leak_check/    if True:\n        leak_check/'
+  mutate "review: git із середовищем викликача" 's/cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n            env=env,/cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n            env=dict(os.environ, **env),/'
   mutate "серцебиття за керівним символом" 's/ or unicodedata.category\(text\[i\]\) in \("Cc", "Cf"\)//'
   mutate "серцебиття без NFKC" 's/head = unicodedata.normalize\("NFKC", text\[i : i \+ 64\]\).casefold\(\)/head = text[i : i + 64].casefold()/'
   mutate "review: ручні зміни не звіряються" 's/        if tree != rev\(gdir, f"\{sha\}\^\{\{tree\}\}"\):\n            raise Unmet\([^\n]*\n//'
@@ -752,6 +882,19 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "токен на все встановлення" 's/\[os.path.join\(LIBEXEC, "gh-app-token.sh"\), repo\]/[os.path.join(LIBEXEC, "gh-app-token.sh"), "flatcraft"]/'
   mutate "ready без перевірки стану" 's/    if bool\(pr.get\("draft"\)\) == want_draft:\n        return[^\n]*\n//'
   mutate "файл не з outbox-читача" 's/\[os.path.join\(LIBEXEC, "orch-outbox-read.py"\), name\]/["\/bin\/cat", name]/'
+  mutate "inbox-new: дубль заголовка дозволено" 's/            raise Unmet\(f"відкритий запис[^\n]*\n/            pass\n/'
+  mutate "inbox-new: мітка поза списком" 's/(def v_inbox_new.*?)        if name not in allowed:\n            refuse\([^\n]*\n/$1/s'
+  mutate "inbox-new: вшиту заборону знято" 's/(def v_inbox_new.*?)        if hard_denied\(name\):\n            refuse\([^\n]*\n/$1/s'
+  mutate "inbox-new: серцебиття в тілі" 's/    if looks_like_heartbeat\(body\):\n        refuse\([^\n]*\n//'
+  mutate "inbox-new: заголовок без перевірки" 's/ or len\(title\) > MAX_TITLE or not title.isprintable\(\):/:/'
+  mutate "inbox-close: спринт і STOP закриваються" 's/    if names & \{"спринт", "stop", "клас-a"\}:/    if False:/'
+  mutate "inbox-close: регістр мітки" 's/str\(obj\(lb\).get\("name"\) or ""\).casefold\(\)/str(obj(lb).get("name") or "")/'
+  mutate "inbox-close: невидимі мітки — закриття" 's/ or not isinstance\(doc.get\("labels"\), list\):/:/; s/for lb in doc\["labels"\]\}/for lb in lst(doc.get("labels"))}/'
+  mutate "inbox-close: запис без міток" 's/    if not names:\n        raise Unmet/    if False:\n        raise Unmet/'
+  mutate "inbox-close: мітка без назви" 's/    if "" in names:/    if False:/'
+  mutate "inbox-close: відповідь не звірено" 's/    if obj\(done\).get\("state"\) != "closed":/    if False:/'
+  mutate "check-leak: робоча тека викликача" 's/cwd="\/", timeout=LEAK_TIMEOUT/timeout=LEAK_TIMEOUT/'
+  mutate "inbox-close: закриває PR" 's/    if "pull_request" in doc:/    if False:/'
   mutate "мітка без знака прийнята" 's/if sign not in \("\+", "-"\) or not name:/if not name:/'
 fi
 
