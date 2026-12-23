@@ -153,6 +153,27 @@ for age in 600:0 7200:1; do
   check "3: серцебиття T470 віком ${age%:*} с → кіл ${age#*:}" test "$(runs)" = "${age#*:}"
   done_
 done
+for at in "" now "$(date -u -d '+1 day' +%FT%TZ)" "2026-12-01"; do
+  setup; echo нічого >"$D/plan-1"
+  printf '{"stop":false,"sprint":72,"heartbeat":{"host":"T470","at":"%s","ok_at":null}}' "$at" >"$D/state"
+  step; rc=$?
+  check "3: час серцебиття T470 «$at» — кроку немає, код 1" test "$rc/$(runs)" = 1/0
+  done_
+done
+# STOP з'являється, поки модель думає: заглушка agy ставить його сама.
+for how in 'touch "$ORCH_T_H/STOP"' 'echo "{\"stop\":true}" >"$ORCH_T_D/state"' 'echo 1 >"$ORCH_T_D/rc-state"'; do
+  setup; echo 'orch-gh.sh ready 5' >"$D/plan-1"
+  how="${how//\$ORCH_T_H/$H}" how="${how//\$ORCH_T_D/$D}"
+  sed -i "2i $how" "$L/orch-agy-jail.sh"
+  step; rc=$?
+  check "3: STOP посеред кроку — план не виконано ($(cut -c1-12 <<<"$how"))" no grep -q ready "$R/calls"
+  check "3: STOP посеред кроку — серцебиття stopped, код 0" test "$rc/$(sed -n 's/^result: //p' "$R/heartbeat")" = 0/stopped
+  done_
+done
+setup; printf 'orch-gh.sh ready 1\norch-gh.sh ready 2\n' >"$D/plan-1"
+sed -i "2i [[ \$1 == ready ]] && touch '$H/STOP'" "$L/orch-gh.sh"; step
+check "3: STOP між діями — решту не виконано" test "$(grep -c ' ready ' "$R/calls")" = 1
+done_
 setup; echo нічого >"$D/plan-1"
 printf '{"stop":false,"sprint":72,"heartbeat":{"host":"A8","at":"%s","ok_at":null}}' "$(date -u +%FT%TZ)" >"$D/state"
 step
@@ -186,6 +207,8 @@ orch-gh.sh comment hart-inbox 72 a.md; id
 orch-queue.sh enqueue a.json
 orch-queue.sh enqueue b.json
 orch-queue.sh pause
+orch-queue.sh ready 5
+orch-gh.sh enqueue a.json
 P
 step
 check "4: \$(…) дійшло дверям буквально, не виконано" called 'orch-gh.sh comment hart-inbox 72 $(touch${IFS}pwned)'
@@ -193,12 +216,32 @@ check "4: merge — відмова" no grep -q 'merge' "$R/calls"
 check "4: двері кроку й чужа програма — відмова" test "$(grep -c '^orch-step-gh.sh heartbeat' "$R/calls")" = 1
 check "4: друга задача за крок — відмова" test "$(grep -c enqueue "$R/calls")" = 1
 check "4: дієслово pause черги — відмова" no grep -q pause "$R/calls"
-check "4: відмови записано для наступного кроку" test "$(grep -c ВІДХИЛЕНО "$H/state/last-results.txt")" = 5
+check "4: відмови записано для наступного кроку" test "$(grep -c ВІДХИЛЕНО "$H/state/last-results.txt")" = 7
+check "4: чуже дієслово до дверей не доходить" no grep -q 'orch-queue.sh ready\|orch-gh.sh enqueue' "$R/calls"
+check "4: крапка з комою — звичайний аргумент дверей" called 'orch-gh.sh comment hart-inbox 72 a.md; id'
 done_
 setup
 for i in $(seq 20); do echo "orch-gh.sh ready $i"; done >"$D/plan-1"
 step
 check "4: понад 15 дій — решту відкинуто" test "$(grep -c ' ready ' "$R/calls")" = 15
+done_
+setup
+{ seq -f 'orch-gh.sh ready %g' 14; echo 'orch-gh.sh pr-list'; } >"$D/plan-1"
+seq -f 'orch-gh.sh ready %g' 15 >"$D/plan-2"
+step
+check "4: 15 дій — на весь крок, а не на коло" test "$(grep -c ' ready ' "$R/calls")" = 14
+done_
+setup
+seq -f 'orch-gh.sh inbox-new %g.md справа' 5 >"$D/plan-1"; step
+check "4: до трьох нових записів за крок" test "$(grep -c inbox-new "$R/calls")" = 3
+done_
+for c in 1:no 126:yes; do
+  setup; echo 'orch-gh.sh ready 5' >"$D/plan-1"; echo "${c%:*}" >"$D/rc-ready"; step
+  check "4: двері впали з кодом ${c%:*} — «без змін» записано: ${c#*:}" test "$([[ -e "$H/state/seen" ]] && echo yes || echo no)" = "${c#*:}"
+  done_
+done
+setup; printf 'orch-gh.sh ready 1\norch-gh.sh ready 2\n' >"$D/plan-1"; sed -i '2i cat >/dev/null' "$L/orch-gh.sh"; step
+check "4: двері, що читають stdin, решти плану не з'їдають" called "orch-gh.sh ready 2"
 done_
 # 5. Кола
 setup
@@ -229,6 +272,10 @@ for c in "0:no_plan:" "1:failed:" "124:timeout:" "1:quota:RESOURCE_EXHAUSTED (co
   [[ "$want" != quota ]] && check "6: $want — без паузи" no test -e "$H/state/quota-until"
   done_
 done
+setup; echo RESOURCE_EXHAUSTED >"$H/state/agy.out"; echo 1 >"$D/agy-rc"
+printf '#!/bin/bash\nexit 126\n' >"$L/orch-agy-jail.sh"; step
+check "6: стара квота в agy.out — не пауза" test "$(sed -n 's/^result: //p' "$R/heartbeat")" = failed -a ! -e "$H/state/quota-until"
+done_
 setup; echo 'orch-gh.sh ready 5' >"$D/plan-1"; echo 1 >"$D/agy-rc"; step
 check "6: agy впав — його план не виконано" no grep -q ready "$R/calls"
 done_
@@ -386,8 +433,8 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
   log="$(mktemp)"
   {
     mutant "без flock" 'flock -n 9 ||' 'true ||' &
-    mutant "без ~/STOP" '[[ -e "$STOP_FILE" || -L "$STOP_FILE" ]] &&' 'false &&' &
-    mutant "STOP-симлінк" '|| -L "$STOP_FILE" ]] &&' ']] &&' &
+    mutant "без ~/STOP" 'stop_file && {' 'false && {' &
+    mutant "STOP-симлінк" '|| -L "$STOP_FILE" ]]' ']]' &
     mutant "мітка STOP" '"$(jq -r .stop <<<"$state")" == false' '1 == 1' &
     wait
     mutant "T470 не рахується" '>= 3600' '>= 0' &
@@ -396,14 +443,27 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "план після збою agy" '&& [[ "$rc" == 0 && -n "$answer" ]]' '&& [[ -n "$answer" ]]' &
     wait
     mutant "будь-яка програма" '^orch-(gh|queue)\.sh' '^[^ ]+' &
-    mutant "будь-яке дієслово" 'elif [[ "$WRITES" == *" $verb "* ]]' 'elif true' &
+    mutant "будь-яке дієслово" 'elif [[ "$WRITES" == *" $key "* ]]' 'elif true' &
     mutant "дві задачі за крок" '++enqueued > 1' '++enqueued > 9' &
-    mutant "без стелі дій" '++i > MAX_ACTIONS' '++i > 999' &
+    mutant "без стелі дій" 'i > MAX_ACTIONS' 'i > 999' &
+    wait
+    mutant "стеля дій — на коло" 'i=$((++actions))' 'i=$((++i))' &
+    mutant "без стелі нових записів" '++created > 3' '++created > 99' &
+    mutant "STOP посеред кола" '      if halted; then' '      if false; then' &
+    mutant "STOP між діями" '    if stop_file; then' '    if false; then' &
+    wait
+    mutant "мітку STOP не прочитано — далі" '!= false ]]' '== true ]]' &
+    mutant "час T470 будь-який" '[[ "$at" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] &&' '' &
+    mutant "час T470 з майбутнього" '<= $(date +%s) + 300' '<= 99999999999' &
+    mutant "стара квота" 'rm -f -- "$STATE/agy.out" "$STATE/agy.log"' 'true' &
+    wait
+    mutant "stdin дверей — план" '"$LIBEXEC/$d" "$@" </dev/null' '"$LIBEXEC/$d" "$@"' &
+    mutant "seen після збою дверей" ' && "$door_failed" == 0 ]]' ' ]]' &
     wait
     mutant "без стелі кіл" 'round <= MAX_ROUNDS; round++' 'round <= 9; round++' &
     mutant "серцебиття — зміна" '| startswith("## Серцебиття") | not' '| startswith("нема") | not' &
     mutant "без змін — усе одно кличемо" 'if [[ "$print" == "$seen" ]]' 'if false' &
-    mutant "seen після збою" '[[ "$class" == ok && "$review_ok" == 1 ]] && echo' '[[ "$review_ok" == 1 ]] && echo' &
+    mutant "seen після збою" '[[ "$class" == ok && "$review_ok" == 1 &&' '[[ "$review_ok" == 1 &&' &
     wait
     mutant "брудне середовище дверей" 'env -i PATH=' 'env PATH=' &
     mutant "lock успадковано" '"$@" 9>&-; }' '"$@"; }' &
@@ -422,7 +482,7 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "давні відмови забуто" 'cat "$STATE/history.txt" "$STATE/last-results.txt"' 'cat "$STATE/last-results.txt"' &
     wait
     mutant "дві рецензії за крок" 'if [[ -n "$review_n" ]]; then' 'if false; then' &
-    mutant "seen після невдалої рецензії" '&& "$review_ok" == 1 ]] && echo' ']] && echo' &
+    mutant "seen після невдалої рецензії" '&& "$review_ok" == 1 &&' '&&' &
     wait
     mutant "GitHub мовчить — далі" '2>"$STATE/door.err" || die' '2>"$STATE/door.err" || say' &
     wait

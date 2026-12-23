@@ -41,6 +41,8 @@ FORBIDDEN_PATTERNS=(
   # orch-: нові двері потрапляють сюди самі. check-agy-scope.sh — інструмент з allow.
   '^tools/scripts/orch-[^/]*$'
   '^tools/scripts/orchestrator-step(\.test)?\.sh$'
+  # Тексти, за якими діє сам оркестратор A8 і його рецензенти: він читає їх з main.
+  '^docs/promts/orchestrator-(step|review)\.md$'
   '^tools/scripts/check-(agy-scope|leak)(\.test)?\.sh$'
   # Клас PR для кроку оркестратора: скрипт із libexec і три, які він сам кличе.
   '^tools/scripts/(review-class|journal-rules|agy-stats-summary|agy-opus-budget)(\.test)?\.sh$'

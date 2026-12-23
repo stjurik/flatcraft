@@ -14,7 +14,8 @@
 #
 # ПОРЯДОК — контракт, кожен пункт під orchestrator-step.test.sh:
 #   1. flock — один крок одночасно; далі все під ним.
-#   2. ~/STOP, пауза квоти, мітка STOP у hart-inbox → кроку немає.
+#   2. ~/STOP, пауза квоти, мітка STOP у hart-inbox → кроку немає. STOP посеред кроку: після
+#      кожної відповіді моделі й перед рецензією — обидва, перед кожною дією — файл.
 #   3. Один оркестратор: серцебиття T470 молодше години → пропуск.
 #   4. Клон → свіжий origin/main (промпт кроку — звідти).
 #   5. Дані кроку. Нічого не змінилось від останнього вдалого — модель не кличемо.
@@ -51,7 +52,7 @@ PROMPT_PATH=docs/promts/orchestrator-step.md
 REVIEW_PROMPT_PATH=docs/promts/orchestrator-review.md
 MAX_DIFF=600000 # байт; більший PR одна сесія чесно не прочитає
 MAX_ROUNDS=3
-MAX_ACTIONS=15
+MAX_ACTIONS=15 # на крок, у всіх колах разом
 MAX_CREATED_DAY=10 # нових записів hart-inbox на добу (CLAUDE.md §0 п.4)
 QUIET_MAX_S=21600 # без змін модель усе одно кличемо раз на 6 год: доводить, що логін живий
 
@@ -64,7 +65,13 @@ clean() { env -i PATH="$PATH" LANG=C.UTF-8 HOME="$HOME" USER="$(id -un)" "$@" 9>
 door() { # door <скрипт з libexec> <аргументи…>
   local d="$1"
   shift
-  clean "$LIBEXEC/$d" "$@"
+  # Без stdin (інакше двері з'їли б решту плану) і не довше двох хвилин.
+  clean timeout --kill-after=10 120 "$LIBEXEC/$d" "$@" </dev/null
+}
+# -L — бо STOP-симлінк у нікуди теж STOP.
+stop_file() { [[ -e "$STOP_FILE" || -L "$STOP_FILE" ]]; }
+halted() { # STOP посеред кроку: файл або мітка; мітку не прочитано — теж зупинка
+  stop_file || [[ "$(door orch-step-gh.sh state 2>/dev/null | jq -r .stop 2>/dev/null)" != false ]]
 }
 
 MODE=step
@@ -100,8 +107,7 @@ REVIEW_MODEL[security]="${REVIEW_MODEL[claude]}"
 [[ -n "$MODEL" && -n "$TIMEOUT_S" && -n "$COOLDOWN_S" ]] || die "$CONF: бракує model, timeout_s чи quota_cooldown_s"
 
 # ─── 2–3. Чи можна крокувати ────────────────────────────────────────────────
-# -L — бо STOP-симлінк у нікуди теж STOP.
-[[ -e "$STOP_FILE" || -L "$STOP_FILE" ]] && { say "STOP: є $STOP_FILE, кроку немає"; exit 0; }
+stop_file && { say "STOP: є $STOP_FILE, кроку немає"; exit 0; }
 if quota="$(clean "$LOGIC" quota-wait "$STATE/quota-until" "$(date +%s)")"; then
   say "пауза квоти до $(date -u -d "@${quota#wait }" +%FT%TZ), кроку немає"
   exit 0
@@ -119,7 +125,10 @@ else
   [[ "$sprint" =~ ^[0-9]+$ ]] || { say "пропуск: немає єдиного запису з міткою «спринт»"; exit 0; }
   # Читаємо лише чужий хост: своє серцебиття кроку не заважає.
   if [[ "$(jq -r '.heartbeat.host // empty' <<<"$state")" == T470 ]]; then
-    at="$(date -d "$(jq -r .heartbeat.at <<<"$state")" +%s 2>/dev/null)" || die "час серцебиття T470 не розібрано"
+    # Лише повний час UTC: `date -d` без нагляду приймає і порожнє, і «tomorrow».
+    at="$(jq -r .heartbeat.at <<<"$state")"
+    [[ "$at" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && at="$(date -d "$at" +%s 2>/dev/null)" &&
+      ((at <= $(date +%s) + 300)) || die "час серцебиття T470 не розібрано"
     (($(date +%s) - at >= 3600)) || { say "пропуск: оркестратор T470 живий (серцебиття молодше години)"; exit 0; }
   fi
 fi
@@ -127,7 +136,7 @@ fi
 # ─── 4. Клон ────────────────────────────────────────────────────────────────
 # Ті самі ключі, що в задачах ролі для цього клону: хуки, fsmonitor і помічники вимкнено.
 g() {
-  clean GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git -C "$CLONE" -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+  clean GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 timeout --kill-after=10 300 git -C "$CLONE" -c core.hooksPath=/dev/null -c core.fsmonitor=false \
     -c core.sshCommand=false -c credential.helper= -c protocol.ext.allow=never -c gc.auto=0 -c maintenance.auto=false "$@"
 }
 g fetch --quiet --upload-pack=git-upload-pack origin +refs/heads/main:refs/remotes/origin/main &&
@@ -251,9 +260,9 @@ seen="" seen_at=0
 [[ "$seen_at" =~ ^[0-9]{1,12}$ ]] || seen_at=0
 
 # ─── 6. Кола: agy → план → двері ────────────────────────────────────────────
-WRITES=' comment ready draft update-branch label inbox-new inbox-close review-status enqueue requeue '
-READS=' inbox-list pr-list issue pr status '
-enqueued=0 created=0 acted=0
+WRITES=' gh:comment gh:ready gh:draft gh:update-branch gh:label gh:inbox-new gh:inbox-close gh:review-status queue:enqueue queue:requeue '
+READS=' gh:inbox-list gh:pr-list gh:issue gh:pr queue:status '
+actions=0 enqueued=0 created=0 acted=0 door_failed=0
 review_n="" review_role=""
 refused() { echo "ВІДХИЛЕНО кроком: $1 — $2" >>"$STATE/last-results.txt"; }
 
@@ -281,11 +290,16 @@ publish() { # publish <n> <роль> <файл таблиці з outbox> — д�
 }
 
 run_plan() { # run_plan <коло> — 0, якщо план просив читання
-  local round="$1" line verb out rc wants=1 i=0
+  local round="$1" line verb key out rc wants=1 i
   local -a w
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "$line" || "$line" == "#"* || "$line" == нічого ]] && continue
-    if ((++i > MAX_ACTIONS)); then
+    i=$((++actions))
+    if stop_file; then
+      refused "решта плану" "STOP"
+      break
+    fi
+    if ((i > MAX_ACTIONS)); then
       refused "решта плану" "понад $MAX_ACTIONS дій"
       break
     fi
@@ -310,12 +324,13 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
       refused "рядок $i" "не «двері дієслово аргументи»"
       continue
     fi
+    key="${BASH_REMATCH[1]}"
     read -ra w <<<"$line"
-    verb="${w[1]}"
-    if [[ "$READS" == *" $verb "* ]]; then
+    verb="${w[1]}" key+=":${w[1]}"
+    if [[ "$READS" == *" $key "* ]]; then
       out="$INPUT/r$round-$i.txt"
       wants=0
-    elif [[ "$WRITES" == *" $verb "* ]]; then
+    elif [[ "$WRITES" == *" $key "* ]]; then
       out="$STATE/door.out"
       # Стелі кроку: помилка моделі в одному кроці не заллє ні чергу, ні вхідні yurii.
       if [[ "$verb" == enqueue ]] && ((++enqueued > 1)); then
@@ -332,12 +347,14 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
       fi
       acted=1
     else
-      refused "рядок $i" "такого дієслова немає"
+      refused "рядок $i" "такого дієслова в цих дверей немає"
       continue
     fi
     rc=0
     door "${w[@]}" >"$out" 2>"$STATE/door.err" || rc=$?
     say "двері: $line → $rc"
+    # 126 — відмова дверей, вона не мине сама; решта (GitHub, ssh, час) — варта нового кроку.
+    [[ "$rc" == 0 || "$rc" == 126 ]] || door_failed=1
     [[ "$verb" == inbox-new && "$rc" == 0 ]] && echo "$(date -u +%F) $(($(created_today) + 1))" >"$STATE/created"
     { echo "$line → код $rc"
       [[ "$out" == "$INPUT/"* ]] && echo "відповідь: ${out##*/}"
@@ -351,6 +368,8 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
 call_agy() { # call_agy <модель> <промпт> <файл відповіді в outbox> — відповідь у $answer, клас у $agy_class
   local rc=0
   answer=""
+  # Вивід минулого виклику не має вирішувати клас цього (стара квота — хибна пауза).
+  rm -f -- "$STATE/agy.out" "$STATE/agy.log"
   clean "$LIBEXEC/orch-agy-jail.sh" "$1" "$TIMEOUT_S" "$2" "$STATE" || rc=$?
   # Відповідь читає той самий читач, що й двері: не симлінк, мій, до 64 КіБ. Немає її — виклик
   # не вдався, хоч би з яким кодом: agy, який спіткнувся об заборону, виходить з 0.
@@ -428,6 +447,11 @@ else
     index "$round"
     rm -f -- "$OUTBOX/actions"
     if call_agy "$MODEL" "$prompt" actions; then
+      if halted; then
+        class=stopped
+        say "STOP посеред кроку: план кола $round не виконано"
+        break
+      fi
       run_plan "$round" <<<"$answer" || break
       cp -- "$STATE/last-results.txt" "$INPUT/results.txt"
       continue
@@ -437,6 +461,10 @@ else
     break
   done
   review_ok=1
+  if [[ "$class" == ok && -n "$review_n" ]] && halted; then
+    class=stopped
+    say "STOP посеред кроку: рецензії немає"
+  fi
   if [[ "$class" == ok && -n "$review_n" ]]; then
     run_review || review_ok=0
     say "рецензія $review_n $review_role: $([[ $review_ok == 1 ]] && echo готово || echo "не вдалась")"
@@ -446,7 +474,7 @@ else
     echo "$(($(date +%s) + COOLDOWN_S))" >"$STATE/quota-until"
   fi
   # Після власних дій дані вже інші, тож наступний крок перевірить їх наслідки сам.
-  [[ "$class" == ok && "$review_ok" == 1 ]] && echo "$print $now_s" >"$STATE/seen"
+  [[ "$class" == ok && "$review_ok" == 1 && "$door_failed" == 0 ]] && echo "$print $now_s" >"$STATE/seen"
   say "результат: $class, кіл $((round > MAX_ROUNDS ? MAX_ROUNDS : round)), дії назовні: $acted"
 fi
 
@@ -456,4 +484,4 @@ now="$(date -u +%FT%TZ)"
 ok_at="$(cat "$STATE/ok-at" 2>/dev/null)"
 printf 'host: A8\nat: %s\nresult: %s\nok_at: %s\n' "$now" "$class" "${ok_at:-—}" >"$STATE/heartbeat"
 door orch-step-gh.sh heartbeat "$STATE/heartbeat" || die "серцебиття не записано (результат кроку: $class)"
-[[ "$class" == ok || "$class" == quota ]]
+[[ "$class" == ok || "$class" == quota || "$class" == stopped ]]
