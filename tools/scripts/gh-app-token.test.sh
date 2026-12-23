@@ -49,7 +49,9 @@ printf '424242\n' >"$APPDIR/app-id"
 printf '9876543\n' >"$APPDIR/installation-id"
 # Рядок із середини ключа — маркер «ключ потрапив у вивід/argv».
 KEYMARK=$(sed -n 5p "$APPDIR/private-key.pem")
-TOKEN=ghs_TESTTOKENabcdefghijklmnopqrstuvwxyz0123
+# Чинний формат GitHub (з 2026-10-02): ghs_APPID_JWT, ~520 знаків, із «.» і «-».
+TOKEN="ghs_424242_eyJhbGciOiJ.$(printf 'Ab9-_x%.0s' {1..70}).$(printf 'Zz0_-%.0s' {1..16})"
+OLD_TOKEN=ghs_TESTTOKENabcdefghijklmnopqrstuvwxyz0123
 
 # --- заглушка curl ---
 BIN=$ROOT/bin
@@ -435,6 +437,24 @@ rc=0
 run STUB_MODE=notoken -- flatcraft || rc=$?
 ((rc == 3)) && [[ ! -s "$ROOT/out" ]] && ok "201 без токена → 3" || bad "201 без токена: rc=$rc"
 rc=0
+run STUB_TOKEN="$OLD_TOKEN" -- flatcraft || rc=$?
+((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$OLD_TOKEN" ]] &&
+  ok "старий формат (40 знаків) теж приймається" || bad "старий формат: rc=$rc"
+# Токен іде рядком у заголовок Authorization: пробіл чи \n у ньому — чужий заголовок.
+refused() { # refused <назва> <токен> <очікуване в stderr>
+  rc=0
+  run STUB_TOKEN="$2" -- flatcraft || rc=$?
+  if ((rc == 3)) && [[ ! -s "$ROOT/out" ]] && grep -qF "$3" "$ROOT/err" && ! grep -qF "MARKTOKEN" "$ROOT/err"; then
+    ok "$1 → 3, у stderr лише довжина й клас знаків"
+  else
+    bad "$1: rc=$rc err=$(head -c 200 "$ROOT/err")"
+  fi
+}
+refused "токен з \\n усередині" 'ghs_MARKTOKENabcdefghijk\nX-Evil: 1' 'довжина 34, знаки є недозволені'
+refused "токен з пробілом" 'ghs_MARKTOKENabcdefghijk lm' 'довжина 27, знаки є недозволені'
+refused "закороткий токен" 'MARKTOKEN' 'довжина 9, знаки дозволені'
+refused "токен понад 4096" "MARKTOKEN$(printf 'a%.0s' {1..4088})" 'довжина 4097, знаки дозволені'
+rc=0
 run STUB_MODE=token-but-500 -- flatcraft || rc=$?
 ((rc == 3)) && [[ ! -s "$ROOT/out" ]] && ! grep -qF "$TOKEN" "$ROOT/err" &&
   ok "500 з полем token → 3, токен не віддано й не надруковано" || bad "500: rc=$rc"
@@ -473,6 +493,11 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "токен на все встановлення" 's/body=\$\(printf .\{"repositories":\["%s"\]\}. "\$REPO"\)/body="{}"/'
   mutate "тіло помилки у stderr" 's/die 3 "GitHub не видав токен \(HTTP \$code\)\$\{msg:\+: \$msg\}"/die 3 "GitHub не видав токен (HTTP \$code): \$json"/'
   mutate "токен віддано і без 201" 's/\[\[ "\$code" != 201 \|\| -z "\$token" \]\]/[[ -z "\$token" ]]/'
+  mutate "стара межа: 255 знаків" 's/\{20,4096\}/{20,255}/'
+  mutate "стара межа: без крапки й дефіса" 's/_\.-\]\{20,4096\}/_]{20,4096}/'
+  mutate "знаки токена не перевіряються" 's/re\.fullmatch\(r"\[A-Za-z0-9_\.-\]\{20,4096\}", t\)/len(t) >= 20/'
+  mutate "довжина токена без верхньої межі" 's/\{20,4096\}/{20,}/'
+  mutate "відхилений токен у stderr" 's/довжина \{len\(t\)\}/довжина {len(t)} {t}/'
   mutate "id без перевірки на цифри" 's/\[\[ "\$v" =~ \^\[0-9\]\{1,12\}\$ \]\]/true/'
   mutate "шебанг без -p" 's{\A#!/bin/bash -p\n}{#!/usr/bin/env bash\n}'
   mutate "середовище: і порожні змінні" 's/      \[\[ -z "\$\{!_v\}" \]\] \|\| die 2/      die 2/'
