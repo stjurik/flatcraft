@@ -136,10 +136,9 @@ RULES=(
   'роль і демон A8|tools/scripts/check-ansible-a8*'
   'роль і демон A8|tools/scripts/a8-manual-state*'
   'роль і демон A8|tools/scripts/a8-git-lib*'
-  # Двері, крок і ізоляція оркестратора A8 (ADR-044): ідуть з ключем App чи тримають межу
-  # моделі. Розділ 1b тесту їх не бачить — роль копіює їх через `{{ item }}` без `.sh`.
-  'роль і демон A8|tools/scripts/orch*'
-  'роль і демон A8|tools/scripts/gh-app-token*'
+  # Крок оркестратора A8 за таймером (ADR-044); двері `orch-*` і токен — вище, у безпеці.
+  # Розділ 1b тесту його не бачить: роль копіює ці скрипти через `{{ item }}` без `.sh`.
+  'роль і демон A8|tools/scripts/orchestrator-step*'
   # CI: робочі процеси GitHub і локальні хуки, що стоять перед ними.
   'CI|.github/*'
   'CI|lefthook.yml'
