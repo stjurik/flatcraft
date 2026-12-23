@@ -49,6 +49,14 @@ run_scenarios() {
   allow "sudo -n -l" "sudo -n -l"
   allow "find /etc/a8 -maxdepth 1" "find /etc/a8 -maxdepth 1"
 
+  # ── Стан A8 для пульта: одна фіксована команда ─────────────────────────────
+  allow "a8-state" "$([[ "$(id -un)" == agent ]] || echo 'sudo -n -u agent ')/usr/local/bin/a8-state"
+  deny "a8-state з аргументом" "a8-state --help" "a8-state лише без"
+  deny "a8-state за шляхом" "/usr/local/bin/a8-state" "не в списку"
+  deny "sudo перед a8-state" "sudo -n a8-state" "sudo перед 'a8-state'"
+  deny "sudo від agent напряму" "sudo -n -u agent /usr/local/bin/a8-state" "sudo перед '-u'"
+  deny "a8-state і друга команда" "a8-state; ls" "метасимвол"
+
   # ── Запис — ні ─────────────────────────────────────────────────────────────
   deny "touch" "touch /tmp/x" "не в списку"
   deny "rm" "rm -rf /home/agent/hart" "не в списку"
@@ -135,6 +143,8 @@ if [[ -z "${RO_SHELL_UNDER_TEST:-}" ]]; then
   mutate "systemctl без перевірки цілі" 's/-H\* | --host\* | -M\* | --machine\*) deny/-H* | --host* | -M* | --machine*) true/'
   mutate "find без заборони дій" 's/      deny "find з дією запису\/виконання"/      true/'
   mutate "crontab без точної форми" 's/      deny "crontab лише/      true "crontab лише/'
+  mutate "a8-state з аргументами" 's/ || deny "a8-state лише/ || true "a8-state лише/'
+  mutate "a8-state не від agent" 's/argv=(sudo -n -u agent /argv=(sudo -n /'
   mutate "ufw без точної форми" 's/      deny "ufw лише/      true "ufw лише/'
 fi
 
