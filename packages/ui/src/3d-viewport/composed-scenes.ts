@@ -13,6 +13,7 @@ import type { ComponentType } from "react";
 
 import { CornerAngleScene } from "./corner-angle-scene.js";
 import { EnclosedShelfScene } from "./enclosed-shelf-scene.js";
+import { FurnitureLegScene } from "./furniture-leg-scene.js";
 import { PerforatedPanelScene } from "./perforated-panel-scene.js";
 import { WallShelfScene } from "./wall-shelf-scene.js";
 
@@ -41,4 +42,7 @@ export const COMPOSED_SCENES: Partial<Record<string, ComposedSceneComponent>> = 
   // (+ опційний stiffening_rib) + декоративний side_perforation overlay;
   // той самий підхід, що й perforated_panel (наближене прев'ю).
   enclosed_shelf: EnclosedShelfScene as ComposedSceneComponent,
+  // furniture_leg — C-профіль (extrude) + отвори монтажної пластини на тих самих
+  // координатах, що й у DXF.
+  furniture_leg: FurnitureLegScene as ComposedSceneComponent,
 };

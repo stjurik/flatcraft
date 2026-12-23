@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 from flatcraft_cad.templates.corner_angle import CornerAngleBuildParameters
 from flatcraft_cad.templates.enclosed_shelf import EnclosedShelfBuildParameters
+from flatcraft_cad.templates.furniture_leg import FurnitureLegBuildParameters
 from flatcraft_cad.templates.l_bracket import LBracketBuildParameters
 from flatcraft_cad.templates.perforated_panel import PerforatedPanelBuildParameters
 from flatcraft_cad.templates.wall_shelf import WallShelfBuildParameters
@@ -37,6 +38,7 @@ FinishedDimsParams = (
     | WallShelfBuildParameters
     | PerforatedPanelBuildParameters
     | EnclosedShelfBuildParameters
+    | FurnitureLegBuildParameters
 )
 
 
@@ -102,6 +104,13 @@ def compute_finished_dimensions(
             x_mm=params.width_mm,
             y_mm=params.depth_mm + params.thickness_mm,
             z_mm=params.depth_mm,
+        )
+    if isinstance(params, FurnitureLegBuildParameters) and template_slug == "furniture_leg":
+        # C-профіль: пластина й лапка дивляться в один бік від стінки.
+        return FinishedDimensions(
+            x_mm=max(params.plate_length_mm, params.foot_length_mm),
+            y_mm=params.height_mm,
+            z_mm=params.width_mm,
         )
     raise ValueError(
         f"невідома комбінація slug/параметрів для габаритів: slug={template_slug!r}, "

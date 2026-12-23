@@ -145,6 +145,11 @@ json=${resp%$'\n'*}
 unset resp
 # Розбір JSON — python3 (є на A8: ним ходить ansible), без нових залежностей.
 # -I: не читати теку скрипта, PYTHON* і user site — розбір чужих даних.
+# Формат токена — справа GitHub, і він його міняє: з 2026-10-02 це `ghs_APPID_JWT`,
+# близько 520 знаків, із крапками й дефісами (github.blog/changelog/2026-10-02-…), а
+# до того — 40 знаків. Стара межа `[A-Za-z0-9_]{20,255}` відкидала справжній токен при 201.
+# Тож перевіряємо лише те, що важить нам: один рядок знаків, безпечних для заголовка
+# Authorization (без пробілів і \n), і розумну довжину. Та сама межа — в orch-gh.sh.
 token=$(printf '%s' "$json" | python3 -I -c '
 import json, re, sys
 try:
@@ -152,9 +157,13 @@ try:
 except Exception:
     sys.exit(1)
 t = d.get("token") if isinstance(d, dict) else None
-if isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_]{20,255}", t):
+if isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_.-]{20,4096}", t):
     print(t)
 else:
+    # Причина без самого токена: лише довжина і чи всі знаки дозволені.
+    if isinstance(t, str):
+        chars = "дозволені" if re.fullmatch(r"[A-Za-z0-9_.-]*", t) else "є недозволені"
+        sys.stderr.buffer.write(f"gh-app-token: поле token: довжина {len(t)}, знаки {chars}\n".encode())
     sys.exit(1)
 ') || token=""
 

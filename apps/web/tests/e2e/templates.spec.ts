@@ -1,13 +1,14 @@
 import { expect, test } from "@playwright/test";
 
 // PR 8b: enclosed_shelf переведено у Вироби (`/products/closed-shelf-standard`),
-// тому в parts-каталозі знов 5 deталей (як до PR 7d).
+// тому в parts-каталозі її немає.
 const EXPECTED: ReadonlyArray<{ slug: string; name: string; hasPreview: boolean }> = [
   { slug: "l_bracket", name: "L-кронштейн", hasPreview: true },
   { slug: "z_bracket", name: "Z-кронштейн", hasPreview: true },
   { slug: "corner_angle", name: "Кутник", hasPreview: true },
   { slug: "wall_shelf", name: "Полиця настінна", hasPreview: true },
   { slug: "perforated_panel", name: "Перфо-монтажна панель", hasPreview: true },
+  { slug: "furniture_leg", name: "Меблева ніжка", hasPreview: true },
 ];
 
 const VIEWPORTS = [
@@ -17,7 +18,7 @@ const VIEWPORTS = [
 ] as const;
 
 test.describe("Каталог /templates?tab=parts (Phase 2.13 → Phase 3.0)", () => {
-  test("hero + усі 5 опублікованих шаблонів під ?tab=parts", async ({ page }) => {
+  test("hero + усі опубліковані шаблони під ?tab=parts", async ({ page }) => {
     const consoleErrors: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "error") consoleErrors.push(msg.text());
