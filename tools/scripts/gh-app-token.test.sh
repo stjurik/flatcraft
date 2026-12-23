@@ -452,8 +452,14 @@ refused() { # refused <назва> <токен> <очікуване в stderr>
 }
 refused "токен з \\n усередині" 'ghs_MARKTOKENabcdefghijk\nX-Evil: 1' 'довжина 34, знаки є недозволені'
 refused "токен з пробілом" 'ghs_MARKTOKENabcdefghijk lm' 'довжина 27, знаки є недозволені'
-refused "закороткий токен" 'MARKTOKEN' 'довжина 9, знаки дозволені'
+refused "токен 19 знаків, із «.» і «-»" 'MARKTOKEN.-abcdefgh' 'довжина 19, знаки дозволені'
 refused "токен понад 4096" "MARKTOKEN$(printf 'a%.0s' {1..4088})" 'довжина 4097, знаки дозволені'
+for n in 20 4096; do
+  edge=$(printf 'a%.0s' $(seq "$n"))
+  rc=0
+  run STUB_TOKEN="$edge" -- flatcraft || rc=$?
+  ((rc == 0)) && [[ "$(cat "$ROOT/out")" == "$edge" ]] && ok "токен $n знаків приймається" || bad "токен $n знаків: rc=$rc"
+done
 rc=0
 run STUB_MODE=token-but-500 -- flatcraft || rc=$?
 ((rc == 3)) && [[ ! -s "$ROOT/out" ]] && ! grep -qF "$TOKEN" "$ROOT/err" &&
@@ -494,6 +500,10 @@ elif [[ -z "${GH_APP_TOKEN_UNDER_TEST:-}" ]]; then
   mutate "тіло помилки у stderr" 's/die 3 "GitHub не видав токен \(HTTP \$code\)\$\{msg:\+: \$msg\}"/die 3 "GitHub не видав токен (HTTP \$code): \$json"/'
   mutate "токен віддано і без 201" 's/\[\[ "\$code" != 201 \|\| -z "\$token" \]\]/[[ -z "\$token" ]]/'
   mutate "стара межа: 255 знаків" 's/\{20,4096\}/{20,255}/'
+  mutate "нижня межа 19" 's/\{20,4096\}/{19,4096}/'
+  mutate "нижня межа 21" 's/\{20,4096\}/{21,4096}/'
+  mutate "верхня межа 4095" 's/\{20,4096\}/{20,4095}/'
+  mutate "діагностика: «.» і «-» недозволені" 's/_\.-\]\*/_]*/'
   mutate "стара межа: без крапки й дефіса" 's/_\.-\]\{20,4096\}/_]{20,4096}/'
   mutate "знаки токена не перевіряються" 's/re\.fullmatch\(r"\[A-Za-z0-9_\.-\]\{20,4096\}", t\)/len(t) >= 20/'
   mutate "довжина токена без верхньої межі" 's/\{20,4096\}/{20,}/'
