@@ -139,6 +139,17 @@ else
   done <<<"$deployed"
 fi
 
+# ─── 1c. Токен App і двері оркестратора — ризикові ще до того, як роль їх поставить ─
+# Розділ 1b бачить лише те, що роль уже копіює. Перелік — з диска: нові двері теж тут.
+doors="$(cd "$HERE" && ls gh-app-token* orch-* 2>/dev/null)"
+if (($(grep -c . <<<"$doors") < 10)); then
+  bad "1c: знайдено менше 10 файлів дверей — тест шукає не там: ${doors:-нічого}"
+else
+  while IFS= read -r f; do
+    expect "токен і двері оркестратора — ризикові: $f" 0 "tools/scripts/$f"$'\n' "клас: ризиковий" "дозволи й безпека: tools/scripts/$f"
+  done <<<"$doors"
+fi
+
 # ─── 2. Звичайні зміни — одна рецензія ─────────────────────────────────────
 expect "документи, промпти, UI, звіти A8 — звичайний" 0 \
   $'docs/02_ROADMAP.md\ndocs/promts/master-a8-transition.md\napps/web/src/components/Wizard.tsx\ntools/scripts/a8-metrics.sh\ntools/scripts/a8-report.sh\nworkers/cad/tests/test_export.py\n' \
