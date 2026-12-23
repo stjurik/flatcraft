@@ -112,13 +112,17 @@ a8_egress_domains:
   # Без oauth2 agy не оновить прострочений токен входу і попросить «sign in»,
   # хоча логін у копії ~/.gemini є (V26g 2026-12-20). Решта четверо досяжні й
   # без власного рядка (мабуть, спільні адреси з generativelanguage) — рядок
-  # тримає їх досяжними й після ротації адрес. lh3.googleusercontent.com і
-  # antigravity-unleash.goog agy теж питає, але відповідає й без них — не додаємо.
+  # тримає їх досяжними й після ротації адрес. antigravity-unleash.goog agy теж
+  # питає, але відповідає й без нього — не додаємо.
   - oauth2.googleapis.com # agy: оновлення токена входу Google
   - daily-cloudcode-pa.googleapis.com # agy
   - aicode.googleapis.com # agy
   - www.googleapis.com # agy
   - play.googleapis.com # agy
+  # `agy models` відповідає й без lh3 (21.12), а справжній виклик моделі — ні: перевірка
+  # права доступу тягне картинку профілю, чекає ~29 с і виходить з кодом 1 до початку
+  # роботи (пілот #248, 2026-12-23). Там лежать і чужі публічні картинки — лише читання.
+  - lh3.googleusercontent.com # agy: перевірка права доступу перед викликом моделі
 
 # CIDR'и, які додаються без DNS-резолву.
 a8_egress_extra_cidrs: []
