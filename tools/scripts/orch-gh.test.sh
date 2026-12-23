@@ -29,7 +29,8 @@ bad() {
   echo "✗ $1"
   fail=1
 }
-TOKEN=ghs_STUBTOKEN0123456789abcdefghijklmnop
+# Чинний формат GitHub: ghs_APPID_JWT, ~520 знаків, із «.» і «-».
+TOKEN="ghs_1234567_eyJhbGciOiJ.$(printf 'Ab9-_x%.0s' {1..70}).$(printf 'Zz0_-%.0s' {1..16})"
 
 LX=$ROOT/libexec
 mkdir -p "$LX" "$ROOT/outbox" "$ROOT/fix" "$ROOT/log"
@@ -829,6 +830,8 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
     fi
   }
   mutate "ai-*/STOP/спринт не вшито" 's/return low.startswith\("ai-"\) or low in \("stop", "спринт"\)/return False/'
+  mutate "стара межа токена: 255 знаків" 's/\{20,4096\}/{20,255}/'
+  mutate "стара межа токена: без крапки й дефіса" 's/_\.-\]\{20,4096\}/_]{20,4096}/'
   mutate "мітка в DELETE не кодується" "s/urllib.parse.quote\(name, safe=''\)/name/"
   mutate "пагінація — лише перша сторінка" 's/        url = next_link\(link\)\n/        url = None\n/'
   mutate "межу 1000 знято" 's/if len\(items\) > MAX_ITEMS:/if False:/'
