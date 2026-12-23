@@ -3,3 +3,4 @@
 dash-ipv6-boundary.test.sh #248
 dash-quotas.test.sh #378
 dash-inbox.test.sh #166
+dash-usage.test.sh #443
