@@ -841,6 +841,8 @@ fi
 #   д) є смуга agy (a8_agy_config_dir) — oauth2.googleapis.com в a8_egress_domains:
 #      без нього agy у контейнері за примусом egress не оновить прострочений токен
 #      і попросить логін (V26g 2026-12-20, вимір 2026-12-21; живий стан — V26d).
+#      Так само lh3.googleusercontent.com: без нього agy виходить до виклику моделі
+#      (пілот #248, 2026-12-23).
 #
 # ЧОГО НЕ ДОВОДИТЬ: читає текст шаблону, а не рендер; не бачить монтувань,
 # зібраних у змінну поза гілкою і доданих далі. Живий стан — V23 у verify.yml.
@@ -905,6 +907,9 @@ if [[ -f "$DEFAULTS" ]]; then
     done
     if ! grep -qxF oauth2.googleapis.com <<<"$allow_domains"; then
       violations+=("є смуга agy (a8_agy_config_dir), а oauth2.googleapis.com немає в a8_egress_domains — agy у контейнері не оновить прострочений токен і попросить логін")
+    fi
+    if ! grep -qxF lh3.googleusercontent.com <<<"$allow_domains"; then
+      violations+=("є смуга agy (a8_agy_config_dir), а lh3.googleusercontent.com немає в a8_egress_domains — перевірка права доступу agy впаде до виклику моделі")
     fi
   fi
 fi
