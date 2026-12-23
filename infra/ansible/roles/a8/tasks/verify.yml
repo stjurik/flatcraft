@@ -1099,6 +1099,7 @@
     - gh-app-token.sh
     - orch-step-gh.sh
     - orch-agy-jail.sh
+    - orch-egress.py
     - orchestrator-step.sh
     - review-class.sh
     - journal-rules.sh
@@ -1380,6 +1381,39 @@
       крок --dry-run rc={{ a8_v_step.rc }}: {{ a8_v_step.stdout | default('') }} {{ a8_v_step.stderr | default('') }};
       таймер {{ a8_v_step_timer.stdout | default('') }}, очікувано enabled={{ a8_orch_timer_enabled }}
     success_msg: "крок оркестратора: {{ a8_v_step.stdout_lines | last | default('') }}; таймер {{ a8_v_step_timer.stdout }}"
+    quiet: true
+
+# Ізоляцію agy доводить лише справжній bwrap на цій машині: у CI він не стартує. Тест — з
+# клону оркестратора (main), заглушка замість agy; моделі, логіну й ключів він не торкається.
+- name: V30e — as orchestrator — the agy isolation test with the real bwrap
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - JAIL_REQUIRE_BWRAP=1
+      # Та сама версія скрипта, що перевіряється: так тест іде без мутантів (вони — в CI).
+      - JAIL_UNDER_TEST=/usr/local/libexec/a8-orch/orch-agy-jail.sh
+      - EGRESS_UNDER_TEST=/usr/local/libexec/a8-orch/orch-egress.py
+      - bash
+      - "{{ a8_orch_home }}/hart/tools/scripts/orch-agy-jail.test.sh"
+    chdir: /
+  register: a8_v_jail
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V30f — agy is isolated on this machine
+  ansible.builtin.assert:
+    that:
+      - a8_v_jail.rc == 0
+      - "'ПРОПУЩЕНО' not in a8_v_jail.stdout"
+      - "'секретів усередині не існує' in a8_v_jail.stdout"
+    fail_msg: >-
+      ізоляцію agy не доведено, rc={{ a8_v_jail.rc }}:
+      {{ a8_v_jail.stdout_lines | default([]) | select('search', '^(✗|ПРОПУЩЕНО)') | list }} {{ a8_v_jail.stderr | default('') }}
+    success_msg: "agy ізольовано: ні секретів, ні мережі хоста, назовні — лише сервери Google"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────
