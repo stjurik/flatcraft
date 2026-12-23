@@ -166,7 +166,11 @@ else
 fi
 
 # Збірка аргументів — і там, де bwrap немає.
-printf '#!/bin/bash\nprintf "%%s\\n" "$@" >"%s"\n' "$R/argv" >"$R/bwrap"
+cat >"$R/bwrap" <<S
+#!/bin/bash
+printf '%s\n' "\$@" >"$R/argv"
+for a in "\$@"; do [[ "\$a" == */orch-agy.*/gemini ]] && cp "\$a/antigravity-cli/settings.json" "$R/profile"; done
+S
 chmod +x "$R/bwrap"
 B="$R/bwrap" jail gemini-test 15 "привіт" "$R/report"
 # Уся збірка дослівно: у CI простори імен закриті, тож там межу тримає саме цей перелік.
@@ -181,6 +185,12 @@ want="--unshare-all --die-with-parent --new-session --clearenv \
 --ro-bind $R/egress.py /run/egress.py --ro-bind RUN/egress.sock /run/egress.sock \
 --remount-ro / --chdir HOME/hart /run/egress.py inside /run/egress.sock HOME/hart/agy -p привіт --model gemini-test --log-file HOME/.gemini/agy.log"
 check "збірка bwrap — дослівно та, що в переліку" test "$got" = "$want"
+for text in '' '[]' '{"permissions":{"allow":["command(git)"]}}'; do
+  printf '%s' "$text" >"$H/.gemini/antigravity-cli/settings.json"
+  rm -f "$R/profile"
+  B="$R/bwrap" jail gemini-test 15 "привіт" "$R/report"
+  check "settings.json «$text» — agy отримує профіль" jq -e '.permissions.allow | length == 3 and (map(startswith("command")) | any | not)' "$R/profile"
+done
 check "тимчасову копію логіну прибрано (і без bwrap)" test -z "$(ls -A "$H/.cache")"
 
 refuses() { # refuses <назва> <аргументи…>
