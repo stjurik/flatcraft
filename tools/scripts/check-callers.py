@@ -52,6 +52,7 @@ DOCS = [
     "docs/18_NEW_PART_SPEC.md",
     "docs/19_A8_PREFLIGHT.md",
     "docs/promts/orchestrator-autonomy.md",
+    "docs/promts/orchestrator-step.md",
     "docs/promts/orchestrator-t470-launch.md",
     "infra/ansible/roles/a8/README.md",
     "infra/discord/MANUAL_SETUP.md",

@@ -13,5 +13,4 @@ apps/api/src/scripts/weekly-digest.ts	чекає	cron у ролі monitoring	#39
 tools/scripts/agy-call.sh	чекає	двері рецензії оркестратора на A8 — docs/promts/s3-orchestrator-on-a8.md	#338
 tools/scripts/daily-digest.sh	чекає	цикл доби оркестратора; окремої задачі немає	#285
 tools/scripts/dash-collect.sh	чекає	розклад збирача пульта	#160
-tools/scripts/fail-classes.sh	чекає	оркестратор має кликати add, коли фіксує клас збою	#285
 tools/scripts/parse-decisions.sh	чекає	цикл доби оркестратора; окремої задачі немає	#285
