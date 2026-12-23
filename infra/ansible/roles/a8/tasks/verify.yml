@@ -393,9 +393,13 @@
       done
     # Закріплені адреси: кожна, яку отримає контейнер, мусить бути дозволеною. Замок — щоб
     # не читати набір і файл посеред оновлення. Читає файл a8-run-agent від агента, не root.
-    if [ -s '{{ a8_egress_hosts_file }}' ]; then
-      exec 9<"$(dirname '{{ a8_egress_hosts_file }}')/refresh.lock" && flock -s -w 300 9 || echo PINS_LOCK_FAILED
+    # Без замка збіг міг би бути випадковим, тож тоді закріплення не перевіряються взагалі.
+    if ! { [ -f '{{ a8_egress_lock_file }}' ] && exec 9<'{{ a8_egress_lock_file }}' && flock -s -w 300 9; }; then
+      echo PINS_LOCK_FAILED
+    elif [ -s '{{ a8_egress_hosts_file }}' ]; then
       echo PINS_PRESENT
+      [ "$(stat -c '%a %U' '{{ a8_egress_lock_file }}')" = '600 root' ] && echo PINS_LOCK_ROOT_ONLY
+      grep -q '^oauth2[.]googleapis[.]com ' '{{ a8_egress_hosts_file }}' && echo PINS_OAUTH
       [ ! -L '{{ a8_egress_hosts_file }}' ] &&
         runuser -u '{{ a8_agent_user }}' -- test -r '{{ a8_egress_hosts_file }}' && echo PINS_READABLE_BY_AGENT
       while read -r name ip; do
@@ -416,10 +420,14 @@
       - "'PINS_PRESENT' in a8_v_egress.stdout"
       - "'PINS_READABLE_BY_AGENT' in a8_v_egress.stdout"
       - "'PINS_LOCK_FAILED' not in a8_v_egress.stdout"
+      - "'PINS_LOCK_ROOT_ONLY' in a8_v_egress.stdout"
+      - "'PINS_OAUTH' in a8_v_egress.stdout"
       - "'PIN_NOT_ALLOWED' not in a8_v_egress.stdout"
     fail_msg: >-
       ipset/таймер/DNS/закріплені адреси: {{ a8_v_egress.stdout | replace('\n', ' ') }}
-      (немає PINS_PRESENT — скрипт після оновлення ще не запускався: systemctl start a8-egress-refresh.service)
+      (PINS_LOCK_FAILED — замка немає або його тримають понад 300 с, закріплені адреси НЕ перевірено;
+      немає PINS_PRESENT — скрипт після оновлення ще не запускався: systemctl start a8-egress-refresh.service;
+      немає PINS_OAUTH — oauth2.googleapis.com не резолвиться, agy не оновить вхід)
     quiet: true
   when: a8_egress_enabled | bool
 

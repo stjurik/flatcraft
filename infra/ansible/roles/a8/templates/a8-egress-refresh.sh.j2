@@ -23,24 +23,60 @@
 # ротації DNS це не залежить. Контейнер живе довше за один інтервал оновлення, тож
 # адреса лишається в наборі ще {{ a8_egress_keep_hours }} год після того, як її бачили востаннє (SEEN).
 # HOSTS — у /run навмисно: після ребуту набір порожній, і старих закріплень бути не має.
+#
+# ЗБІЙ НЕ ЗАЛИШАЄ КОНТЕЙНЕРИ БЕЗ ФІЛЬТРА. Після старту docker правила примусу повертає
+# саме цей скрипт (крок 5), тож вони застосовуються за будь-якого виходу: зайнятий замок,
+# повний диск, невідома помилка. Код виходу при цьому ненульовий.
 set -euo pipefail
 
 SET="{{ a8_egress_ipset }}"
 SEEN="{{ a8_egress_state_dir }}/seen"
 HOSTS="{{ a8_egress_hosts_file }}"
+LOCK="{{ a8_egress_lock_file }}"
 KEEP_S=$(({{ a8_egress_keep_hours }} * 3600))
-# Без {1,3}: mawk, дефолтний awk Ubuntu, таких повторів може не знати.
-IPV4='^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$'
+# Годинник міг відступити (NTP): час, новіший за поточний не більше ніж на стільки, — ще наш.
+SKEW_S=300
 TMP="${SET}_tmp"
+
+failed=0
+warn() {
+  echo "a8-egress-refresh: $1" >&2
+  failed=1
+}
+
+# 5. Повторне застосування правил примусу — лише якщо примус увімкнено. Викликається з
+# trap, тобто останнім і завжди.
+#
+# ЧОМУ ЦЕ ТУТ, А НЕ ОДИН РАЗ У РОЛІ. Правила вставляються `iptables -I` і НЕ
+# переживають нічого: ребут; `ufw reload`, який перечитує DOCKER-USER з
+# /etc/ufw/after.rules; і рестарт docker — бо на A8 стоїть ручний drop-in
+# docker.service.d/ufw-reload.conf, що після КОЖНОГО старту docker робить
+# `ufw reload`. Сама роль рестартує docker через handler, тобто без цього кроку
+# власноруч знімала б власний примус. Таймер повертає правила не пізніше ніж
+# за {{ a8_egress_refresh_minutes }} хв (і за 2 хв після завантаження). Це ВІКНО,
+# у якому егрес не фільтрується, — README §6 називає його вголос.
+finish() {
+  local rc=$?
+  trap - EXIT
+  ((rc)) || rc=$failed
+{% if a8_egress_enforce | bool %}
+  /usr/local/bin/a8-egress-rules apply || { ((rc)) || rc=1; }
+{% else %}
+  echo "a8-egress-refresh: примус вимкнено (a8_egress_enforce=false), правила не застосовую"
+{% endif %}
+  exit "$rc"
+}
+trap finish EXIT
 
 # Один запуск за раз. Таймер іде через systemd-службу, а drop-in docker і рука — напряму,
 # тож systemd їх не впорядковує. Без замка другий запуск спорожнив би $TMP перед swap
-# першого, і контейнери лишились би навіть без DNS. Другий чекає, а не виходить одразу:
-# після старту docker саме він повертає правила примусу (крок 5).
-install -d -m 0755 "$(dirname "$HOSTS")"
-exec 9>"$(dirname "$HOSTS")/refresh.lock"
+# першого, і контейнери лишились би навіть без DNS. Другий чекає, а не виходить одразу.
+# Замок — лише для root і поза текою HOSTS: замикає набір тільки той, хто його оновлює.
+(umask 077 && : >>"$LOCK")
+chmod 0600 "$LOCK"
+exec 9<>"$LOCK"
 flock -w 300 9 || {
-  echo "a8-egress-refresh: інший запуск тримає замок понад 300 с — виходжу без змін" >&2
+  echo "a8-egress-refresh: інший запуск тримає замок понад 300 с — набору не чіпаю" >&2
   exit 1
 }
 
@@ -71,19 +107,31 @@ done
 # 2. Домени зі списку ролі. Рядок SEEN: «<епоха> <домен> <адреса>». Домен, прибраний зі
 # списку, зникає з набору одразу, а не через KEEP_S: рядки беруться лише для чинних.
 now="$(date +%s)"
-mkdir -p "$(dirname "$SEEN")"
+# timeout: завислий DNS інакше тримав би замок, а з ним і наступні оновлення.
 fresh="$(
 {% for domain in a8_egress_domains %}
-  getent ahostsv4 "{{ domain }}" 2>/dev/null | awk -v t="$now" -v d="{{ domain }}" '{print t, d, $1}' | sort -u || true
+  timeout -k 2 {{ a8_egress_dns_timeout_s }} getent ahostsv4 "{{ domain }}" 2>/dev/null | awk -v t="$now" -v d="{{ domain }}" '{print t, d, $1}' | sort -u || true
 {% endfor %}
 )"
 old=""
-[[ -f "$SEEN" ]] && old="$(awk -v min="$((now - KEEP_S))" -v max="$now" \
+[[ -f "$SEEN" ]] && old="$(awk -v min="$((now - KEEP_S))" -v max="$((now + SKEW_S))" \
   -v domains=" {{ a8_egress_domains | join(' ') }} " \
   'NF == 3 && $1 ~ /^[0-9]+$/ && $1 >= min && $1 <= max && index(domains, " " $2 " ")' "$SEEN")"
-# Одна пара «домен — адреса» — один рядок, з найсвіжішим часом.
-seen="$(printf '%s\n%s\n' "$fresh" "$old" | awk -v re="$IPV4" '$3 ~ re && !dup[$2 " " $3]++')"
-while read -r _ _ ip; do [[ -n "$ip" ]] && add "$ip/32"; done <<<"$seen"
+# Одна пара «домен — адреса» — один рядок, з найсвіжішим часом. Адреса мусить бути
+# публічною: DNS, що відповів приватною чи службовою (rebinding, сінкхол), інакше відкрив
+# би контейнеру локальну мережу. DNS-серверів із кроку 1 це не стосується.
+seen="$(printf '%s\n%s\n' "$fresh" "$old" | awk '
+  function public(ip,   o, i) {
+    if (split(ip, o, ".") != 4) return 0
+    for (i = 1; i <= 4; i++) if (o[i] !~ /^[0-9]+$/ || o[i] > 255) return 0
+    if (o[1] == 0 || o[1] == 10 || o[1] == 127 || o[1] >= 224) return 0
+    if (o[1] == 100 && o[2] >= 64 && o[2] <= 127) return 0
+    if (o[1] == 169 && o[2] == 254) return 0
+    if (o[1] == 172 && o[2] >= 16 && o[2] <= 31) return 0
+    return !(o[1] == 192 && o[2] == 168)
+  }
+  public($3) && !dup[$2 " " $3]++')"
+while read -r _ _ ip; do [[ -n "$ip" ]] && add "$ip/32"; done < <(printf '%s\n' "$seen")
 
 # 3. Явні CIDR'и.
 {% for cidr in a8_egress_extra_cidrs %}
@@ -107,24 +155,14 @@ ipset swap "$TMP" "$SET"
 ipset destroy "$TMP" 2>/dev/null || true
 
 # Закріплення — ПІСЛЯ swap: адреса спершу дозволена, потім видана контейнерам. Для кожного
-# домену — адреси з його останнього вдалого резолву; збій DNS лишає попередні.
-printf '%s\n' "$seen" >"$SEEN.new" && mv -f "$SEEN.new" "$SEEN"
-awk 'NF == 3 { if (!($2 in last)) last[$2] = $1; if ($1 == last[$2]) print $2, $3 }' "$SEEN" >"$HOSTS.new"
-chmod 0644 "$HOSTS.new" && mv -f "$HOSTS.new" "$HOSTS"
+# домену — адреси з його останнього вдалого резолву; збій DNS лишає попередні. Беруться зі
+# змінної, а не з файла SEEN: інакше повний диск лишив би закріплення старими.
+if ! { install -d -m 0755 "$(dirname "$HOSTS")" && printf '%s\n' "$seen" |
+  awk 'NF == 3 { if (!($2 in last)) last[$2] = $1; if ($1 == last[$2]) print $2, $3 }' >"$HOSTS.new" &&
+  chmod 0644 "$HOSTS.new" && mv -f "$HOSTS.new" "$HOSTS"; }; then
+  warn "не вдалося записати $HOSTS — контейнери отримають попередні закріплення"
+fi
+if ! { mkdir -p "$(dirname "$SEEN")" && printf '%s\n' "$seen" >"$SEEN.new" && mv -f "$SEEN.new" "$SEEN"; }; then
+  warn "не вдалося записати $SEEN — пам'ять адрес лишилась попередня"
+fi
 echo "a8-egress-refresh: у наборі $(ipset list "$SET" | grep -c '^[0-9]') записів"
-
-# 5. Повторне застосування правил примусу — лише якщо примус увімкнено.
-#
-# ЧОМУ ЦЕ ТУТ, А НЕ ОДИН РАЗ У РОЛІ. Правила вставляються `iptables -I` і НЕ
-# переживають нічого: ребут; `ufw reload`, який перечитує DOCKER-USER з
-# /etc/ufw/after.rules; і рестарт docker — бо на A8 стоїть ручний drop-in
-# docker.service.d/ufw-reload.conf, що після КОЖНОГО старту docker робить
-# `ufw reload`. Сама роль рестартує docker через handler, тобто без цього кроку
-# власноруч знімала б власний примус. Таймер повертає правила не пізніше ніж
-# за {{ a8_egress_refresh_minutes }} хв (і за 2 хв після завантаження). Це ВІКНО,
-# у якому егрес не фільтрується, — README §6 називає його вголос.
-{% if a8_egress_enforce | bool %}
-/usr/local/bin/a8-egress-rules apply
-{% else %}
-echo "a8-egress-refresh: примус вимкнено (a8_egress_enforce=false), правила не застосовую"
-{% endif %}

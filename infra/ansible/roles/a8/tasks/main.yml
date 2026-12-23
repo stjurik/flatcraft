@@ -24,6 +24,17 @@
       Виявлено: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}.
     quiet: true
 
+- name: Assert the egress address memory outlives the longest task
+  # Контейнер тримає адреси, видані на старті: коротша пам'ять обірвала б мережу посеред
+  # задачі, а виглядало б це як збій моделі.
+  ansible.builtin.assert:
+    that:
+      - (a8_egress_keep_hours | int) * 3600 >= (a8_task_timeout_s | int) + (a8_oracle_timeout_s | int) + (a8_egress_refresh_minutes | int) * 60
+    fail_msg: >-
+      a8_egress_keep_hours={{ a8_egress_keep_hours }} замало: задача {{ a8_task_timeout_s }} с, оракул
+      {{ a8_oracle_timeout_s }} с, інтервал оновлення {{ a8_egress_refresh_minutes }} хв.
+    quiet: true
+
 # ─── 0b. Чинний креденшал береться З МАШИНИ ────────────────────────────────
 # Дефолт `keep` (defaults/main.yml) означає «лишити те, що вже налаштовано».
 # Щоб це виконати, треба спершу дізнатись, що там налаштовано, — не з пам'яті
