@@ -199,7 +199,8 @@ def token(repo: str) -> str:
             raise ApiError("gh-app-token.sh не запустився") from None
         t = r.stdout.decode("ascii", "replace").strip()
         relay_stderr(r.stderr)
-        if r.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9_]{20,255}", t):
+        # Межа та сама, що в gh-app-token.sh: формат `ghs_APPID_JWT` — ~520 знаків, «.» і «-».
+        if r.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9_.-]{20,4096}", t):
             raise ApiError(f"токен App не викарбувано (код {r.returncode})")
         _tokens[repo] = t
     return _tokens[repo]
