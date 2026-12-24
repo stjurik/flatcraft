@@ -43,6 +43,7 @@ done <<'EOF'
 дозволи й безпека|.claude/settings.orchestrator.json
 дозволи й безпека|tools/agy/permissions.json
 дозволи й безпека|tools/scripts/install-orchestrator-profile.sh
+роль і демон A8|tools/scripts/orchestrator-step.sh
 дозволи й безпека|tools/scripts/check-forbidden-paths.test.sh
 дозволи й безпека|tools/scripts/check-leak.sh
 дозволи й безпека|tools/scripts/safe-publish.sh
