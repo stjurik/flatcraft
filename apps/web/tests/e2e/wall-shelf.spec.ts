@@ -30,7 +30,7 @@ test.describe("/templates/wall_shelf — Wall shelf studio (Phase 2.10.c)", () =
 
     // Summary показує "2 гиби (front lip 20 мм)" і кількість отворів.
     await expect(page.getByTestId("shelf-summary")).toContainText("2 гиби");
-    await expect(page.getByTestId("shelf-summary")).toContainText("4 mounting holes");
+    await expect(page.getByTestId("shelf-summary")).toContainText("4 монтажних отворів");
 
     // 3D viewport.
     const canvas = page.getByTestId("wall-shelf-viewport").locator("canvas");
@@ -48,7 +48,7 @@ test.describe("/templates/wall_shelf — Wall shelf studio (Phase 2.10.c)", () =
   test("front_lip=0 → summary показує 1 гиб", async ({ page }) => {
     await page.goto("/templates/wall_shelf");
     await page.getByTestId("param-front_lip_mm").fill("0");
-    await expect(page.getByTestId("shelf-summary")).toContainText("1 гиб (без front lip)");
+    await expect(page.getByTestId("shelf-summary")).toContainText("1 гиб (без передньої губки)");
     await expect(page.getByTestId("validation-ok")).toBeVisible();
   });
 

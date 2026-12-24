@@ -84,7 +84,7 @@ export function HeroLoopDemo({ locale = DEFAULT_LOCALE }: HeroLoopDemoProps = {}
         className="bg-bg-elevated border-border text-fg-muted rounded-xs absolute left-3 top-3 z-10 inline-flex items-center gap-1.5 border px-2 py-1 text-xs font-medium uppercase tracking-wide"
       >
         <Activity className="h-3 w-3" aria-hidden="true" />
-        Live demo
+        {dict.heroDemoBadge}
       </span>
 
       <div className="h-full w-full" role="img" aria-label={dict.heroDemoAria}>

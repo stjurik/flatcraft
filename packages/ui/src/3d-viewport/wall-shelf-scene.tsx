@@ -110,11 +110,11 @@ function WallShelf({ parameters, thicknessMm, curveSegments }: WallShelfBodyProp
   return (
     <group position={[cx, cy, cz]}>
       <mesh geometry={geometry}>
-        <meshStandardMaterial color="#94a3b8" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial color="#94a3b8" metalness={0.15} roughness={0.55} />
       </mesh>
       {holes.map((h, i) => (
         <mesh key={`h${i}`} geometry={cylGeom} position={h.pos} rotation={[0, 0, Math.PI / 2]}>
-          <meshStandardMaterial color="#fb923c" />
+          <meshStandardMaterial color="#3b3a37" />
         </mesh>
       ))}
     </group>
