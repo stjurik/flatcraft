@@ -109,6 +109,35 @@ if [[ $fail -eq 0 ]]; then
     'var wkCls = distFromEnd % 2 === 1 ? "wk wk-minor" : "wk";' \
     'var wkCls = "wk wk-minor";'
 
+  # Вкладки (#431): схований розділ не може зникнути чи сховати свою помилку.
+  mutate "вкладки: помилка не найгірший стан" \
+    'var WORST_FIRST = ["error", "stale",' \
+    'var WORST_FIRST = ["stale", "error",'
+  mutate "вкладки: «ok» переважає решту" \
+    '"not_measured", "missing", "ok"];' \
+    '"ok", "not_measured", "missing"];'
+  mutate "вкладки: порожня вкладка зелена" \
+    'return "missing"; // вкладка' \
+    'return "ok"; // вкладка'
+  mutate "вкладки: розділ поза переліком губиться" \
+    'Object.keys(envs).forEach(' \
+    '[].forEach('
+  mutate "вкладки: відомий розділ показано двічі" \
+    'delete envs[def.key];' \
+    ''
+  mutate "вкладки: усі панелі відкриті" \
+    '(tab.key === active ? "" : " hidden")' \
+    '""'
+  mutate "вкладки: невідома адреса лишається як є" \
+    'return TABS[0].key;' \
+    'return key;'
+  mutate "вкладки: режим прикладу губиться" \
+    'example: opts.example,' \
+    ''
+  mutate "вкладки: номер розділу губиться" \
+    'ord: p.ord,' \
+    ''
+
   # index.html бере «зараз» саме з pageNow (інакше функція тестована, але не викликана).
   grep -q 'DashRender.pageNow(snap.collected_at, example, Date.now())' "$DASH_DIR/index.html" &&
     ok "index.html: «зараз» — через DashRender.pageNow" ||
