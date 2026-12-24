@@ -478,6 +478,14 @@ setup; echo "mkdir '$H/outbox/lock'; : >'$H/outbox/lock/x'; chmod 000 '$H/outbox
 echo '{"body":"нове","comments":[]}' >"$D/issue-80"; echo нічого >"$D/plan-2"; step; rc=$?
 check "7b: тека без прав в outbox крок не зупиняє" test "$rc/$(runs)" = 0/2
 done_
+# Крок убито між викликом моделі й перевіркою: теку лагодить уже наступний.
+setup; mkdir "$H/outbox/lock"; : >"$H/outbox/lock/x"; chmod 000 "$H/outbox/lock"; echo нічого >"$D/plan-1"; step; rc=$?
+check "7b: тека без прав, що лишилась від убитого кроку, — теж" test "$rc/$(runs)" = 0/1
+chmod -R u+rwX "$H/outbox"
+done_
+setup; echo "mkdir '$H/outbox/lock'; echo '$SECRET' >'$H/outbox/lock/x'; chmod 000 '$H/outbox/lock'" >"$D/hook-1"; echo нічого >"$D/plan-1"; step
+check "7b: логін у теці без прав — STOP" test -s "$H/STOP"
+done_
 setup; echo 4 >"$D/rc-inbox-close"; echo 'orch-gh.sh inbox-close 72' >"$D/plan-1"; step; step
 check "7b: відмова 4 — не привід кликати модель знову" test "$(runs)" = 1
 done_
@@ -610,9 +618,11 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     wait
     mutant "тека без прав" 'chmod -R u+rwX -- "$INPUT" "$OUTBOX" 2>/dev/null
   find' 'find' &
-    mutant "4 — збій" '"$rc" == 126 || "$rc" == 4 ]] ||
-' '"$rc" == 126 ]] ||
-' &
+    mutant "4 — збій" '"$rc" == 126 || "$rc" == 4 ]] || door_failed=1
+    [[ "$verb"' '"$rc" == 126 ]] || door_failed=1
+    [[ "$verb"' &
+    mutant "логін у теці без прав" 'chmod -R u+rwX -- "$OUTBOX" 2>/dev/null' ':' &
+    wait
     mutant "STOP у плані — нове коло" '      if stop_file; then
         class' '      if false; then
         class' &
