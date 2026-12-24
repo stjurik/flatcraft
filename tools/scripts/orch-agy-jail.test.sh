@@ -213,6 +213,20 @@ for _ in $(seq 50); do [[ -S "$R/hang.sock" ]] && break; sleep 0.1; done
 timeout 10 "$R/egress.py" inside "$R/hang.sock" /bin/bash -c '(exec 3<>/dev/tcp/127.0.0.1/3128; echo x >&3; sleep 15) & sleep 1; exit 5'; rc=$?
 check "зависле з'єднання коду не затримує" test "$rc" = 5
 kill "$hang" 2>/dev/null
+# Журнал має межу: програма, що стукає без кінця, диска не заповнить.
+"$R/egress.py" outside "$R/flood.sock" "$R/flood.log" &
+flood=$!
+for _ in $(seq 50); do [[ -S "$R/flood.sock" ]] && break; sleep 0.1; done
+python3 -I - "$R/flood.sock" <<'P'
+import socket, sys
+for _ in range(2100):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(sys.argv[1])
+        s.sendall(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+        s.recv(99)
+P
+kill "$flood"; wait "$flood" 2>/dev/null
+check "журнал мережі має межу" test "$(wc -l <"$R/flood.log")/$(tail -n 1 "$R/flood.log" | grep -c '^далі не пишемо')" = 2001/1
 
 refuses() { # refuses <назва> <аргументи…>
   local n="$1" rc
@@ -284,6 +298,7 @@ if [[ -z "${JAIL_UNDER_TEST:-}" ]]; then
   mutant "шаблон не звіряється" '|| refuse "шаблон дозволів не той"' '|| true'
   mutant "порожній профіль приймається" '|| echo '"'{}'"' >"$settings"' '|| true'
   mutant "копію логіну не прибрано" "trap cleanup EXIT" 'true'
+  SRC="$NET" VAR=EGRESS_UNDER_TEST mutant "журнал мережі без межі" 'if left >= 0:' 'if True:'
   # Мутації посередника — там, де є справжній bwrap: без нього заглушка в мережу не ходить.
   if [[ -z "${skipped:-}" ]]; then
     SRC="$NET" VAR=EGRESS_UNDER_TEST

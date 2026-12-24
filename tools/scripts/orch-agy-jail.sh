@@ -66,7 +66,7 @@ find "$HOME/.cache" -maxdepth 1 -name 'orch-agy.*' -mmin +180 -exec chmod -R u+r
 jail_pid="" egress_pid=""
 cleanup() {
   [[ -n "$jail_pid" ]] && kill "$jail_pid" 2>/dev/null && wait "$jail_pid" 2>/dev/null
-  [[ -n "$egress_pid" ]] && kill "$egress_pid" 2>/dev/null
+  [[ -n "$egress_pid" ]] && kill "$egress_pid" 2>/dev/null && wait "$egress_pid" 2>/dev/null
   # Без chmod тека з правами 0000, яку agy лишив би в копії, не дала б видалити логін.
   chmod -R u+rwX -- "$run" 2>/dev/null
   rm -rf -- "$run"

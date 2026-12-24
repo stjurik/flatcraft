@@ -233,8 +233,9 @@ fetch_pr() { # fetch_pr <n> <sha з API> — refs/orch/pr-<n>, merge-base з mai
 content_id() { pr_diff "$base" "refs/orch/pr-$1" | sed -E '/^index /d; s/^@@ [^@]* @@/@@/' | sha256sum | cut -c1-16; }
 author_of() { # чия модель писала код — за підписами комітів. Підпис ставить сам автор: це підказка
   local t unsigned
-  t="$(g log --no-merges --format='%(trailers:key=Co-Authored-By,valueonly,separator=%x20)' "$base..refs/orch/pr-$1")"
-  unsigned="$(grep -c '^[[:space:]]*$' <<<"$t")"
+  t="$(g log --no-merges --format='%(trailers:key=Co-Authored-By,valueonly,separator=%x20)' "$base..refs/orch/pr-$1"; echo .)"
+  # Крапка: без неї $(…) зрізав би порожні рядки найстаріших комітів, саме тих, що без підпису.
+  unsigned="$(printf %s "${t%.}" | grep -c '^[[:space:]]*$')" t="${t%.}"
   t="$(sed '/^[[:space:]]*$/d' <<<"$t")"
   if grep -qi 'neon' <<<"$t"; then echo "Gemini (Neon)"
   elif grep -qi 'gemini' <<<"$t"; then echo Gemini
@@ -325,7 +326,7 @@ publish() { # publish <n> <роль> <файл таблиці з outbox> — д�
   # тож звіряємо з поточною головою; стару рецензію публікуємо, але з прямою позначкою.
   fetch_pr "$n" "$(door orch-gh.sh pr "$n" 2>/dev/null | mask_pr | jq -r '.head // empty')" 2>/dev/null || { door_failed=1; refused "$note" "голову PR не прочитано"; return 1; }
   [[ "$(content_id "$n")" == "$(cut -f4 <<<"$row")" ]] || stale=$'\n\n**Застаріла:** після цієї рецензії зміст PR змінився, вердикт не стосується поточної голови.'
-  # Таблицю пише модель, яка читала чужий текст: у публічний PR іде лише таблиця, без згадок, HTML
+  # Таблицю пише модель, яка читала чужий текст: у публічний PR іде лише таблиця, без згадок, посилань, HTML
   # і керівних знаків (CR для Markdown — теж кінець рядка). Чи правдива вона, крок не знає: це звіряють оркестратор і Архітектор.
   table="$(door orch-outbox-read.py "$3" 2>/dev/null | sed '/^[[:space:]]*$/d')"
   if [[ "$(wc -l <<<"$table")" -lt 3 || ! "$(sed -n 2p <<<"$table")" =~ ^\|[\ :|-]*---[\ :|-]*$ ]] ||
@@ -333,7 +334,9 @@ publish() { # publish <n> <роль> <файл таблиці з outbox> — д�
     refused "$note" "файл перевірки — не таблиця (заголовок, |---|, рядки; кожен з «|»)"
     return 1
   fi
-  table="${table//@/＠}" table="${table//</＜}"
+  # «&» — бо Markdown розгорнув би &#64; назад у «@»; посилання й зображення — бо адреса вела б назовні.
+  table="${table//&/＆}" table="${table//@/＠}" table="${table//</＜}"
+  table="${table//](/]（}" table="${table//:\/\//:／／}" table="${table//[wW][wW][wW]./www．}"
   # Текст рецензента — в огорожі, довшій за будь-яку його власну: дослівно, але без розмітки й згадок.
   longest="$(grep -o '`*' "$STATE/reviews/$n-$role.md" | awk '{ if (length > m) m = length } END { print m + 0 }')"
   fence="$(printf '`%.0s' $(seq $((longest < 3 ? 4 : longest + 1))))"

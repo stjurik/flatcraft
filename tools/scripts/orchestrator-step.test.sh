@@ -327,7 +327,7 @@ check "7: друга рецензія за крок — відмова" grep -q 
 check "7: код гілки PR не виписано" no test -e "$H/hart/feature.txt"
 check "7: крок ok" test "$rc" = 0
 # Наступний крок: рецензія й дані PR — у вході, публікація — рядком плану.
-printf '| № | оцінка |\n|---|---|\n| 1 | перевірено |\n| 2 | @хтось <!-- |\n' >"$H/outbox-table"
+printf '| № | оцінка |\n|---|---|\n| 1 | перевірено |\n| 2 | @хтось <!-- |\n| 3 | ![x](https://e.example/) &#64;хтось WWW.e.example |\n' >"$H/outbox-table"
 printf 'вільний текст\n' >"$H/outbox-free"
 { cat "$H/outbox-table"; echo '<!-- | --> |'; } >"$H/outbox-mixed"
 printf '| а |\n|---|\n| ок |\r\r## Заголовок\n' >"$H/outbox-hidden"
@@ -344,6 +344,7 @@ check "7: diff для звірки" grep -q "рядок автора" "$R/input-
 check "7: publish — у PR, з таблицею й дослівним текстом" test "$(grep -cx '| 1 | перевірено |\|✅ блокуючого немає' "$R/comment-flatcraft")" = 2
 check "7: текст рецензента — в огорожі, довшій за його власну" test "$(grep -n '^`````' "$R/comment-flatcraft" | cut -d: -f2 | paste -sd' ')" = '`````text `````'
 check "7: згадку в таблиці знешкоджено" grep -qx '| 2 | ＠хтось ＜!-- |' "$R/comment-flatcraft"
+check "7: посилання, зображення й &#64; знешкоджено" grep -qxF '| 3 | ![x]（https:／／e.example/) ＆#64;хтось www．e.example |' "$R/comment-flatcraft"
 check "7: чинну рецензію не названо застарілою" no grep -q 'Застаріла' "$R/comment-flatcraft"
 check "7: не таблиця — не публікуємо" test "$(grep -c 'файл перевірки — не таблиця' "$H/state/last-results.txt")" = 3
 check "7: коментар понад 64 КіБ — відмова до дверей" grep -q 'long.md — коментар понад 64 КіБ' "$H/state/last-results.txt"
@@ -511,6 +512,16 @@ a="$(put 5 1)"; b="$(put 14 2)"
 check "7b: той самий рядок в іншій функції — інший зміст" test -n "$a" -a -n "$b" -a "$a" != "$b"
 done_
 
+# Найстаріший коміт без підпису під підписаним: порожній рядок стоїть останнім.
+setup; git -C "$R/seed" checkout -q -B feature main
+for m in 'без підпису' $'з підписом\n\nCo-Authored-By: Claude <x@x>'; do
+  echo "$m" >>"$R/seed/f.txt"; git -C "$R/seed" add -A; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm "$m"
+done
+git -C "$R/seed" push -qf origin HEAD:refs/pull/5/head
+echo "{\"number\":5,\"author\":\"stjurik\",\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; echo нічого >"$D/plan-1"; step
+check "7b: найстаріший коміт без підпису теж пораховано" test "$(grep -cx 'Автор коду: Claude\|Комітів без підпису моделі: 1' "$R/input-1/pr-5-change.txt")" = 2
+done_
+
 # 8. dry-run і виклик
 setup; echo 3 >"$D/rc-state"; rm "$H/.gemini/oauth_creds.json"; step --dry-run; rc=$?
 check "8: dry-run без ключа й логіну — 0, «пропущено», без моделі й запису" test "$rc/$(runs)" = 0/0 -a ! -e "$R/heartbeat"
@@ -627,6 +638,10 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
         class' '      if false; then
         class' &
     mutant "STOP у рецензії — коментар іде" '[[ "$class" == ok ]] || { refused "$note" "рецензія є' 'true || { refused "$note" "рецензія є' &
+    mutant "посилання в таблиці" 'table="${table//](/]（}"' '' &
+    mutant "&#64; у таблиці" 'table="${table//&/＆}"' '' &
+    wait
+    mutant "найстаріший коміт без підпису" '"${t%.}" | grep' '"$(printf %s "${t%.}")" | grep' &
     mutant "publish двічі" '[[ "$(cut -f5 <<<"$row")" == no ]]' 'true' &
     mutant "зміст з номерами рядків" 's/^@@ [^@]* @@/@@/' 's/^nope//' &
     mutant "контрприклади повторно" '$2 ~ /^counter/ { f = 1 }' '0 { f = 1 }' &

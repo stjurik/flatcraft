@@ -42,6 +42,9 @@ Reader = asyncio.StreamReader
 Writer = asyncio.StreamWriter
 
 
+LOG_LINES = 2000
+
+
 async def pipe(reader: Reader, writer: Writer) -> None:
     with contextlib.suppress(OSError):
         while data := await reader.read(65536):
@@ -61,6 +64,16 @@ async def splice(a: tuple[Reader, Writer], b: tuple[Reader, Writer]) -> None:
 
 async def outside(path: str, log_path: str) -> int:
     log = open(log_path, "a", encoding="utf-8", buffering=1)  # noqa: ASYNC230, SIM115 — живе весь виклик
+    left = LOG_LINES
+
+    def note(line: str) -> None:
+        # Програма всередині може стукати без кінця: журнал не має заповнити диск.
+        nonlocal left
+        left -= 1
+        if left >= 0:
+            log.write(f"{line}\n")
+        elif left == -1:
+            log.write(f"далі не пишемо: понад {LOG_LINES} звернень\n")
 
     async def handle(reader: Reader, writer: Writer) -> None:
         try:
@@ -72,7 +85,7 @@ async def outside(path: str, log_path: str) -> int:
         host = match[1].decode().lower() if match else ""
         if host not in HOSTS:
             # Ім'я пише agy: у журнал іде лише те, що пройшло CONNECT, — без керівних знаків.
-            log.write(f"ВІДХИЛЕНО {host or 'не CONNECT на порт 443'}\n")
+            note(f"ВІДХИЛЕНО {host or 'не CONNECT на порт 443'}")
             writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             with contextlib.suppress(OSError):
                 await writer.drain()
@@ -81,13 +94,13 @@ async def outside(path: str, log_path: str) -> int:
         try:
             up = await asyncio.wait_for(asyncio.open_connection(host, 443), 30)
         except (OSError, TimeoutError):
-            log.write(f"НЕДОСЯЖНО {host}\n")
+            note(f"НЕДОСЯЖНО {host}")
             writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
             with contextlib.suppress(OSError):
                 await writer.drain()
             writer.close()
             return
-        log.write(f"дозволено {host}\n")
+        note(f"дозволено {host}")
         writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
         await splice((reader, writer), up)
 
