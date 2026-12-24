@@ -22,7 +22,7 @@ test.describe("Phase 2.14.a — mobile studio (360×640)", () => {
   test.use({ viewport: MOBILE });
 
   for (const { slug, studioTestId, viewportTestId } of TEMPLATES) {
-    test(`${slug}: studio + viewport рендеряться, anchor видимий, console-clean`, async ({
+    test(`${slug}: studio + viewport рендеряться, модель над формою, console-clean`, async ({
       page,
     }) => {
       const errors: string[] = [];
@@ -36,23 +36,26 @@ test.describe("Phase 2.14.a — mobile studio (360×640)", () => {
       // 3D canvas рендериться нижче (lazy-load → даємо час).
       await page.locator("canvas").first().waitFor({ state: "visible", timeout: 15_000 });
 
-      // Anchor видимий лише у вертикальному layout (lg:hidden).
-      const anchor = page.getByTestId("studio-preview-anchor");
-      await expect(anchor).toBeVisible();
-      await expect(anchor).toHaveAttribute("href", "#studio-viewport");
+      // Модель стоїть перед першим полем форми, а не після кнопки експорту.
+      const viewportBox = await page.getByTestId(viewportTestId).boundingBox();
+      const formBox = await page.getByTestId("select-material_code").boundingBox();
+      expect(viewportBox!.y + viewportBox!.height).toBeLessThanOrEqual(formBox!.y);
 
       expect(errors, errors.join("\n")).toEqual([]);
     });
   }
 
-  test("l_bracket: anchor скролить до canvas-секції", async ({ page }) => {
+  test("l_bracket: модель лишається на екрані, коли форму прокручено до експорту", async ({
+    page,
+  }) => {
     await page.goto("/templates/l_bracket");
-    await page.getByTestId("studio-preview-anchor").click();
-    // Після scroll viewport-секція має бути у viewport (top < vh).
-    const top = await page
-      .locator("#studio-viewport")
-      .evaluate((el) => el.getBoundingClientRect().top);
-    expect(top).toBeLessThan(MOBILE.height);
+    await page.getByTestId("export-button").scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, 200));
+    const header = await page.getByTestId("site-header").boundingBox();
+    const viewport = await page.getByTestId("l-bracket-viewport").boundingBox();
+    // Липне під шапкою: не заїжджає під неї і не виїжджає за екран.
+    expect(viewport!.y).toBeGreaterThanOrEqual(header!.y + header!.height);
+    expect(viewport!.y + viewport!.height).toBeLessThan(MOBILE.height / 2);
   });
 
   test("l_bracket: tap-targets material+thickness selects ≥ 44×44px", async ({ page }) => {
@@ -80,8 +83,13 @@ test.describe("Phase 2.14.a — mobile studio (360×640)", () => {
 test.describe("Phase 2.14.a — desktop studio (1280×800)", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("anchor прихований на lg+ (lg:hidden)", async ({ page }) => {
-    await page.goto("/templates/l_bracket");
-    await expect(page.getByTestId("studio-preview-anchor")).toBeHidden();
+  test("модель праворуч від форми і цілком на екрані після прокрутки", async ({ page }) => {
+    await page.goto("/templates/corner_angle");
+    await page.getByTestId("export-button").evaluate((el) => el.scrollIntoView({ block: "end" }));
+    const form = await page.getByTestId("corner-angle-editor").boundingBox();
+    const viewport = await page.getByTestId("corner-angle-viewport").boundingBox();
+    expect(viewport!.x).toBeGreaterThanOrEqual(form!.x + form!.width);
+    expect(viewport!.y).toBeGreaterThanOrEqual(0);
+    expect(viewport!.y + viewport!.height).toBeLessThanOrEqual(800);
   });
 });

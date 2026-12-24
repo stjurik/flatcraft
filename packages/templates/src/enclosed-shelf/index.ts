@@ -205,8 +205,8 @@ const sidePerforationValidator: ProfileValidator<EnclosedShelfParameters> = (
 function shelfSummary(p: EnclosedShelfParameters): string {
   const bendCount = p.stiffening_rib ? 4 : 3;
   return p.side_perforation
-    ? `${bendCount} гиби UP · перфорація боковин ${p.side_perforation.hole_size_mm}мм`
-    : `${bendCount} гиби UP · без перфорації`;
+    ? `${bendCount} гиби вгору · перфорація боковин ${p.side_perforation.hole_size_mm} мм`
+    : `${bendCount} гиби вгору · без перфорації`;
 }
 
 // Паритет з наявним `EnclosedShelfParametersSchema.omit({ bends: true,

@@ -31,10 +31,10 @@ describe("enclosedShelfDefinition — summary (testId enclosed-shelf-summary)", 
     expect(summaryControl?.testId).toBe("enclosed-shelf-summary");
   });
 
-  it("на дефолтних параметрах — «3 гиби UP · без перфорації»", () => {
+  it("на дефолтних параметрах — «3 гиби вгору · без перфорації»", () => {
     if (summaryControl?.kind !== "summary") throw new Error("summary control not found");
     expect(summaryControl.render(enclosedShelfDefinition.defaults)).toBe(
-      "3 гиби UP · без перфорації",
+      "3 гиби вгору · без перфорації",
     );
   });
 });

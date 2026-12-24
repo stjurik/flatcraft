@@ -21,7 +21,7 @@ interface FooterProps {
 
 const DEFAULT_ZSU_URL = "https://send.monobank.ua/jar/A1u3M7VqQz";
 const DEFAULT_TAGLINE =
-  "Соціальна платформа для виробів з листового металу. Без CAD-навичок — DXF, PDF, STEP безкоштовно.";
+  "Соціальна платформа для виробів з листового металу. Без CAD-навичок — DXF і PDF безкоштовно.";
 const DEFAULT_DONATE_LABEL = "Підтримати ЗСУ";
 
 /**
@@ -43,9 +43,9 @@ export function Footer({
       <UkraineStripe />
       <div className="bg-bg-elevated">
         {linksSlot ? (
-          <div className="border-border mx-auto max-w-6xl border-b px-4 py-8">{linksSlot}</div>
+          <div className="border-border mx-auto max-w-6xl border-b px-4 py-6">{linksSlot}</div>
         ) : null}
-        <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 md:flex-row md:items-center md:justify-between md:gap-4">
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6 md:flex-row md:items-center md:justify-between md:gap-4">
           <div className="flex flex-col gap-2">
             <Logo size="md" />
             <p className="text-fg-muted max-w-md text-sm">{tagline}</p>
