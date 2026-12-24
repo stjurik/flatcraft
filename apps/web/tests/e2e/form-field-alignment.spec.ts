@@ -38,7 +38,8 @@ async function rows(page: Page): Promise<Row[]> {
 }
 
 test.describe("#264 — поля в одному рядку форми на одній лінії", () => {
-  test.use({ viewport: { width: 1280, height: 900 } });
+  // 1024px — найвужча колонка форми на lg+: тут «Внутрішній радіус (мм)» переноситься.
+  test.use({ viewport: { width: 1024, height: 900 } });
 
   test("corner_angle: блок «Гиб» і решта рядків", async ({ page }) => {
     await page.goto("/templates/corner_angle");

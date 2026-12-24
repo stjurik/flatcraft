@@ -20,7 +20,8 @@ test.describe("/products/perforated-panel-decorative — product-mode studio (Ph
 
     // Header (product-mode) — назва продукту, а не назва базового шаблону.
     await expect(page.getByTestId("product-detail-title")).toHaveText("Декоративна перфо-панель");
-    await expect(page.getByTestId("product-detail-slug")).toHaveText("perforated-panel-decorative");
+    // Технічний slug людині не показуємо; назва на сторінці одна.
+    await expect(page.locator("main")).not.toContainText("perforated-panel-decorative");
 
     // Studio контейнер — спільна перфо-студія (Варіант B: один wrapper для
     // обох форм отвору, slug-based testId).
@@ -35,7 +36,7 @@ test.describe("/products/perforated-panel-decorative — product-mode studio (Ph
     );
 
     // product-mode header у TemplateStudio
-    await expect(page.getByTestId("product-studio-header")).toBeVisible();
+    await expect(page.locator("main h2")).toHaveCount(0);
 
     // 6 user_editable полів — присутні; thickness/material/інше — НЕ перфо-fields.
     await expect(page.getByTestId("param-length_mm")).toHaveValue("200");
