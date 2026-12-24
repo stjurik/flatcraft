@@ -112,7 +112,7 @@ function EnclosedShelf({ parameters, thicknessMm }: SceneProps) {
     <group position={[cx, cy, cz]}>
       {segments.map((s) => (
         <mesh key={s.key} geometry={s.geom} position={s.pos}>
-          <meshStandardMaterial color="#94a3b8" metalness={0.5} roughness={0.45} />
+          <meshStandardMaterial color="#94a3b8" metalness={0.15} roughness={0.55} />
         </mesh>
       ))}
       {perfGeom && perforationPositions.length > 0 ? (

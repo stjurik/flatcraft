@@ -56,11 +56,11 @@ function FurnitureLeg({
   return (
     <group position={[-lengthMm / 2, -parameters.height_mm / 2, -parameters.width_mm / 2]}>
       <mesh geometry={profile}>
-        <meshStandardMaterial color="#94a3b8" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial color="#94a3b8" metalness={0.15} roughness={0.55} />
       </mesh>
       {holePositions.map((position) => (
         <mesh key={position.join(":")} geometry={hole} position={position}>
-          <meshStandardMaterial color="#fb923c" />
+          <meshStandardMaterial color="#3b3a37" />
         </mesh>
       ))}
     </group>

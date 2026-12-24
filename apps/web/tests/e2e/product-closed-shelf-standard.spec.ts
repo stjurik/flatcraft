@@ -20,14 +20,15 @@ test.describe("/products/closed-shelf-standard — product-mode studio (Phase 3.
 
     // Header (product-mode) — назва продукту, а не назва базового шаблону.
     await expect(page.getByTestId("product-detail-title")).toHaveText("Закрита полиця стандартна");
-    await expect(page.getByTestId("product-detail-slug")).toHaveText("closed-shelf-standard");
+    // Технічний slug людині не показуємо; назва на сторінці одна.
+    await expect(page.locator("main")).not.toContainText("closed-shelf-standard");
 
     // Studio контейнер — той самий wrapper, що для part-mode (slug-based testId).
     await expect(page.getByTestId("enclosed-shelf-studio")).toBeVisible();
     await expect(page.getByTestId("enclosed-shelf-editor")).toBeVisible();
 
     // product-mode header у TemplateStudio
-    await expect(page.getByTestId("product-studio-header")).toBeVisible();
+    await expect(page.locator("main h2")).toHaveCount(0);
 
     // 3 user_editable полів — присутні; bend_angle/material/інше — НЕ редаговані.
     await expect(page.getByTestId("param-width_mm")).toHaveValue("600");
@@ -37,8 +38,8 @@ test.describe("/products/closed-shelf-standard — product-mode studio (Phase 3.
     // Валідація OK для дефолтів.
     await expect(page.getByTestId("validation-ok")).toBeVisible();
 
-    // Summary: "3 гиби UP · без перфорації".
-    await expect(page.getByTestId("enclosed-shelf-summary")).toContainText("3 гиби UP");
+    // Summary: "3 гиби вгору · без перфорації".
+    await expect(page.getByTestId("enclosed-shelf-summary")).toContainText("3 гиби вгору");
 
     // R3F canvas рендериться (валідні params, render-gate ADR-026 пропускає).
     const canvas = page.getByTestId("enclosed-shelf-canvas").locator("canvas");

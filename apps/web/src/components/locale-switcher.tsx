@@ -6,7 +6,7 @@ import { localeFromPathname, switchLocaleHref } from "../i18n/routes";
 import { dictionaries } from "../i18n/dictionaries";
 
 /**
- * Перемикач мови (ADR-037 §3) — Footer, 44px tap-target. Локаль читається з
+ * Перемикач мови (ADR-037 §3) — шапка, 44px tap-target. Локаль читається з
  * pathname (`/en/*` → en), не з окремого стану. Поза дзеркаленим Etap
  * A-набором (`i18n/routes.ts`) не рендериться — уникає лінку на 404.
  */
