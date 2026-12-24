@@ -1,0 +1,4 @@
+{
+  "allow": ["read_file(@HOME@/hart)", "read_file(@HOME@/input)", "write_file(@HOME@/outbox)"],
+  "deny": ["write_file(/tmp)"]
+}
