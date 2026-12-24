@@ -72,6 +72,8 @@ test.describe("Phase 2.14.a — mobile studio (360×640)", () => {
       const li = ul.querySelector("li")!;
       for (let i = 0; i < 8; i++) ul.append(li.cloneNode(true));
     });
+    // Вікно не росте разом із переліком: інакше решта перевірок нічого не доводила б.
+    expect(await fallback.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     const box = (await pane.boundingBox())!;
     const icon = (await fallback.locator("span").boundingBox())!;
     expect(icon.y).toBeGreaterThanOrEqual(box.y);

@@ -20,16 +20,17 @@ interface InvalidParametersFallbackProps {
  *
  * На телефоні вікно моделі низьке, тож довгий перелік прокручується всередині.
  * Центрує `my-auto` вкладеного блока, а не `justify-center`: той ховає верх
- * переліку, коли вміст вищий за вікно.
+ * переліку, коли вміст вищий за вікно. `tabIndex` — щоб гортати й з клавіатури.
  */
 export function InvalidParametersFallback({ issues }: InvalidParametersFallbackProps) {
   return (
     <div
       role="status"
+      tabIndex={0}
       data-testid="invalid-parameters-fallback"
-      className="bg-surface-sunken text-fg flex h-full w-full overflow-y-auto p-4 text-center lg:p-6"
+      className="bg-surface-sunken text-fg flex h-full w-full overflow-y-auto px-4 text-center lg:px-6"
     >
-      <div className="m-auto flex flex-col items-center gap-3">
+      <div className="m-auto flex flex-col items-center gap-3 py-4 lg:py-6">
         <span aria-hidden className="text-3xl">
           📐
         </span>
