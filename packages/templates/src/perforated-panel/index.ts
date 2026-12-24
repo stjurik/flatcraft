@@ -69,8 +69,8 @@ function gridSummary(p: PerforatedPanelParameters): string {
   const total = cols * rows;
   const glyph = p.hole_shape === "square" ? "□" : "Ø";
   return (
-    `Grid: ${cols}×${rows} = ${total} отворів ${glyph}${p.hole_size_mm} мм ` +
-    `(centered, pitch_x=${p.pitch_x_mm} pitch_y=${p.pitch_y_mm}).`
+    `Сітка: ${cols}×${rows} = ${total} отворів ${glyph}${p.hole_size_mm} мм, ` +
+    `крок ${p.pitch_x_mm}×${p.pitch_y_mm} мм.`
   );
 }
 

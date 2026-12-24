@@ -41,7 +41,7 @@ const profileValidator: ProfileValidator<CornerAngleParameters> = (params, thick
 /** Grid-сумарі — паритет з наявним `corner-angle-editor.tsx` (testid `hole-grid-summary`). */
 function holeGridSummary(p: CornerAngleParameters): string {
   const total = 2 * p.hole_rows * p.hole_cols;
-  return `Grid: ${p.hole_rows}×${p.hole_cols} на полицю · всього ${total} отворів Ø${p.hole_diameter_mm} мм.`;
+  return `Сітка: ${p.hole_rows}×${p.hole_cols} на полицю · всього ${total} отворів Ø${p.hole_diameter_mm} мм.`;
 }
 
 // Hotfix 2.10.e: bend_direction — частина моделі (дефолт 'down', рендериться

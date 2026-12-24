@@ -80,6 +80,18 @@ function PerforatedPanelThumb(): ReactElement {
   );
 }
 
+function EnclosedShelfThumb(): ReactElement {
+  // Задня стінка + дві боковини + дно: лоток у легкій перспективі.
+  return (
+    <svg {...SVG_PROPS} data-testid="template-thumb-enclosed_shelf">
+      <path d="M 25 15 L 75 15 L 75 45 L 25 45 Z" />
+      <path d="M 25 15 L 12 32 L 12 62 L 25 45" />
+      <path d="M 75 15 L 88 32 L 88 62 L 75 45" />
+      <path d="M 12 62 L 88 62" />
+    </svg>
+  );
+}
+
 function FurnitureLegThumb(): ReactElement {
   // C-профіль: монтажна пластина з отворами, стінка, опорна лапка.
   return (
@@ -106,6 +118,7 @@ const REGISTRY: Record<string, () => ReactElement> = {
   corner_angle: CornerAngleThumb,
   wall_shelf: WallShelfThumb,
   perforated_panel: PerforatedPanelThumb,
+  enclosed_shelf: EnclosedShelfThumb,
   furniture_leg: FurnitureLegThumb,
 };
 

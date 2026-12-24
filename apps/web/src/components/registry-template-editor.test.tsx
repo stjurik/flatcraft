@@ -70,7 +70,7 @@ describe("RegistryTemplateEditor — perforated_panel форма отвору", 
 
   it("grid-summary рахує отвори (pitch 20 → 9×7=63)", () => {
     const html = render(params({ hole_shape: "circle", pitch_x_mm: 20, pitch_y_mm: 20 }));
-    expect(html).toMatch(/Grid:\s*9×7\s*=\s*63 отворів/);
+    expect(html).toMatch(/Сітка:\s*9×7\s*=\s*63 отворів/);
   });
 });
 
