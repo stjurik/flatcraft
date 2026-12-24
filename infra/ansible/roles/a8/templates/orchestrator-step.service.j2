@@ -10,5 +10,6 @@ User={{ a8_orch_user }}
 Group={{ a8_orch_user }}
 ExecStart=/usr/local/libexec/a8-orch/orchestrator-step.sh
 UMask=0077
-# До трьох кіл моделі плюс запас на git, двері й GitHub.
-TimeoutStartSec={{ a8_orch_round_timeout_s * 3 + 300 }}
+# До трьох кіл моделі й одна рецензія плюс запас на git, двері й GitHub. Довше за інтервал
+# таймера бути може: другого екземпляра активної служби systemd не запускає.
+TimeoutStartSec={{ a8_orch_round_timeout_s | int * 4 + 300 }}

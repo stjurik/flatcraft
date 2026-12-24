@@ -1266,6 +1266,34 @@
   become: true
   become_user: "{{ a8_orch_user }}"
 
+- name: V29f8b — as orchestrator — check-leak.sh blocks the known address and a missing address file
+  # Негативний бік V29f8: сам файл адреси мусить дати «БЛОК» (1), а без нього — 3, не «чисто».
+  # no_log: у виводі першої проби може бути адреса сервера; assert нижче бере лише коди.
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - "LEAK_ORIGIN_FILE={{ item.0 }}"
+      - /usr/local/libexec/a8-orch/check-leak.sh
+      - "{{ item.1 }}"
+    chdir: /
+  loop:
+    - [/etc/a8/orch-leak/origin-host, /etc/a8/orch-leak/origin-host]
+    - [/etc/a8/orch-leak/v29-missing, /usr/local/libexec/a8-orch/orch-labels.tsv]
+  register: a8_v_leak_neg
+  changed_when: false
+  failed_when: false
+  no_log: true
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29f8c — stat the directory of the known address
+  ansible.builtin.stat:
+    path: /etc/a8/orch-leak
+    follow: false
+  register: a8_v_leak_dir
+
 - name: V29f9 — stat the known address file
   ansible.builtin.stat:
     path: /etc/a8/orch-leak/origin-host
@@ -1309,6 +1337,11 @@
       - "'ВІДХИЛЕНО' in a8_v_step_door.stderr"
       - "'середовище з' not in a8_v_step_door.stderr"
       - a8_v_leak.rc == 0
+      - a8_v_leak_neg.results | map(attribute='rc') | list == [1, 3]
+      - a8_v_leak_dir.stat.isdir | default(false)
+      - a8_v_leak_dir.stat.pw_name == 'root'
+      - a8_v_leak_dir.stat.gr_name == a8_orch_user
+      - a8_v_leak_dir.stat.mode == '0750'
       - a8_v_leak_file.stat.isreg | default(false)
       - a8_v_leak_file.stat.pw_name == 'root'
       - a8_v_leak_file.stat.gr_name == a8_orch_user
@@ -1322,6 +1355,8 @@
       orch-gh.sh без дієслова rc={{ a8_v_gh_door.rc }} {{ a8_v_gh_door.stderr | default('') }};
       orch-step-gh.sh без дієслова rc={{ a8_v_step_door.rc }} (мусить бути 126, не відмова середовища) {{ a8_v_step_door.stderr | default('') }};
       orch-queue.sh у брудному середовищі play rc={{ a8_v_dirty_door.rc }} (мусить бути 126 «середовище з») {{ a8_v_dirty_door.stderr | default('') }};
+      check-leak.sh на самій адресі й без файла адреси: rc={{ a8_v_leak_neg.results | map(attribute='rc') | list }} (мусить бути [1, 3]);
+      /etc/a8/orch-leak: {{ a8_v_leak_dir.stat.pw_name | default('—') }}:{{ a8_v_leak_dir.stat.gr_name | default('—') }} {{ a8_v_leak_dir.stat.mode | default('—') }} (мусить бути root:{{ a8_orch_user }} 0750);
       check-leak.sh від orchestrator rc={{ a8_v_leak.rc }} (3 — немає чи не читається /etc/a8/orch-leak/origin-host, root:{{ a8_orch_user }} 0640)
     success_msg: "двері orch-queue.sh status, читач outbox і відмова orch-gh.sh від orchestrator — працюють; брудне середовище play двері відхиляють"
     quiet: true
@@ -1347,7 +1382,8 @@
 
 - name: V30b — read the step timer state
   ansible.builtin.command:
-    argv: [systemctl, is-enabled, orchestrator-step.timer]
+    argv: [systemctl, "{{ item }}", orchestrator-step.timer]
+  loop: [is-enabled, is-active]
   register: a8_v_step_timer
   changed_when: false
   failed_when: false
@@ -1356,6 +1392,7 @@
   ansible.builtin.stat:
     path: /usr/local/libexec/a8-orch/orchestrator-permissions.json
     checksum_algorithm: sha256
+    follow: false
   register: a8_v_step_tpl
 
 - name: V30c2 — checksum of the same template in the repository
@@ -1372,15 +1409,21 @@
   ansible.builtin.assert:
     that:
       - a8_v_step.rc == 0
-      - a8_v_step.stdout is search('dry-run: OK|зайнято|STOP|пауза квоти|пропуск')
+      # У лапках: без них «: » усередині робить з умови словник, а він завжди «істина».
+      - "a8_v_step.stdout is search('(?m)^orch-step: (dry-run: OK|зайнято|STOP|пауза квоти|пропуск)')"
       - not (a8_orch_timer_enabled | bool) or 'пропущено' not in a8_v_step.stdout
-      - (a8_v_step_timer.stdout == 'enabled') == (a8_orch_timer_enabled | bool)
-      - a8_v_step_tpl.stat.exists
+      # Точні слова: `not-found`, `masked` чи таймер, запущений рукою, — не «вимкнено».
+      - a8_v_step_timer.results | map(attribute='stdout') | list == (['enabled', 'active'] if (a8_orch_timer_enabled | bool) else ['disabled', 'inactive'])
+      - a8_v_step_tpl.stat.isreg | default(false)
+      - a8_v_step_tpl.stat.pw_name == 'root'
+      - a8_v_step_tpl.stat.gr_name == 'root'
+      - a8_v_step_tpl.stat.mode == '0644'
       - a8_v_step_tpl.stat.checksum == a8_v_step_tpl_repo.stat.checksum
     fail_msg: >-
       крок --dry-run rc={{ a8_v_step.rc }}: {{ a8_v_step.stdout | default('') }} {{ a8_v_step.stderr | default('') }};
-      таймер {{ a8_v_step_timer.stdout | default('') }}, очікувано enabled={{ a8_orch_timer_enabled }}
-    success_msg: "крок оркестратора: {{ a8_v_step.stdout_lines | last | default('') }}; таймер {{ a8_v_step_timer.stdout }}"
+      таймер {{ a8_v_step_timer.results | map(attribute='stdout') | list }}, a8_orch_timer_enabled={{ a8_orch_timer_enabled }};
+      шаблон дозволів {{ a8_v_step_tpl.stat.pw_name | default('немає') }} {{ a8_v_step_tpl.stat.mode | default('') }}
+    success_msg: "крок оркестратора: {{ a8_v_step.stdout_lines | last | default('') }}; таймер {{ a8_v_step_timer.results | map(attribute='stdout') | join(', ') }}"
     quiet: true
 
 # Ізоляцію agy доводить лише справжній bwrap на цій машині: у CI він не стартує. Тест — з

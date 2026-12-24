@@ -111,6 +111,8 @@ assert_exit "orchestrator-review.md (інструкція рецензента A
 assert_exit "orch-outbox-read.py (читання outbox для дверей) → 1" 1 "tools/scripts/orch-outbox-read.py"
 assert_exit "check-agy-scope.sh (інструмент з allow A8) → 1" 1 "tools/scripts/check-agy-scope.sh"
 assert_exit "check-leak.sh (перевірка дверей перед публікацією) → 1" 1 "tools/scripts/check-leak.sh"
+assert_exit "check-leak.test.sh (її оракул) → 1" 1 "tools/scripts/check-leak.test.sh"
+assert_exit "check-leak лише як початок назви (tools/scripts/check-leaks.sh) → 0" 0 "tools/scripts/check-leaks.sh"
 assert_exit "review-class.sh (клас PR у кроці, libexec) → 1" 1 "tools/scripts/review-class.sh"
 assert_exit "journal-rules.sh (клас PR у кроці, libexec) → 1" 1 "tools/scripts/journal-rules.sh"
 assert_exit "agy-stats-summary.sh (клас PR у кроці, libexec) → 1" 1 "tools/scripts/agy-stats-summary.sh"
