@@ -733,9 +733,9 @@ setup
 run --host a8 >/dev/null
 A8_ALLOW="$(jq -r '.permissions.allow[]' "$LOCAL")"
 if ! grep -qE 'tools/scripts/|^Bash\(ssh |^Bash\(agy -p|^Bash\(ansible-playbook|^Bash\(git (add|commit|push|switch|worktree add) |^Bash\(gh pr create ' <<<"$A8_ALLOW" &&
-  [[ "$(grep -c '^Bash(/usr/local/libexec/a8-orch/' <<<"$A8_ALLOW")" == 1 ]] &&
-  grep -qxF 'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)' <<<"$A8_ALLOW"; then
-  ok "47: allow A8 — без tools/scripts, ssh a8-ctl, agy -p, ansible і запису git; з libexec — лише check-agy-scope (двері — після S3b′-3)"
+  [[ "$(grep '^Bash(/usr/local/libexec/a8-orch/' <<<"$A8_ALLOW" | sort | paste -sd'|')" == \
+    'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)|Bash(/usr/local/libexec/a8-orch/orch-gh.sh *)|Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)' ]]; then
+  ok "47: allow A8 — без tools/scripts, ssh a8-ctl, agy -p, ansible і запису git; з libexec — рівно check-agy-scope і двері orch-gh, orch-queue"
 else
   bad "47: allow A8 не такий: $(grep -E 'tools/|ssh|agy|ansible|libexec' <<<"$A8_ALLOW" | paste -sd' ')"
 fi
@@ -745,7 +745,13 @@ run >/dev/null
 jq -e '.permissions.allow | index("Bash(ssh a8-ctl status)") and index("Bash(bash tools/scripts/check-agy-scope.sh *)")' "$LOCAL" >/dev/null &&
   ok "47: профіль T470 без --host — як був (ssh a8-ctl, tools/scripts)" || bad "47: --host a8 зачепив профіль T470"
 teardown
-a8_refuses "48: allow дверей з * до правила «цілим рядком» (S3b′-3) — відмова" '.permissions.allow += ["Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)"]' "небезпечні дозволи"
+a8_refuses "48: allow дверей з * без пробілу — відмова" '.permissions.allow += ["Bash(/usr/local/libexec/a8-orch/orch-gh.sh*)"]' "небезпечні дозволи"
+a8_refuses "48: allow на всю теку libexec — відмова" '.permissions.allow += ["Bash(/usr/local/libexec/a8-orch/*)"]' "небезпечні дозволи"
+a8_refuses "48: двері без allow — відмова" '.permissions.allow -= ["Bash(/usr/local/libexec/a8-orch/orch-gh.sh *)"]' "не збігається з дверима"
+a8_refuses "48: двері без виходу з пісочниці — відмова" '.sandbox.excludedCommands -= ["/usr/local/libexec/a8-orch/orch-gh.sh *"]' "пісочниця профілю A8"
+a8_refuses "48: двері кроку в allow — відмова" '.permissions.allow += ["Bash(/usr/local/libexec/a8-orch/orch-step-gh.sh state)"]' "не збігається з дверима"
+a8_refuses "48: карбування токена в allow — відмова" '.permissions.allow += ["Bash(/usr/local/libexec/a8-orch/gh-app-token.sh flatcraft)"]' "не збігається з дверима"
+a8_refuses "48: двері кроку поза пісочницею — відмова" '.sandbox.excludedCommands += ["/usr/local/libexec/a8-orch/orch-step-gh.sh *"]' "пісочниця профілю A8"
 a8_refuses "48: allow «sh tools/scripts/…» не переписується — відмова" '.permissions.allow += ["Bash(sh tools/scripts/x.sh)"]' "поза libexec"
 p="$(mktemp)"
 jq '.permissions.allow += ["Bash(tools/scripts/review-class.sh)"]' "$REAL_PROFILE" >"$p"
@@ -902,6 +908,10 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'A8: autoAllowBashIfSandboxed не вимагається' ' and $s.autoAllowBashIfSandboxed == false' ''
   mutant 'A8: підсумок «Додано -N»' '  if [[ "$MODE" == --replace || "$HOST" == a8 ]]; then' '  if [[ "$MODE" == --replace ]]; then'
   mutant 'A8: excludedCommands будь-які' $'\n      and (($s.excludedCommands // []) | sort) == ($ARGS.positional | map(. + " *") | sort)' ''
+  mutant 'A8: двері без allow проходять' '    | all($ARGS.positional[]; . as $d | $a | index("Bash(" + $d + " *)") != null)
+      and' '    | true and'
+  mutant 'A8: двері кроку в allow проходять' $'\n      and ([$a[] | select(test("orch-step-gh|gh-app-token|orch-outbox-read"))] == [])' ''
+  mutant 'A8: orch-gh — не двері' '/orch-queue.sh /usr/local/libexec/a8-orch/orch-gh.sh)' '/orch-queue.sh)'
   mutant 'A8: правила T470 не прибираються' 'map(select(test("^Bash\\((ssh a8-ctl|bash tools/scripts/a8-report\\.sh|ansible-playbook |agy -p |git (add|commit|push|switch|worktree add) |gh pr create )") | not)' 'map(select(true)'
   mutant 'A8: tools/scripts не переписуються' '| sub("^Bash\\((bash )?tools/scripts/"; "Bash(/usr/local/libexec/a8-orch/")' ''
   mutant 'A8: залишок tools/scripts не відмова' '  if [[ -n "$left" ]]; then' '  if false; then'

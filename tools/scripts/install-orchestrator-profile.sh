@@ -208,9 +208,10 @@ for _v in cat head tail less; do
   for _f in hart-app .claude .gemini orchestrator-ctl /proc/; do REQUIRED_DENY_A8+=("Bash($_v *$_f*)"); done
 done
 # Двері S3b′, яким потрібні секрети: лише вони йдуть поза пісочницею — рівно цей набір.
-# Лише ті, що вже лежать у libexec (рецензія #357 на bc3fd80, п.2): orch-gh.sh додасть
-# S3b′-2, agy-call.sh — свій крок; кожен разом із копією в ролі.
-A8_DOORS=(/usr/local/libexec/a8-orch/orch-queue.sh)
+# Лише ті, що вже лежать у libexec (рецензія #357 на bc3fd80, п.2); agy-call.sh додасть
+# свій крок разом із копією в ролі. Двері кроку (orch-step-gh.sh) і карбування токена
+# (gh-app-token.sh) сюди не входять ніколи: моделі вони не належать.
+A8_DOORS=(/usr/local/libexec/a8-orch/orch-queue.sh /usr/local/libexec/a8-orch/orch-gh.sh)
 
 # Правила з `*` — лише ПЕРЕВІРЕНІ форми. Шаблон ловить відомі небезпечні форми,
 # але перелік обходів нескінченний: після DANGER_RE рецензія #141 знайшла ще
@@ -249,10 +250,13 @@ WILDCARD_OK=(
   'Bash(tools/scripts/check-agy-scope.sh *)'
   'Bash(bash ~/.flatcraft/hooks/log-permission-request.sh --count *)'
   'Edit(//home/orchestrator/outbox/**)' # A8: єдина тека, куди пише модель кроку (S3b)
-  # A8, S3b′: інструменти — лише копії root у libexec. Двері (поза пісочницею) з `*`
-  # сюди не входять, доки хук не тримає їх «цілим рядком» (S3b′-3, рецензія #357, п.2):
-  # allow з `*` бачить лише початок рядка.
+  # A8, S3b′: інструменти — лише копії root у libexec.
   'Bash(/usr/local/libexec/a8-orch/check-agy-scope.sh *)'
+  # Двері з секретами (S3b′-3, гейт A ADR-044 п.5). Allow з `*` бачить лише початок
+  # рядка, а двері йдуть поза пісочницею, тож решту рядка тримає хук guard-destructive:
+  # лише цілий рядок, один виклик, без `$`, `;`, `&&`, `|`, перенаправлень (#377).
+  'Bash(/usr/local/libexec/a8-orch/orch-queue.sh *)'
+  'Bash(/usr/local/libexec/a8-orch/orch-gh.sh *)'
 )
 
 # Порівняння в самому bash, без `printf … | grep -q`: grep -q виходить на першому
@@ -328,6 +332,17 @@ if [[ "$HOST" == a8 ]] && ! jq -e '.sandbox as $s
       and (($s.excludedCommands // []) | sort) == ($ARGS.positional | map(. + " *") | sort)' \
     "$PROFILE" --args "${A8_DOORS[@]}" >/dev/null; then
   echo "відмова: пісочниця профілю A8 не така, як вимагає S3b — enabled і failIfUnavailable true, allowUnsandboxedCommands і autoAllowBashIfSandboxed false, excludedCommands рівно двері S3b′ — локальний файл не змінено" >&2
+  exit 1
+fi
+# Allow на libexec і вихід з пісочниці — одні й ті самі двері: вихід без allow — мертвий
+# запис, allow без виходу — двері, що не дістануть секрету й падатимуть у кожному кроці.
+# Поза дверима з libexec дозволено лише інструменти з WILDCARD_OK чи без `*`; двері кроку
+# й карбування токена в allow — відмова.
+if [[ "$HOST" == a8 ]] && ! jq -e '(.permissions.allow // []) as $a
+    | all($ARGS.positional[]; . as $d | $a | index("Bash(" + $d + " *)") != null)
+      and ([$a[] | select(test("orch-step-gh|gh-app-token|orch-outbox-read"))] == [])' \
+    "$PROFILE" --args "${A8_DOORS[@]}" >/dev/null; then
+  echo "відмова: allow профілю A8 не збігається з дверима S3b′ — кожні двері excludedCommands мають allow, а двері кроку, токен App і читач outbox моделі не належать — локальний файл не змінено" >&2
   exit 1
 fi
 # Будь-що інше в sandbox — лише послаблення (filesystem.allowWrite, enableWeaker*,
