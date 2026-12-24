@@ -78,6 +78,7 @@ if [[ -e "$H/input/review.json" ]]; then
   [[ -f "$D/review" ]] && cp "$D/review" "$H/outbox/review.md"
   cp "$D/review-out" "\$4/agy.out" 2>/dev/null
   echo 'x Propagating selected model override to backend: label="Gemini Test (High)"' >"\$4/agy.log"
+  echo 'diff: Propagating selected model override to backend: label="Claude Opus"' >>"\$4/agy.log"
 fi
 { : >&9; } 2>/dev/null && echo leaked >"$R/fd9"
 exit "\$(cat "$D/agy-rc" 2>/dev/null || echo 0)"
@@ -303,7 +304,7 @@ Co-Authored-By: ${1:-Claude Sonnet 5.5} <x@x>"
   git -C "$R/seed" push -q origin main 2>/dev/null
 }
 setup; pr_with_diff
-echo "✅ блокуючого немає" >"$D/review"
+printf '✅ блокуючого немає\n@автор <!-- сховане\n````\nкод\n````\n' >"$D/review"
 printf 'review 5 main\nreview 5 counter\n' >"$D/plan-1"
 step; rc=$?
 check "7: рецензія — приватно, у запис спринту" called "orch-gh.sh comment hart-inbox 72 review-comment.md"
@@ -319,9 +320,13 @@ check "7: друга рецензія за крок — відмова" grep -q 
 check "7: код гілки PR не виписано" no test -e "$H/hart/feature.txt"
 check "7: крок ok" test "$rc" = 0
 # Наступний крок: рецензія й дані PR — у вході, публікація — рядком плану.
-printf '| 1 | перевірено |\n' >"$H/outbox-table"
-sed -i "s|^n=|cp '$H/outbox-table' '$H/outbox/table.md'; n=|" "$L/orch-agy-jail.sh"
-printf 'review 5 main\npublish 5 main table.md\npublish 5 main table.md\npublish 5 security table.md\n' >"$D/plan-3"
+printf '| № | оцінка |\n|---|---|\n| 1 | перевірено |\n| 2 | @хтось |\n' >"$H/outbox-table"
+printf 'вільний текст\n' >"$H/outbox-free"
+{ cat "$H/outbox-table"; echo '<!-- | --> |'; } >"$H/outbox-mixed"
+printf '| а |\n|---|\n| <!-- x |\n' >"$H/outbox-hidden"
+yes '| довгий рядок |' | head -c 65400 | sed '1a|---|' >"$H/outbox-long"
+sed -i "s|^n=|for t in table free mixed hidden long; do cp '$H/outbox-'\$t '$H/outbox/'\$t.md; done; n=|" "$L/orch-agy-jail.sh"
+printf 'publish 5 main free.md\npublish 5 main mixed.md\npublish 5 main hidden.md\npublish 5 main long.md\nreview 5 main\npublish 5 main table.md\npublish 5 main table.md\npublish 5 security table.md\n' >"$D/plan-3"
 step
 C="$R/input-3/pr-5-change.txt"
 check "7: рецензія чинна й не опублікована — видно" grep -q '^- main, голова .*чинна, у PR ще НЕ опубліковано; текст: review-5-main.md' "$C"
@@ -330,6 +335,11 @@ check "7: клас PR" grep -q '^клас: звичайний' "$C"
 check "7: автор — за підписом коміту" grep -qx 'Автор коду: Claude' "$C"
 check "7: diff для звірки" grep -q "рядок автора" "$R/input-3/pr-5.diff"
 check "7: publish — у PR, з таблицею й дослівним текстом" test "$(grep -cx '| 1 | перевірено |\|✅ блокуючого немає' "$R/comment-flatcraft")" = 2
+check "7: текст рецензента — в огорожі, довшій за його власну" test "$(grep -n '^`````' "$R/comment-flatcraft" | cut -d: -f2 | paste -sd' ')" = '`````text `````'
+check "7: згадку в таблиці знешкоджено" grep -qx '| 2 | ＠хтось |' "$R/comment-flatcraft"
+check "7: чинну рецензію не названо застарілою" no grep -q 'Застаріла' "$R/comment-flatcraft"
+check "7: не таблиця — не публікуємо" test "$(grep -c 'файл перевірки — не таблиця' "$H/state/last-results.txt")" = 3
+check "7: коментар понад 64 КіБ — відмова до дверей" grep -q 'long.md — коментар понад 64 КіБ' "$H/state/last-results.txt"
 check "7: publish двічі — один коментар" test "$(grep -c 'comment flatcraft' "$R/calls")" = 1
 check "7: publish без рецензії — відмова" grep -q "publish 5 security table.md — такої рецензії" "$H/state/last-results.txt"
 check "7: той самий зміст удруге не рецензуємо" grep -q "review 5 main — цей зміст" "$H/state/last-results.txt"
@@ -346,6 +356,35 @@ check "7: відмову позаминулого кроку ще видно" gr
 check "7: правка — рецензія застаріла" grep -q 'ЗАСТАРІЛА' "$R/input-5/pr-5-change.txt"
 echo '[]' >"$D/pr-list"; echo нічого >"$D/plan-6"; step
 check "7: PR закрито — пам'ять прибрано" test ! -s "$H/state/reviews/index.tsv" -a ! -e "$H/state/reviews/5-main.md"
+check "7: PR закрито — посилання в клоні немає" test -z "$(git -C "$H/hart" for-each-ref refs/orch/)"
+done_
+# Автор запушив між рецензією і publish: публікуємо з позначкою. Двері впали — дії назовні немає.
+setup; pr_with_diff; echo ок >"$D/review"; echo "review 5 main" >"$D/plan-1"; step
+printf '| а |\n|---|\n| б |\n' >"$H/outbox-table"
+git -C "$R/seed" checkout -q feature; echo ще >>"$R/seed/feature.txt"; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qam more
+sed -i "s|^n=|cp '$H/outbox-table' '$H/outbox/table.md'; n=|" "$L/orch-agy-jail.sh"
+new_head; echo "publish 5 main table.md" >"$D/plan-3"
+sed -i "s#comment) #comment) [[ -e '$D/down' ]] \&\& exit 1; #" "$L/orch-gh.sh"; touch "$D/down"; was="$(cat "$H/state/seen")"; step
+check "7: publish не вдався — дії назовні немає, крок повториться" test "$(grep -o 'дії назовні: .' "$R/out")/$(cat "$H/state/seen")" = "дії назовні: 0/$was"
+rm "$D/down"; echo "publish 5 main table.md" >"$D/plan-4"; step
+check "7: застаріла рецензія — з прямою позначкою" grep -q '^\*\*Застаріла:\*\*' "$R/comment-flatcraft"
+check "7: коміт без підпису — автор той самий, про коміт сказано" test "$(grep -cx 'Автор коду: Claude\|Комітів без підпису моделі: 1' "$R/input-4/pr-5-change.txt")" = 2
+done_
+# Чужий рядок у лозі agy не стає назвою моделі; довга рецензія вміщається в двері.
+for l in 'Gemini <img src=x>' '@автор' "$(printf 'G%.0s' $(seq 80))"; do
+  setup; pr_with_diff; echo ок >"$D/review"; sed -i "s|Gemini Test (High)|$l|" "$L/orch-agy-jail.sh"; echo "review 5 main" >"$D/plan-1"; step
+  check "7: назва моделі «${l:0:20}» — не прийнято" grep -q 'main, модель у лозі не названа' "$R/comment-hart-inbox"
+  done_
+done
+setup; pr_with_diff; yes 'довгий рядок рецензії' | head -c 64000 | iconv -c -f UTF-8 -t UTF-8 >"$D/review"; echo "review 5 main" >"$D/plan-1"; step
+check "7: довгу рецензію обрізано з позначкою" test "$(grep -c 'обрізано кроком' "$R/comment-hart-inbox")" = 1 -a "$(stat -c %s "$R/comment-hart-inbox")" -lt 50000
+done_
+setup; pr_with_diff; git -C "$R/seed" checkout -q feature; printf 'x' >"$R/seed/$(printf 'а\tб')"; git -C "$R/seed" add -A; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm tab
+git -C "$R/seed" push -q origin HEAD:refs/pull/5/head; echo "{\"number\":5,\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; echo нічого >"$D/plan-1"; step
+check "7: керівний символ у назві файла — ризиковий" grep -q '^клас: ризиковий — у PR є файл із керівними' "$R/input-1/pr-5-change.txt"
+done_
+setup; { printf 'x%.0s' $(seq 5000); echo; } >"$D/plan-1"; sed -i "s/^/orch-gh.sh nope /" "$D/plan-1"; printf 'publish 5 main %s\n' x >>"$D/plan-1"; step
+check "7: довгий рядок плану не роздуває історію" test "$(stat -c %s "$H/state/last-results.txt")" -lt 1500
 done_
 setup; pr_with_diff; echo ок >"$D/review"
 echo "review 5 counter" >"$D/plan-1"; echo "review 5 counter-claude" >"$D/plan-3"; step; echo x >"$D/issue-80.x"; echo '{"body":"б","comments":[]}' >"$D/issue-80"; step
@@ -472,6 +511,22 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "голову не звірено" '[[ "$(g rev-parse "refs/orch/pr-$1")" == "$2" ]]' 'true' &
     wait
     mutant "рецензія одразу в PR" 'comment hart-inbox "$sprint" review-comment.md' 'comment flatcraft "$review_n" review-comment.md' &
+    wait
+    mutant "застаріла без позначки" '|| stale=' '|| false=' &
+    mutant "будь-який файл — таблиця" "|| grep -q '<!--' <<<\"\$table\"; then" "&& false; then" &
+    mutant "згадка в таблиці" 'table="${table//@/＠}"' 'true' &
+    mutant "огорожа коротша" 'longest + 1' '4' &
+    wait
+    mutant "publish без межі розміру" '<= 65536)) ||' '<= 999999)) ||' &
+    mutant "будь-яка назва моделі" '|| label=""' '|| true' &
+    mutant "назва з останнього рядка лога" "2>/dev/null | head -n 1)\"
+  # Лог" "2>/dev/null | tail -n 1)\"
+  # Лог" &
+    mutant "довга рецензія цілою" '<= MAX_ANSWER)) ||' '<= 999999)) ||' &
+    wait
+    mutant "посилання закритих PR лишаються" 'g update-ref -d "$ref"' 'true' &
+    mutant "коміт без підпису ховає автора" "sed '/^[[:space:]]*\$/d' <<<\"\$t\"" 'cat <<<"$t"' &
+    mutant "невдалий publish — дія" '"${BASH_REMATCH[3]}" && acted=1' '"${BASH_REMATCH[3]}"; acted=1' &
     mutant "publish двічі" '[[ "$(cut -f5 <<<"$row")" == no ]]' 'true' &
     mutant "зміст з номерами рядків" '/^(index |@@ )/d' '/^nope/d' &
     mutant "контрприклади повторно" '$2 ~ /^counter/ { f = 1 }' '0 { f = 1 }' &

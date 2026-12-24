@@ -51,6 +51,7 @@ STOP_FILE="$HOME/STOP"
 PROMPT_PATH=docs/promts/orchestrator-step.md
 REVIEW_PROMPT_PATH=docs/promts/orchestrator-review.md
 MAX_DIFF=600000 # байт; більший PR одна сесія чесно не прочитає
+MAX_ANSWER=49152 # байт рецензії: разом із таблицею мусить пройти межу дверей 64 КіБ
 MAX_ROUNDS=3
 MAX_ACTIONS=15 # на крок, у всіх колах разом
 MAX_CREATED_DAY=10 # нових записів hart-inbox на добу (CLAUDE.md §0 п.4)
@@ -68,6 +69,7 @@ door() { # door <скрипт з libexec> <аргументи…>
   # Без stdin (інакше двері з'їли б решту плану) і не довше двох хвилин.
   clean timeout --kill-after=10 120 "$LIBEXEC/$d" "$@" </dev/null
 }
+short() { head -c "$1" | iconv -c -f UTF-8 -t UTF-8; } # не довше N байт, без розрізаного символу
 # -L — бо STOP-симлінк у нікуди теж STOP.
 stop_file() { [[ -e "$STOP_FILE" || -L "$STOP_FILE" ]]; }
 halted() { # STOP посеред кроку: файл або мітка; мітку не прочитано — теж зупинка
@@ -182,8 +184,19 @@ for f in "$STATE"/reviews/*.md; do
   if [[ "$open_prs" == *" ${n%%-*} "* ]]; then cp -- "$f" "$INPUT/review-$n"; else rm -f -- "$f"; fi
 done
 
+# Посилання закритих PR прибираємо: інакше їх об'єкти лишались би в клоні назавжди.
+g for-each-ref --format='%(refname)' refs/orch/ | while IFS= read -r ref; do
+  [[ "$open_prs" == *" ${ref#refs/orch/pr-} "* ]] || g update-ref -d "$ref"
+done
 # Diff PR. Код гілки не виписуємо й не виконуємо: лише окреме посилання і git diff.
 pr_diff() { g diff --no-ext-diff --no-textconv --no-color --no-renames --binary "$@"; }
+write_diff() { # write_diff <n> <файл> — 1: git не вдався; 2: понад MAX_DIFF (файла немає)
+  local rc
+  pr_diff "$base" "refs/orch/pr-$1" | head -c $((MAX_DIFF + 1)) >"$2"
+  rc="${PIPESTATUS[0]}"
+  (($(stat -c %s "$2") <= MAX_DIFF)) || { rm -f -- "$2"; return 2; }
+  ((rc == 0)) || { rm -f -- "$2"; return 1; }
+}
 fetch_pr() { # fetch_pr <n> <sha з API> — refs/orch/pr-<n>, merge-base з main у $base
   [[ "$2" =~ ^[0-9a-f]{40}$ ]] &&
     g fetch --quiet --upload-pack=git-upload-pack origin "+refs/pull/$1/head:refs/orch/pr-$1" &&
@@ -192,16 +205,19 @@ fetch_pr() { # fetch_pr <n> <sha з API> — refs/orch/pr-<n>, merge-base з mai
 }
 # Зміст PR без номерів рядків і хешів: чисте злиття main його не змінює, правка — змінює.
 content_id() { pr_diff "$base" "refs/orch/pr-$1" | sed -E '/^(index |@@ )/d' | sha256sum | cut -c1-16; }
-author_of() { # чия модель писала код — за підписами комітів (злиття не рахуються)
-  local t
+author_of() { # чия модель писала код — за підписами комітів. Підпис ставить сам автор: це підказка
+  local t unsigned
   t="$(g log --no-merges --format='%(trailers:key=Co-Authored-By,valueonly,separator=%x20)' "$base..refs/orch/pr-$1")"
+  unsigned="$(grep -c '^[[:space:]]*$' <<<"$t")"
+  t="$(sed '/^[[:space:]]*$/d' <<<"$t")"
   if grep -qi 'neon' <<<"$t"; then echo "Gemini (Neon)"
   elif grep -qi 'gemini' <<<"$t"; then echo Gemini
   elif [[ -n "$t" ]] && ! grep -qvi 'claude' <<<"$t"; then echo Claude
   else echo "не названо"; fi
+  [[ -z "$t" || "$unsigned" == 0 ]] || echo "Комітів без підпису моделі: $unsigned"
 }
 describe_pr() { # describe_pr <n> — усе, чого модель без команд сама не дізнається
-  local n="$1" sha id
+  local n="$1" sha id base names
   sha="$(jq -r '.head // empty' "$INPUT/pr-$n.json")"
   fetch_pr "$n" "$sha" 2>/dev/null || { echo "ПОМИЛКА: голову PR не прочитано — клас, автора і зміст НЕ ПЕРЕВІРЕНО"; return; }
   id="$(content_id "$n")"
@@ -214,18 +230,19 @@ describe_pr() { # describe_pr <n> — усе, чого модель без ко�
     printf "- %s, голова %s, %s, %s, %s; текст: review-%s-%s.md\n", $2, substr($3, 1, 8), $6, ($4 == id ? "чинна" : "ЗАСТАРІЛА: зміст PR змінився"), ($5 == "yes" ? "у PR опубліковано" : "у PR ще НЕ опубліковано"), n, $2 }
     END { if (!any) print "- немає" }' "$REVIEWS"
   # Перелік і скрипт класу — з libexec (root), а не з клону чи гілки PR.
-  g -c core.quotePath=false diff --name-only --no-renames "$base" "refs/orch/pr-$n" |
+  names="$(g -c core.quotePath=false diff --name-only --no-renames "$base" "refs/orch/pr-$n")"
+  # Ім'я в лапках — керівні символи в шляху: правила класу такого шляху не впізнають.
+  if grep -q '^"' <<<"$names"; then
+    echo "клас: ризиковий — у PR є файл із керівними символами в назві"
+  else
     (cd "$CLONE" && clean REVIEW_CLASS_BASE=refs/remotes/origin/main REVIEW_CLASS_HEAD="refs/orch/pr-$n" \
-      bash "$LIBEXEC/review-class.sh" 2>&1) || echo "клас: ризиковий — review-class.sh не відповів, сумнів проти PR"
+      bash "$LIBEXEC/review-class.sh" <<<"$names" 2>&1) || echo "клас: ризиковий — review-class.sh не відповів, сумнів проти PR"
+  fi
   echo "Коміти (новіші — вище):"
   g log --format='- %h %cI %s' "$base..refs/orch/pr-$n" | head -n 40
   echo "Файли:"
   g diff --no-ext-diff --no-textconv --no-color --stat=200 "$base" "refs/orch/pr-$n"
-  pr_diff "$base" "refs/orch/pr-$n" >"$INPUT/pr-$n.diff"
-  if (($(stat -c %s "$INPUT/pr-$n.diff") > MAX_DIFF)); then
-    rm -f -- "$INPUT/pr-$n.diff"
-    echo "Diff завеликий, файла pr-$n.diff немає."
-  fi
+  write_diff "$n" "$INPUT/pr-$n.diff" || echo "Файла pr-$n.diff немає: diff завеликий або не прочитано."
 }
 for n in $(jq -r '.[].number' "$INPUT/prs.json" | head -n 30); do
   describe_pr "$n" >"$INPUT/pr-$n-change.txt"
@@ -264,7 +281,7 @@ WRITES=' gh:comment gh:ready gh:draft gh:update-branch gh:label gh:inbox-new gh:
 READS=' gh:inbox-list gh:pr-list gh:issue gh:pr queue:status '
 actions=0 enqueued=0 created=0 acted=0 door_failed=0
 review_n="" review_role=""
-refused() { echo "ВІДХИЛЕНО кроком: $1 — $2" >>"$STATE/last-results.txt"; }
+refused() { echo "ВІДХИЛЕНО кроком: $(short 300 <<<"$1") — $2" >>"$STATE/last-results.txt"; }
 
 created_today() { # скільки нових записів крок уже створив сьогодні (UTC)
   local d="" c=0
@@ -273,16 +290,35 @@ created_today() { # скільки нових записів крок уже с�
 }
 
 publish() { # publish <n> <роль> <файл таблиці з outbox> — дослівна рецензія з пам'яті + перевірка
-  local n="$1" role="$2" note="publish $1 $2 $3" row sha id model table
+  local n="$1" role="$2" note="publish $1 $2 $3" row sha model table fence longest base stale="" rc=0
   row="$(awk -F'\t' -v n="$n" -v r="$role" '$1 == n && $2 == r' "$REVIEWS")"
   [[ -n "$row" && -s "$STATE/reviews/$n-$role.md" ]] || { refused "$note" "такої рецензії в пам'яті немає"; return 1; }
   [[ "$(cut -f5 <<<"$row")" == no ]] || { refused "$note" "уже опубліковано"; return 1; }
   sha="$(cut -f3 <<<"$row")" model="$(cut -f6 <<<"$row")"
-  table="$(door orch-outbox-read.py "$3" 2>/dev/null)" && [[ -n "$table" ]] || { refused "$note" "файла з перевіркою немає"; return 1; }
+  # Вердикт стосується змісту, який рецензент бачив. Автор міг запушити вже під час цього кроку,
+  # тож звіряємо з поточною головою; стару рецензію публікуємо, але з прямою позначкою.
+  fetch_pr "$n" "$(door orch-gh.sh pr "$n" 2>/dev/null | jq -r '.head // empty')" 2>/dev/null || { door_failed=1; refused "$note" "голову PR не прочитано"; return 1; }
+  [[ "$(content_id "$n")" == "$(cut -f4 <<<"$row")" ]] || stale=$'\n\n**Застаріла:** після цієї рецензії зміст PR змінився, вердикт не стосується поточної голови.'
+  # Таблицю пише модель, яка читала чужий текст: у публічний PR іде лише таблиця, без згадок і
+  # прихованих коментарів. Чи правдива вона, крок не знає: це звіряють оркестратор і Архітектор.
+  table="$(door orch-outbox-read.py "$3" 2>/dev/null | sed '/^[[:space:]]*$/d')"
+  if [[ "$(wc -l <<<"$table")" -lt 3 || ! "$(sed -n 2p <<<"$table")" =~ ^\|[\ :|-]*---[\ :|-]*$ ]] ||
+    grep -qv '^|' <<<"$table" || grep -q '<!--' <<<"$table"; then
+    refused "$note" "файл перевірки — не таблиця (заголовок, |---|, рядки; кожен з «|»)"
+    return 1
+  fi
+  table="${table//@/＠}"
+  # Текст рецензента — в огорожі, довшій за будь-яку його власну: дослівно, але без розмітки й згадок.
+  longest="$(grep -o '`*' "$STATE/reviews/$n-$role.md" | awk '{ if (length > m) m = length } END { print m + 0 }')"
+  fence="$(printf '`%.0s' $(seq $((longest < 3 ? 4 : longest + 1))))"
   rm -f -- "$OUTBOX/publish-comment.md"
-  { printf '## Рецензія: %s, %s\n\nГолова `%s`.\n\n### Перевірка тверджень оркестратором\n\n%s\n\n### Текст рецензента дослівно\n\n' "$role" "$model" "$sha" "$table"
-    cat "$STATE/reviews/$n-$role.md"; } >"$OUTBOX/publish-comment.md"
-  door orch-gh.sh comment flatcraft "$n" publish-comment.md >"$STATE/door.out" 2>"$STATE/door.err" ||
+  { printf '## Рецензія: %s, %s\n\nГолова `%s`.%s\n\n### Перевірка тверджень оркестратором\n\n%s\n\n### Текст рецензента дослівно\n\n%stext\n' "$role" "$model" "$sha" "$stale" "$table" "$fence"
+    cat "$STATE/reviews/$n-$role.md"
+    echo "$fence"; } >"$OUTBOX/publish-comment.md"
+  (($(stat -c %s "$OUTBOX/publish-comment.md") <= 65536)) || { refused "$note" "коментар понад 64 КіБ: скоротіть таблицю"; return 1; }
+  door orch-gh.sh comment flatcraft "$n" publish-comment.md >"$STATE/door.out" 2>"$STATE/door.err" || rc=$?
+  [[ "$rc" == 0 || "$rc" == 126 ]] || door_failed=1
+  [[ "$rc" == 0 ]] ||
     { refused "$note" "не опубліковано: $(head -n 1 "$STATE/door.err")"; return 1; }
   awk -F'\t' -v OFS='\t' -v n="$n" -v r="$role" '$1 == n && $2 == r { $5 = "yes" } 1' "$REVIEWS" >"$REVIEWS.new" &&
     mv -f -- "$REVIEWS.new" "$REVIEWS"
@@ -315,8 +351,7 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
       continue
     fi
     if [[ "$line" =~ ^publish\ ([1-9][0-9]{0,5})\ (main|counter|main-claude|counter-claude|security)\ ([A-Za-z0-9][A-Za-z0-9._-]{0,60})$ ]]; then
-      acted=1
-      publish "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+      publish "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" && acted=1
       continue
     fi
     # Рядок — слова через один пробіл. Shell його не бачить: read ділить, масив іде дверям.
@@ -356,10 +391,10 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
     # 126 — відмова дверей, вона не мине сама; решта (GitHub, ssh, час) — варта нового кроку.
     [[ "$rc" == 0 || "$rc" == 126 ]] || door_failed=1
     [[ "$verb" == inbox-new && "$rc" == 0 ]] && echo "$(date -u +%F) $(($(created_today) + 1))" >"$STATE/created"
-    { echo "$line → код $rc"
+    { echo "$(short 300 <<<"$line") → код $rc"
       [[ "$out" == "$INPUT/"* ]] && echo "відповідь: ${out##*/}"
-      head -c 400 "$STATE/door.err"
-      [[ "$out" == "$STATE/door.out" ]] && head -c 400 "$out"
+      short 400 <"$STATE/door.err"
+      [[ "$out" == "$STATE/door.out" ]] && short 400 <"$out"
       echo; } >>"$STATE/last-results.txt"
   done
   return "$wants"
@@ -407,11 +442,10 @@ run_review() { # рецензія review_n у ролі review_role; 0 — зап
   fi
   # Текст рецензента згодом іде в публічний PR, тож приватних записів hart-inbox він бачити не має.
   find "$INPUT" "$OUTBOX" -mindepth 1 -delete || return 1
-  pr_diff "$base" "refs/orch/pr-$review_n" >"$INPUT/review.diff" &&
-    g diff --no-ext-diff --no-textconv --no-color --stat=200 "$base" "refs/orch/pr-$review_n" >"$INPUT/review-files.txt" &&
+  write_diff "$review_n" "$INPUT/review.diff" || { refused "$note" "diff завеликий для однієї рецензії або не прочитано"; return 1; }
+  g diff --no-ext-diff --no-textconv --no-color --stat=200 "$base" "refs/orch/pr-$review_n" >"$INPUT/review-files.txt" &&
     jq -n --arg n "$review_n" --arg t "${meta[0]}" --arg s "$sha" --arg r "$review_role" \
       '{pr: ($n | tonumber), title: $t, head: $s, role: $r}' >"$INPUT/review.json" || { refused "$note" "diff не зібрано"; return 1; }
-  (($(stat -c %s "$INPUT/review.diff") <= MAX_DIFF)) || { refused "$note" "diff завеликий для однієї рецензії"; return 1; }
   [[ -s "$CLONE/$REVIEW_PROMPT_PATH" && ! -L "$CLONE/$REVIEW_PROMPT_PATH" ]] || { refused "$note" "у main немає $REVIEW_PROMPT_PATH"; return 1; }
   call_agy "$model" "Прочитай через read_file файл $CLONE/$REVIEW_PROMPT_PATH і зроби описану там рецензію. \
 Роль і дані — у $INPUT/review.json. Відповідь пиши лише в $OUTBOX/review.md. Команд не запускай: їх немає." review.md || {
@@ -419,9 +453,12 @@ run_review() { # рецензія review_n у ролі review_role; 0 — зап
     return 1
   }
   # Модель — з лога, а не з налаштувань: лише цей рядок називає ту, що справді відповіла.
-  label="$(sed -n 's/.*Propagating selected model override to backend: label="\([^"]*\)".*/\1/p' "$STATE/agy.log" 2>/dev/null | tail -n 1)"
-  label="$(tr -d "\t" <<<"$label")"
+  label="$(sed -n 's/.*Propagating selected model override to backend: label="\([^"]*\)".*/\1/p' "$STATE/agy.log" 2>/dev/null | head -n 1)"
+  # Лог може містити й чужий текст, а назва йде в публічний заголовок: лише форма назви моделі.
+  [[ "$label" =~ ^[A-Za-z0-9][A-Za-z0-9\ ().+_-]{0,59}$ ]] || label=""
   label="${label:-модель у лозі не названа (просили $model)}"
+  (($(wc -c <<<"$answer") <= MAX_ANSWER)) ||
+    answer="$(short "$MAX_ANSWER" <<<"$answer")"$'\n\n[обрізано кроком: текст довший за 48 КіБ]'
   # Спершу пам'ять, потім коментар: якщо GitHub відмовить, рецензію не доведеться повторювати.
   { printf '%s\n' "$answer" >"$STATE/reviews/$review_n-$review_role.md" &&
     awk -F'\t' -v n="$review_n" -v r="$review_role" '!($1 == n && $2 == r)' "$REVIEWS" >"$REVIEWS.new" &&
