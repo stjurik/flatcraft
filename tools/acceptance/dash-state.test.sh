@@ -60,8 +60,12 @@ while (($#)); do
   case "$1" in
     -X | --method) method="$2"; shift 2 ;;
     --method=*) method="${1#*=}"; shift ;;
+    -X?*) method="${1#-X}"; shift ;;
     -f | -F | --field | --raw-field) q+="&$2"; [[ -n "$method" ]] || method=POST; shift 2 ;;
-    -H | --header | --hostname) shift 2 ;;
+    -f?* | -F?* | --field=* | --raw-field=*) q+="&$(sed -E 's/^(--[a-z-]+=|-[fF])//' <<<"$1")"; [[ -n "$method" ]] || method=POST; shift ;;
+    --input) [[ -n "$method" ]] || method=POST; shift 2 ;;
+    --input=*) [[ -n "$method" ]] || method=POST; shift ;;
+    -H | --header | --hostname | --cache | -p | --preview) shift 2 ;;
     -q | --jq) expr="$2"; shift 2 ;;
     --paginate) pages=1; shift ;;
     --slurp) slurp=1; shift ;;
@@ -201,9 +205,9 @@ fx hb-edge && hb 2026-12-22T09:00:00Z
 O="$T/o2.json"
 run "$O"
 expect "серцебиття рівно 3 год — ще працює" "$O" ok ok ok ok not_measured
-fx hb-old && hb 2026-12-22T08:59:00Z
+fx hb-old && hb 2026-12-22T08:59:59Z
 run "$O"
-expect "серцебиття 3 год 1 хв — не працює" "$O" ok down ok ok not_measured
+expect "серцебиття 3 год 1 с — не працює" "$O" ok down ok ok not_measured
 fx hb-older && hb 2026-12-22T05:30:00Z
 run "$O"
 note "мовчання названо в годинах" "$O" orchestrator "6 год"
@@ -229,12 +233,20 @@ expect "A8 відмічається, але останній успішний к
 fx hb-a8-never && hb 2026-12-22T11:50:00Z "${A8/\%s/—}"
 run "$O"
 expect "A8 без жодного успішного кроку — не працює" "$O" ok down ok ok not_measured
-fx two && jq -nc '[{number: 72, labels: [{name: "спринт"}]}, {number: 90, labels: [{name: "спринт"}]}]' >"$FX/issues.json"
-hb 2026-12-22T01:00:00Z
-echo '[]' >"$FX/comments-90-2.json"
-com 2026-12-22T11:00:00Z 2026-12-22T11:30:00Z "**Серцебиття** — новий спринт" | jq -sc . >"$FX/comments-90-1.json"
+# Свіже серцебиття — по черзі в кожному з двох записів: брати завжди перший чи завжди останній не можна.
+two() { # two <назва> <серцебиття #72> <серцебиття #90>
+  fx "$1"
+  jq -nc '[72, 90] | map({number: ., title: "Спринт", state: "open", labels: [{name: "спринт"}], created_at: "2026-12-20T08:00:00Z"})' >"$FX/issues.json"
+  hb "$2"
+  echo '[]' >"$FX/comments-90-2.json"
+  com 2026-12-22T00:30:00Z "$3" "**Серцебиття** — новий спринт" | jq -sc . >"$FX/comments-90-1.json"
+}
+two two-new 2026-12-22T01:00:00Z 2026-12-22T11:30:00Z
 run "$O"
-expect "два відкриті спринти: береться найсвіжіше серцебиття з обох" "$O" ok ok ok ok not_measured
+expect "два відкриті спринти: свіже серцебиття в новішому" "$O" ok ok ok ok not_measured
+two two-old 2026-12-22T11:30:00Z 2026-12-22T01:00:00Z
+run "$O"
+expect "два відкриті спринти: свіже серцебиття в старішому" "$O" ok ok ok ok not_measured
 fx no-sprint && echo '[]' >"$FX/issues.json"
 run "$O"
 expect "немає відкритого запису спринту — не виміряно" "$O" ok not_measured ok ok not_measured
@@ -252,7 +264,11 @@ expect "CI timed_out — не працює" "$O" ok ok down ok not_measured
 fx ci-running && { run_ in_progress null ffff1111bbbb2222 2026-12-22T11:50:00Z; run_ completed failure eeee1111bbbb2222 2026-12-22T11:00:00Z; } | ci
 run "$O"
 expect "нова перевірка йде — судить остання завершена" "$O" ok ok down ok not_measured
-note "сказано, що йде нова перевірка" "$O" ci "йде"
+note "сказано, що йде нова перевірка, і названо коміт завершеної" "$O" ci "йде" eeee1111
+fx ci-running-green && { run_ in_progress null ffff1111bbbb2222 2026-12-22T11:50:00Z; run_ completed success aaaa1111bbbb2222 2026-12-22T10:00:00Z; } | ci
+run "$O"
+expect "нова перевірка йде після зеленої — працює" "$O" ok ok ok ok not_measured
+note "зелена завершена: сказано, що йде нова, і названо коміт" "$O" ci "йде" aaaa1111
 fx ci-cancelled && { run_ completed cancelled ffff1111bbbb2222 2026-12-22T11:50:00Z; run_ completed success aaaa1111bbbb2222 2026-12-22T10:00:00Z; } | ci
 run "$O"
 expect "скасована перевірка пропускається" "$O" ok ok ok ok not_measured
