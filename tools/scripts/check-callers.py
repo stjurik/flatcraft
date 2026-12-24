@@ -7,7 +7,8 @@
 
 ЩО Є ВИКЛИКОМ (план погодив yurii 2026-12-22):
   1. машина: workflow, lefthook, Dockerfile, задачі й шаблони Ansible, хук у
-     .claude/settings*.json, pre/post-крок package.json;
+     .claude/settings*.json, крок встановлення package.json, pre/post-крок команди,
+     яку саму хтось кличе;
   2. інший скрипт, якщо його самого хтось кличе (два покинуті скрипти одне одного не
      рятують);
   3. чинна інструкція з переліку DOCS: повний шлях скрипта в коді Markdown або його
@@ -19,7 +20,9 @@
 немає) — теж помилка: інакше перелік застаріває мовчки. Те, що кличе скрипт-виняток,
 покинутим не вважається.
 
-ЧОГО НЕ ДОВОДИТЬ. Що виклик записано — не доказ, що він справді відбувся (таймер
+ЧОГО НЕ ДОВОДИТЬ. Ловить забутий скрипт, а не навмисний обхід: приманку в документі чи
+рядку коду за виклик вважатиме. Два скрипти з однаковим ім'ям у різних теках не
+розрізняє — виклик одного прикриє другий. Що виклик записано — не доказ, що він справді відбувся (таймер
 вимкнено, інструкцію не виконали). Ім'я скрипта в рядку-повідомленні іншого скрипта
 теж зійде за виклик. Функцій без виклику не бачить — лише файли.
 
@@ -66,16 +69,19 @@ MACHINE_RE = re.compile(
     r"^\.github/workflows/.*\.ya?ml$|^lefthook\.yml$|(?:^|/)[^/]*Dockerfile$"
     r"|^infra/(?:ansible|compose)/(?!.*\.md$)(?!.*/verify\.yml$)"
 )
+# Далі не літера й не ще одне розширення: x.sh.bak — не виклик x.sh, «x.sh.» — виклик.
+NAME_END = r"(?![\w-]|\.\w)"
 LIFECYCLE = {"prepare", "preinstall", "install", "postinstall"}
 
 
 def without_comments(path, text):
     if re.search(r"\.(?:ts|js|mjs|cjs)$", path):
         text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-        return re.sub(r"(?m)(^|\s)//.*", r"\1", text)
+        # `//` після «:» чи лапки — це адреса, а не коментар.
+        return re.sub(r"(?<![:\"'`\w])//.*", "", text)
     if re.search(r"\.py(?:\.j2)?$", path):
-        text = re.sub(r'""".*?"""', "", text, flags=re.S)
-    return re.sub(r"(?m)(^|\s)#.*", r"\1", text)
+        text = re.sub(r"\"\"\".*?\"\"\"|\'\'\'.*?\'\'\'", "", text, flags=re.S)
+    return re.sub(r"(?m)(^|[\s;])#.*", r"\1", text)
 
 
 def expand_loops(text):
@@ -92,24 +98,48 @@ def expand_loops(text):
 
 
 def markdown_code(text):
-    fenced = re.findall(r"(?ms)^\s*```.*?^\s*```", text)
-    return "\n".join(fenced + re.findall(r"`[^`\n]+`", text))
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    fence = r"(?ms)^\s*```.*?^\s*```"
+    fenced = [without_comments("", block) for block in re.findall(fence, text)]
+    return "\n".join(fenced + re.findall(r"`[^`\n]+`", re.sub(fence, "", text)))
+
+
+def npm_target(call, multiple=False):
+    """Аргументи після `pnpm` чи `turbo` → (назви команд, пакет із --filter або None)."""
+    names, package = [], None
+    words = iter(re.sub(r"[\"'()]", " ", call).split())
+    for word in words:
+        if word == "--":
+            break
+        if word in ("--filter", "-F"):
+            package = next(words, None)
+        elif word.startswith("--filter="):
+            package = word.removeprefix("--filter=")
+        elif not word.startswith("-") and word != "run":
+            names.append(word)
+            if not multiple:
+                break
+    return names, package
+
+
+def is_test(path):
+    return ".test." in path.rsplit("/", 1)[-1]
 
 
 class Repo:
     def __init__(self, root):
         self.root = Path(root)
         listed = subprocess.run(
-            ["git", "-c", "core.quotePath=false", "-C", str(root), "ls-files"],
+            ["git", "-C", str(root), "ls-files", "-z"],
             check=True, capture_output=True, text=True,
-        ).stdout.splitlines()
+        ).stdout.split("\0")[:-1]
         self.files = [f for f in listed if (self.root / f).is_file()]
         self.scripts = [
-            f for f in self.files if SCRIPT_RE.match(f) and ".test." not in f
+            f for f in self.files if SCRIPT_RE.match(f) and not is_test(f)
         ]
         self.packages = {}
         for f in self.files:
-            if f == "package.json" or f.endswith("/package.json"):
+            if re.search(r"(?:^|/)package\.json$", f) and "/fixtures/" not in f:
                 self.packages[f] = json.loads(self.read(f))
 
     def read(self, path):
@@ -117,14 +147,17 @@ class Repo:
 
 
 def name_pattern(script):
-    """Як скрипт називають у коді. Поза tools/scripts й infra — лише з «scripts/»:
-    імена на зразок diff.ts надто загальні. TS у збірці стає .js."""
+    """Як скрипт називають у коді. У теках scripts/ пакетів — лише з «scripts/»: імена
+    на зразок diff.ts надто загальні. TS у збірці стає .js, шаблон кличуть і з .j2."""
     name = script.removesuffix(".j2").rsplit("/", 1)[-1]
     tail = re.escape(name)
     if name.endswith(".ts"):
         tail = re.escape(name[:-3]) + r"\.(?:ts|js)"
-    generic = not script.startswith(("tools/scripts/", "infra/ansible/", "infra/docker/"))
-    return re.compile((r"(?<![\w-])scripts/" if generic else r"(?<![\w.-])") + tail + r"(?![\w-])")
+    if script.endswith(".j2"):
+        tail += r"(?:\.j2)?"
+    generic = "/scripts/" in script and not script.startswith("tools/scripts/")
+    head = r"(?<![\w.-])scripts/" if generic else r"(?<![\w.-])"
+    return re.compile(head + tail + NAME_END)
 
 
 def hook_commands(node):
@@ -143,7 +176,7 @@ def find_callers(repo, seeds=()):
     """{скрипт: хто кличе} — усе, до чого можна дійти від справжніх викликів і seeds."""
     machine = {}
     for f in repo.files:
-        if MACHINE_RE.search(f) and f not in repo.scripts:
+        if MACHINE_RE.search(f) and f not in repo.scripts and not is_test(f):
             machine[f] = expand_loops(without_comments(f, repo.read(f)))
         elif re.match(r"^\.claude/settings[^/]*\.json$", f):
             hooks = json.loads(repo.read(f)).get("hooks", {})
@@ -159,21 +192,20 @@ def find_callers(repo, seeds=()):
     npm = {
         (f, name): cmd
         for f, pkg in repo.packages.items()
-        for name, cmd in pkg.get("scripts", {}).items()
+        for name, cmd in (pkg.get("scripts") or {}).items()
     }
 
     def npm_called(key, text):
         f, name = key
-        end = re.escape(name) + r"(?![\w:-])"
-        if re.search(r"\bturbo run (?:[\w:-]+ )*" + end, text):
-            return True
-        for call in re.findall(r"\bpnpm\b([^\n`|&;]*)", text):
-            if not re.search(r"(?:^|\s)" + end, call):
-                continue
-            filtered = re.search(r"--filter[= ]\s*[\"']?([^\s\"']+)", call)
-            if f == "package.json" and not filtered:
+        own = repo.packages[f].get("name")
+        for call in re.findall(r"\bturbo\b([^\n`|&;]*)", text):
+            names, package = npm_target(call, multiple=True)
+            if name in names and package in (None, own):
                 return True
-            if filtered and filtered.group(1) == repo.packages[f].get("name"):
+        for call in re.findall(r"\bpnpm\b([^\n`|&;]*)", text):
+            names, package = npm_target(call)
+            here = package == own if package else f == "package.json"
+            if name in names and here:
                 return True
         return False
 
@@ -183,7 +215,7 @@ def find_callers(repo, seeds=()):
             if s in live or s == source:
                 continue
             pattern = (
-                re.compile(r"(?<![\w./-])(?:\./)?" + re.escape(s) + r"(?![\w-])")
+                re.compile(r"(?<![\w./-])(?:\./)?" + re.escape(s) + NAME_END)
                 if by_path_only
                 else name_pattern(s)
             )
@@ -201,12 +233,15 @@ def find_callers(repo, seeds=()):
     for f, text in docs.items():
         scan(f, text, by_path_only=True)
     for f, name in npm:
-        base = re.sub(r"^(?:pre|post)", "", name)
-        if name in LIFECYCLE or (base != name and (f, base) in npm):
-            live_npm.setdefault((f, name), "крок пакета")
+        if name in LIFECYCLE:
+            live_npm.setdefault((f, name), "встановлення пакета")
 
     scanned = set()
     while True:
+        for f, name in npm:
+            base = re.sub(r"^(?:pre|post)", "", name)
+            if base != name and (f, base) in live_npm:
+                live_npm.setdefault((f, name), f"крок команди «{base}»")
         todo = [k for k in [*live, *live_npm] if k not in scanned]
         if not todo:
             return live
@@ -244,16 +279,7 @@ def read_exceptions(repo, errors):
     return listed
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
-    ap.add_argument("--list", action="store_true")
-    args = ap.parse_args()
-    try:
-        repo = Repo(args.root)
-    except (OSError, ValueError, subprocess.CalledProcessError) as e:
-        print(f"check-callers: не вдалося прочитати репозиторій: {e}", file=sys.stderr)
-        return 2
+def check(repo, show_list):
     if not repo.scripts:
         print("check-callers: жодного скрипта не знайдено — перевіряти нічого", file=sys.stderr)
         return 2
@@ -270,7 +296,7 @@ def main():
             errors.append(
                 f"{script}: ніхто не кличе. Підключи його, видали або додай рядок у {EXCEPTIONS}"
             )
-        if args.list:
+        if show_list:
             print(f"{script}\t{called.get(script) or reachable.get(script, '—')}")
 
     for e in errors:
@@ -279,6 +305,18 @@ def main():
         return 1
     print(f"✓ check-callers: скриптів {len(repo.scripts)}, винятків {len(listed)}")
     return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
+    ap.add_argument("--list", action="store_true")
+    args = ap.parse_args()
+    try:
+        return check(Repo(args.root), args.list)
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as e:
+        print(f"check-callers: не вдалося прочитати репозиторій: {e!r}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
