@@ -72,7 +72,9 @@ test.describe("Каталог-toggle Усе | Вироби | Деталі (Phase
       const card = page.locator(`[data-testid="product-card"][data-slug="${slug}"]`);
       const img = card.locator("img");
       await expect(img).toHaveAttribute("src", `/template-previews/${image}.png`);
-      expect(await img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+      await expect
+        .poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth))
+        .toBeGreaterThan(0);
       await expect(card).not.toContainText(slug);
       await expect(card).not.toContainText(image);
     }
