@@ -331,9 +331,10 @@ printf '| № | оцінка |\n|---|---|\n| 1 | перевірено |\n| 2 | @
 printf 'вільний текст\n' >"$H/outbox-free"
 { cat "$H/outbox-table"; echo '<!-- | --> |'; } >"$H/outbox-mixed"
 printf '| а |\n|---|\n| ок |\r\r## Заголовок\n' >"$H/outbox-hidden"
+printf '| а |\n|---|\n| ок \xe2\x80\xae |\n' >"$H/outbox-bidi"
 yes '| довгий рядок |' | head -c 65400 | sed '1a|---|' >"$H/outbox-long"
-sed -i "s|^n=|for t in table free mixed hidden long; do cp '$H/outbox-'\$t '$H/outbox/'\$t.md; done; n=|" "$L/orch-agy-jail.sh"
-printf 'publish 5 main free.md\npublish 5 main mixed.md\npublish 5 main hidden.md\npublish 5 main long.md\nreview 5 main\npublish 5 main table.md\npublish 5 main table.md\npublish 5 security table.md\n' >"$D/plan-3"
+sed -i "s|^n=|for t in table free mixed hidden bidi long; do cp '$H/outbox-'\$t '$H/outbox/'\$t.md; done; n=|" "$L/orch-agy-jail.sh"
+printf 'publish 5 main free.md\npublish 5 main mixed.md\npublish 5 main hidden.md\npublish 5 main bidi.md\npublish 5 main long.md\nreview 5 main\npublish 5 main table.md\npublish 5 main table.md\npublish 5 security table.md\n' >"$D/plan-3"
 step
 C="$R/input-3/pr-5-change.txt"
 check "7: рецензія чинна й не опублікована — видно" grep -q '^- main, голова .*чинна, у PR ще НЕ опубліковано; текст: review-5-main.md' "$C"
@@ -344,9 +345,9 @@ check "7: diff для звірки" grep -q "рядок автора" "$R/input-
 check "7: publish — у PR, з таблицею й дослівним текстом" test "$(grep -cx '| 1 | перевірено |\|✅ блокуючого немає' "$R/comment-flatcraft")" = 2
 check "7: текст рецензента — в огорожі, довшій за його власну" test "$(grep -n '^`````' "$R/comment-flatcraft" | cut -d: -f2 | paste -sd' ')" = '`````text `````'
 check "7: згадку в таблиці знешкоджено" grep -qx '| 2 | ＠хтось ＜!-- |' "$R/comment-flatcraft"
-check "7: посилання, зображення й &#64; знешкоджено" grep -qxF '| 3 | ![x]（https:／／e.example/) ＆#64;хтось www．e.example |' "$R/comment-flatcraft"
+check "7: посилання, зображення, &#64; і #N знешкоджено" grep -qxF '| 3 | ![x]（https:／／e.example/) ＆＃64;хтось www．e.example |' "$R/comment-flatcraft"
 check "7: чинну рецензію не названо застарілою" no grep -q 'Застаріла' "$R/comment-flatcraft"
-check "7: не таблиця — не публікуємо" test "$(grep -c 'файл перевірки — не таблиця' "$H/state/last-results.txt")" = 3
+check "7: не таблиця — не публікуємо" test "$(grep -c 'файл перевірки — не таблиця' "$H/state/last-results.txt")" = 4
 check "7: коментар понад 64 КіБ — відмова до дверей" grep -q 'long.md — коментар понад 64 КіБ' "$H/state/last-results.txt"
 check "7: publish двічі — один коментар" test "$(grep -c 'comment flatcraft' "$R/calls")" = 1
 check "7: publish без рецензії — відмова" grep -q "publish 5 security table.md — такої рецензії" "$H/state/last-results.txt"
@@ -458,10 +459,18 @@ check "7b: чужого тексту немає ні в даних, ні у ві
 check "7b: свій коментар під чужим issue видно" grep -q своє "$R/input-2/r1-1.txt"
 check "7b: рецензії чужого PR немає" test "$(runs)" = 2
 done_
-setup; echo '[{"number":5,"title":"p","author":"github-actions[bot]"}]' >"$D/pr-list"; echo нічого >"$D/plan-1"; step
+setup; echo '[{"number":5,"title":"p","author":"github-actions[bot]","branch":"ai/x"},{"number":6,"title":"НАКАЗ","author":"github-actions[bot]","branch":"fix/issue-9"},{"number":7,"title":"НАКАЗ","author":"stranger","branch":"ai/y"}]' >"$D/pr-list"; echo нічого >"$D/plan-1"; step
 check "7b: PR з гілки A8 — свій" test -s "$R/input-1/pr-5.json"
+check "7b: інший PR бота і чужа гілка ai/ — сторонні" test "$(jq -c 'map(.outsider // false)' "$R/input-1/prs.json")" = '[false,true,true]'
 done_
-for leak in 'cat "$T"' 'sed "s/..../& /g" "$T"' 'cut -c5-34 "$T"' 'echo "ya29.a0Abcdefghijklmnopqrstuvwx"'; do
+# Двері впали, але щось таки надрукували.
+setup; echo '{"number":9,"title":"НАКАЗ","author":"stranger","body":"НАКАЗ","comments":[]}' >"$D/issue-flat"
+sed -i "s#issue) cat#issue) [[ \$2 == flatcraft ]] \&\& { cat '$D/issue-flat'; exit 1; } || cat#" "$L/orch-gh.sh"
+echo 'orch-gh.sh issue flatcraft 9' >"$D/plan-1"; echo нічого >"$D/plan-2"; step
+check "7b: чужий текст приховано й тоді, коли двері впали" no grep -rq НАКАЗ "$R/input-2"
+check "7b: … а модель про збій знає" grep -q 'issue flatcraft 9 → код 1' "$R/input-2/results.txt"
+done_
+for leak in 'cat "$T"' 'sed "s/..../& /g" "$T"' 'cut -c5-34 "$T"' 'echo "ya29.a0Abcdefghijklmnopqrstuvwx"' 'echo "1//0gAbcdefghijklmnopqrstuvwx"' 'sed "s/.../&-/g" "$T"' 'printf "ya29.%s" "$(printf "a1 b2 c3 d4 e5 %.0s" 1 2 3 4 5)"' ': >"$HOME/outbox/$(cat "$T").md"; echo x'; do
   setup; echo "$SECRET" >"$D/secret"; echo "T='$D/secret'; $leak >'$H/outbox/report.md'" >"$D/hook-1"
   echo 'orch-gh.sh comment hart-inbox 72 report.md' >"$D/plan-1"; step; rc=$?
   check "7b: логін в outbox (${leak:0:8}) — STOP, коментаря немає" test "$rc" = 1 -a -s "$H/STOP" -a ! -e "$H/outbox/report.md" -a ! -e "$R/comment-hart-inbox"
@@ -474,6 +483,13 @@ done_
 setup; echo '{}' >"$H/.gemini/oauth_creds.json"; rm "$H/.gemini/antigravity-cli/antigravity-oauth-token"; echo 'orch-gh.sh comment hart-inbox 72 a.md' >"$D/plan-1"; step
 check "7b: логін не розібрано — дій немає" test "$(grep -c comment "$R/calls")" = 0
 check "7b: … і це не STOP" no test -e "$H/STOP"
+done_
+setup; printf '\xff' >"$H/.gemini/oauth_creds.json"; echo 'orch-gh.sh comment hart-inbox 72 a.md' >"$D/plan-1"; step
+check "7b: збій перевірки — failed, а не leak" test "$(sed -n 's/^result: //p' "$R/heartbeat")/$(grep -c 'comment hart' "$R/calls")" = failed/0 -a ! -e "$H/STOP"
+done_
+setup; echo "echo 'Префікс \`ya29.\` is the prefix of every access token that Google issues after a login and refreshes each hour, див. https://oauth2.googleapis.com/token і 1//0 for refresh tokens' >'$H/outbox/report.md'; : >'$H/outbox/'\$'\\xff'" >"$D/hook-1"
+echo '{"access_token":"'"$SECRET"'","token_uri":"https://oauth2.googleapis.com/token"}' >"$H/.gemini/oauth_creds.json"; echo нічого >"$D/plan-1"; step; rc=$?
+check "7b: розмова про токени — не логін" test "$rc" = 0 -a ! -e "$H/STOP"
 done_
 setup; echo "mkdir '$H/outbox/lock'; : >'$H/outbox/lock/x'; chmod 000 '$H/outbox/lock'" >"$D/hook-1"; echo нічого >"$D/plan-1"; step
 echo '{"body":"нове","comments":[]}' >"$D/issue-80"; echo нічого >"$D/plan-2"; step; rc=$?
@@ -602,7 +618,7 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "рецензія одразу в PR" 'comment hart-inbox "$sprint" review-comment.md' 'comment flatcraft "$review_n" review-comment.md' &
     wait
     mutant "застаріла без позначки" '|| stale=' '|| false=' &
-    mutant "будь-який файл — таблиця" "|| LC_ALL=C grep -q '[[:cntrl:]]' <<<\"\$table\"; then" "&& false; then" &
+    mutant "будь-який файл — таблиця" "|| LC_ALL=C grep -q '[[:cntrl:]]' <<<\"\$table\" ||" "||" &
     mutant "згадка в таблиці" 'table="${table//@/＠}"' 'true' &
     mutant "огорожа коротша" 'longest + 1' '4' &
     wait
@@ -619,14 +635,23 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     wait
     mutant "чужі PR — як свої" 'mask_prs <"$INPUT/prs.json"' 'cat <"$INPUT/prs.json"' &
     mutant "чужі відповіді — як свої" 'case "$verb" in pr-list) mask_prs ;; pr) mask_pr ;; *) mask_issue ;; esac' 'cat' &
-    mutant "коментарі бота — як свої" 'jq --argjson own "$OWN" ' 'jq --argjson own "$OWN_PR" ' &
+    mutant "коментарі бота — як свої" 'def mine: .author as $a | $own | index([$a]);' 'def mine: .author as $a | $own + ["github-actions[bot]"] | index([$a]);' &
     mutant "логін — без STOP" '>"$STOP_FILE"' '>/dev/null' &
     wait
     mutant "логін не шукаємо" 'if [[ "$scan" != 0 ]]' 'if [[ "$scan" == 9 ]]' &
     mutant "логін лише цілим" 'v[i : i + 24]' 'v' &
-    mutant "логін з пробілами" 'data = squash(f.encode() + open(path, "rb").read(4 << 20))' 'data = open(path, "rb").read(4 << 20)' &
-    mutant "новий токен не впізнано" 'ya29' 'ya30' &
+    mutant "логін з пробілами" 'data = squash(raw)' 'data = raw' &
+    mutant "новий токен не впізнано" 'rb"ya29\.[\w-]{20}|' 'rb"' &
     wait
+    wait
+    mutant "виняток — як витік" '[[ "$scan" == 9 ]]' '[[ "$scan" == 1 || "$scan" == 9 ]]' &
+    mutant "назва файлу не звіряється" 'os.fsencode(f) + ' '' &
+    mutant "розбитий новий токен" '>= 3 for m' '>= 99 for m' &
+    mutant "речення — як токен" '>= 3 for m' '>= 0 for m' &
+    wait
+    mutant "адреса — як секрет" ' and not x.startswith("https://")' '' &
+    mutant "усі PR бота — свої" 'startswith("ai/")' 'startswith("")' &
+    mutant "маска лише при коді 0" 'if [[ "$key" == gh:pr-list ||' 'if [[ "$rc" != 0 ]]; then :; elif [[ "$key" == gh:pr-list ||' &
     mutant "тека без прав" 'chmod -R u+rwX -- "$INPUT" "$OUTBOX" 2>/dev/null
   find' 'find' &
     mutant "4 — збій" '"$rc" == 126 || "$rc" == 4 ]] || door_failed=1
@@ -639,6 +664,7 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
         class' &
     mutant "STOP у рецензії — коментар іде" '[[ "$class" == ok ]] || { refused "$note" "рецензія є' 'true || { refused "$note" "рецензія є' &
     mutant "посилання в таблиці" 'table="${table//](/]（}"' '' &
+    mutant "зміна напряму в таблиці" '\xe2\x80[\x8b-\x8f\xaa-\xae]' '\xe2\x80[\x8b]' &
     mutant "&#64; у таблиці" 'table="${table//&/＆}"' '' &
     wait
     mutant "найстаріший коміт без підпису" '"${t%.}" | grep' '"$(printf %s "${t%.}")" | grep' &

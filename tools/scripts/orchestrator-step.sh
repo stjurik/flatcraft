@@ -177,19 +177,24 @@ get inbox.json orch-gh.sh inbox-list
 get sprint.json orch-gh.sh issue hart-inbox "$sprint" --since "$since"
 get prs.json orch-gh.sh pr-list
 # Репозиторій публічний: PR чи коментар може написати будь-хто, а сесія поруч бачить приватні
-# записи й планує дії. Тому текст сторонніх до моделі не доходить зовсім — лише номер. Код PR
-# від github-actions[bot] свій (гілки A8), а його коментарі — ні: вони переказують чужі issue.
+# записи й планує дії. Тому текст сторонніх до моделі не доходить зовсім — лише номер. Від
+# github-actions[bot] своїми є лише PR з гілок ai/ (їх відкриває a8-pr.yml): інші його PR
+# і коментарі переказують чужі issue.
 OWN='["stjurik", "hartworke", "hart-orchestrator[bot]"]'
-OWN_PR='["stjurik", "hartworke", "hart-orchestrator[bot]", "github-actions[bot]"]'
 HIDDEN='сторонній автор: текст приховано, лише для Архітектора'
-mask_prs() { jq --argjson own "$OWN_PR" --arg h "$HIDDEN" 'map(if .author as $a | $own | index([$a]) then . else {number, outsider: true, note: $h} end)'; }
-mask_pr() { jq --argjson own "$OWN_PR" --arg h "$HIDDEN" 'if .author as $a | $own | index([$a]) then . else {number, outsider: true, note: $h} end'; }
+mask_prs() {
+  jq --argjson own "$OWN" --arg h "$HIDDEN" 'map(if (.author as $a | $own | index([$a])) or
+    (.author == "github-actions[bot]" and ((.branch // "") | startswith("ai/"))) then . else {number, outsider: true, note: $h} end)'
+}
+# Відповідь про один PR гілки не називає, тож «свій» — той, хто свій у переліку на початку кроку.
+mask_pr() { jq --argjson own "$own_numbers" --arg h "$HIDDEN" 'if .number as $n | $own | index([$n]) then . else {number, outsider: true, note: $h} end'; }
 mask_issue() {
   jq --argjson own "$OWN" --arg h "$HIDDEN" 'def mine: .author as $a | $own | index([$a]);
     (if mine then . else .title = $h | .body = $h end) | .comments |= map(if mine then . else .body = $h end)'
 }
 mask_prs <"$INPUT/prs.json" >"$STATE/masked" && mv -f -- "$STATE/masked" "$INPUT/prs.json" || die "перелік PR не розібрано"
-own_prs="$(jq -r '.[] | select(.outsider | not) | .number' "$INPUT/prs.json" | head -n 30)"
+own_numbers="$(jq -c 'map(select(.outsider | not) | .number)' "$INPUT/prs.json")"
+own_prs="$(jq -r '.[]' <<<"$own_numbers" | head -n 30)"
 for n in $(jq -r '.[] | select(.labels | index("чекає-yurii")) | .number' "$INPUT/inbox.json" | head -n 20); do
   get "inbox-$n.json" orch-gh.sh issue hart-inbox "$n"
 done
@@ -330,13 +335,14 @@ publish() { # publish <n> <роль> <файл таблиці з outbox> — д�
   # і керівних знаків (CR для Markdown — теж кінець рядка). Чи правдива вона, крок не знає: це звіряють оркестратор і Архітектор.
   table="$(door orch-outbox-read.py "$3" 2>/dev/null | sed '/^[[:space:]]*$/d')"
   if [[ "$(wc -l <<<"$table")" -lt 3 || ! "$(sed -n 2p <<<"$table")" =~ ^\|[\ :|-]*---[\ :|-]*$ ]] ||
-    grep -qv '^|' <<<"$table" || LC_ALL=C grep -q '[[:cntrl:]]' <<<"$table"; then
+    grep -qv '^|' <<<"$table" || LC_ALL=C grep -q '[[:cntrl:]]' <<<"$table" ||
+    LC_ALL=C grep -qP '\xe2\x80[\x8b-\x8f\xaa-\xae]|\xe2\x81[\xa0-\xaf]|\xef\xbb\xbf' <<<"$table"; then # невидимі знаки й зміна напряму
     refused "$note" "файл перевірки — не таблиця (заголовок, |---|, рядки; кожен з «|»)"
     return 1
   fi
   # «&» — бо Markdown розгорнув би &#64; назад у «@»; посилання й зображення — бо адреса вела б назовні.
   table="${table//&/＆}" table="${table//@/＠}" table="${table//</＜}"
-  table="${table//](/]（}" table="${table//:\/\//:／／}" table="${table//[wW][wW][wW]./www．}"
+  table="${table//#/＃}" table="${table//](/]（}" table="${table//:\/\//:／／}" table="${table//[wW][wW][wW]./www．}"
   # Текст рецензента — в огорожі, довшій за будь-яку його власну: дослівно, але без розмітки й згадок.
   longest="$(grep -o '`*' "$STATE/reviews/$n-$role.md" | awk '{ if (length > m) m = length } END { print m + 0 }')"
   fence="$(printf '`%.0s' $(seq $((longest < 3 ? 4 : longest + 1))))"
@@ -416,9 +422,11 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
     fi
     rc=0
     door "${w[@]}" >"$out" 2>"$STATE/door.err" || rc=$?
-    if [[ "$rc" == 0 && ("$key" == gh:pr-list || "$key" == gh:pr || "$line" == "orch-gh.sh issue flatcraft "*) ]]; then
-      case "$verb" in pr-list) mask_prs ;; pr) mask_pr ;; *) mask_issue ;; esac <"$out" >"$STATE/masked" || { rc=1; : >"$STATE/masked"; }
-      mv -f -- "$STATE/masked" "$out"
+    # Незалежно від коду: файл відповіді модель прочитає й тоді, коли двері впали на півдорозі.
+    if [[ "$key" == gh:pr-list || "$key" == gh:pr || "$key ${w[2]:-}" == "gh:issue flatcraft" ]]; then
+      case "$verb" in pr-list) mask_prs ;; pr) mask_pr ;; *) mask_issue ;; esac <"$out" >"$STATE/masked" 2>/dev/null ||
+        { ((rc)) || rc=1; : >"$STATE/masked"; }
+      mv -f -- "$STATE/masked" "$out" || rm -f -- "$out"
     fi
     say "двері: $line → $rc"
     # 126 — відмова дверей, 4 — умову не виконано (запис уже є, голова не та): самі не минуть.
@@ -435,17 +443,24 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
 }
 
 # Логін Google в ізоляції є — без нього agy не працює, — а outbox звідти йде в коментарі. Тож
-# кожен файл outbox звіряємо зі значеннями логіну й формами токенів Google, пропустивши розмітку
-# й переноси. Навмисно закодований токен це не зловить: тому акаунт Google окремий.
+# кожен файл outbox звіряємо зі значеннями логіну (самі літери й цифри, без розділових) і з формами
+# токенів Google. Це сигналізація від помилки, а не бар'єр: навмисно закодований чи розбитий
+# на дрібні частини токен вона не зловить, тому акаунт Google окремий.
+# Код 9 — збіг, 2 — логіну не знайдено, решта (виняток Python — 1) — перевірка не вдалась.
 SCAN='
 import json, os, re, stat, sys
-squash = lambda b: re.sub(rb"[^A-Za-z0-9._/~+=-]", b"", b)
+squash = lambda b: re.sub(rb"[^A-Za-z0-9]", b"", b)
+def looks_like_token(raw):
+    if re.search(rb"ya29\.[\w-]{20}|1//0[\w-]{20}", raw): return True
+    # Розбитий пробілами чи переносами: злите речення про «ya29.» теж довге, але цифр не має.
+    joined = re.sub(rb"[^\w./-]", b"", raw)
+    return any(len(re.findall(rb"\d", m)) >= 3 for m in re.findall(rb"(?:ya29\.|1//0)([\w-]{40})", joined))
 def leaves(x, key=""):
     if isinstance(x, dict):
         for k, v in x.items(): yield from leaves(v, k)
     elif isinstance(x, list):
         for v in x: yield from leaves(v, key)
-    elif isinstance(x, str) and re.search("token|secret", key, re.I): yield x
+    elif isinstance(x, str) and re.search("token|secret", key, re.I) and not x.startswith("https://"): yield x
 outbox, home = sys.argv[1:]
 secrets = set()
 for name in ("oauth_creds.json", "antigravity-cli/antigravity-oauth-token"):
@@ -453,15 +468,16 @@ for name in ("oauth_creds.json", "antigravity-cli/antigravity-oauth-token"):
     except FileNotFoundError: continue
     try: found = list(leaves(json.loads(text)))
     except ValueError: found = [text]
-    secrets |= {squash(v.encode()) for v in found if len(v.strip()) >= 20}
+    secrets |= {v for v in (squash(f.encode()) for f in found) if len(v) >= 20}
 if not secrets: sys.exit(2)
 parts = {v[i : i + 24] for v in secrets for i in range(max(1, len(v) - 23))}
 for top, _, files in os.walk(outbox):
     for f in files:
         path = os.path.join(top, f)
         if not stat.S_ISREG(os.lstat(path).st_mode): continue
-        data = squash(f.encode() + open(path, "rb").read(4 << 20))
-        if re.search(rb"ya29\.[\w-]{20}|1//0[\w-]{20}", data) or any(p in data for p in parts): sys.exit(1)
+        raw = os.fsencode(f) + b"\n" + open(path, "rb").read(4 << 20)
+        data = squash(raw)
+        if looks_like_token(raw) or any(p in data for p in parts): sys.exit(9)
 '
 
 call_agy() { # call_agy <модель> <промпт> <файл відповіді в outbox> — відповідь у $answer, клас у $agy_class
@@ -476,12 +492,12 @@ call_agy() { # call_agy <модель> <промпт> <файл відповід
   if [[ "$scan" != 0 ]]; then
     wipe
     agy_class=failed
-    if [[ "$scan" == 1 ]]; then
+    if [[ "$scan" == 9 ]]; then
       agy_class=leak
-      echo "логін Google в outbox, $(date -u +%FT%TZ): змінити логін, розібрати ~/state/agy.log" >"$STOP_FILE"
+      echo "логін Google в outbox, $(date -u +%FT%TZ): змінити логін, розібрати ~/state/agy.log" >"$STOP_FILE" || say "ПОМИЛКА: $STOP_FILE не записано"
       refused "відповідь моделі" "у ній логін Google; поставлено STOP"
     else
-      refused "відповідь моделі" "логін agy не розібрано, перевірити вихід нема чим"
+      refused "відповідь моделі" "перевірка на логін не вдалась (код $scan; 2 — логіну agy не знайдено)"
     fi
     return 1
   fi
@@ -538,7 +554,7 @@ run_review() { # рецензія review_n у ролі review_role; 0 — зап
   fi
   label="$(sed -n 's/.*Propagating selected model override to backend: label="\([^"]*\)".*/\1/p' "$STATE/agy.log" 2>/dev/null | head -n 1)"
   # Лог може містити й чужий текст, а назва йде в публічний заголовок: лише форма назви моделі.
-  [[ "$label" =~ ^[A-Za-z0-9][A-Za-z0-9\ ().+_-]{0,59}$ ]] || label=""
+  [[ "$label" =~ ^[A-Za-z0-9][A-Za-z0-9\ ().+_-]{0,59}$ && ! "$label" =~ [wW][wW][wW]\. ]] || label=""
   label="${label:-модель у лозі не названа (просили $model)}"
   (($(wc -c <<<"$answer") <= MAX_ANSWER)) ||
     answer="$(short "$MAX_ANSWER" <<<"$answer")"$'\n\n[обрізано кроком: текст довший за 48 КіБ]'
@@ -547,7 +563,7 @@ run_review() { # рецензія review_n у ролі review_role; 0 — зап
     awk -F'\t' -v n="$review_n" -v r="$review_role" '!($1 == n && $2 == r)' "$REVIEWS" >"$REVIEWS.new" &&
     printf '%s\t%s\t%s\t%s\tno\t%s\n' "$review_n" "$review_role" "$sha" "$id" "$label" >>"$REVIEWS.new" &&
     mv -f -- "$REVIEWS.new" "$REVIEWS"; } || { refused "$note" "рецензію не записано"; return 1; }
-  [[ "$class" == ok ]] || { refused "$note" "рецензія є в пам'яті кроку, коментаря немає: STOP"; return 1; }
+  [[ "$class" == ok ]] || { refused "$note" "рецензія є в пам'яті кроку, коментаря немає: зупинка ($class)"; return 1; }
   rm -f -- "$OUTBOX/review-comment.md"
   printf '## Рецензія PR %s: %s, %s\n\nГолова `%s`. Нижче — текст моделі дослівно; її твердження ще не перевірено, у PR не опубліковано.\n\n---\n\n%s\n' \
     "$review_n" "$review_role" "$label" "$sha" "$answer" >"$OUTBOX/review-comment.md"
