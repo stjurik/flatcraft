@@ -403,3 +403,15 @@ test("renderTabs: порожня вкладка й сторінка без зн�
 test("renderTabs: режим прикладу доходить до розділів", () => {
   assert.ok(tabsFor([envelope({ section: "a" })], { example: true }).includes("приклад"));
 });
+
+test("renderTabs: невідома active і розділ без tab — «Стан»", () => {
+  const defs = [
+    { key: "a", title: "А" },
+    { key: "b", title: "Б", tab: "xx" },
+  ];
+  const html = DashRender.renderTabs(defs, null, NOW, { active: "xx" });
+  assert.ok(tabOf(html, "state").includes('aria-selected="true"'), html);
+  assert.ok(!/^[^>]* hidden/.test(panelOf(html, "state")), html);
+  assert.ok(panelOf(html, "state").includes('id="sec-a"'), html);
+  assert.ok(panelOf(html, "state").includes('id="sec-b"'), html);
+});

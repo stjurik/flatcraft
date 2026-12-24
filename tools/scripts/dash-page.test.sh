@@ -131,6 +131,12 @@ if [[ $fail -eq 0 ]]; then
   mutate "вкладки: невідома адреса лишається як є" \
     'return TABS[0].key;' \
     'return key;'
+  mutate "вкладки: невідома active не відкриває «Стан»" \
+    'var active = knownTab(opts.active);' \
+    'var active = opts.active;'
+  mutate "вкладки: розділ без tab губиться" \
+    'tab: knownTab(def.tab)' \
+    'tab: def.tab'
   mutate "вкладки: режим прикладу губиться" \
     'example: opts.example,' \
     ''
