@@ -82,23 +82,23 @@ function PerforatedPanel({ parameters, thicknessMm }: SceneProps) {
   return (
     <group>
       <mesh geometry={faceGeom}>
-        <meshStandardMaterial color="#94a3b8" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial color="#94a3b8" metalness={0.15} roughness={0.55} />
       </mesh>
       {/* 4 ребра жорсткості (фланці вниз) */}
       <mesh geometry={ribLenGeom} position={[0, ribY, W / 2 - t / 2]}>
-        <meshStandardMaterial color="#7c8aa0" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial color="#7c8aa0" metalness={0.15} roughness={0.55} />
       </mesh>
       <mesh geometry={ribLenGeom} position={[0, ribY, -(W / 2 - t / 2)]}>
-        <meshStandardMaterial color="#7c8aa0" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial color="#7c8aa0" metalness={0.15} roughness={0.55} />
       </mesh>
       <mesh geometry={ribWidGeom} position={[L / 2 - t / 2, ribY, 0]}>
-        <meshStandardMaterial color="#7c8aa0" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial color="#7c8aa0" metalness={0.15} roughness={0.55} />
       </mesh>
       <mesh geometry={ribWidGeom} position={[-(L / 2 - t / 2), ribY, 0]}>
-        <meshStandardMaterial color="#7c8aa0" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial color="#7c8aa0" metalness={0.15} roughness={0.55} />
       </mesh>
       <InstancedHoles geometry={holeGeom} positions={positions} />
-      <InstancedHoles geometry={cornerGeom} positions={cornerPositions} color="#dc2626" />
+      <InstancedHoles geometry={cornerGeom} positions={cornerPositions} />
     </group>
   );
 }

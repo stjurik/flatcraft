@@ -90,6 +90,11 @@ a8_egress_enforce: false
 a8_egress_bridge: docker0
 a8_egress_ipset: a8_egress
 a8_egress_refresh_minutes: 30
+# Скільки годин адреса лишається в наборі після останнього резолву. Мусить бути довше за
+# найдовшу задачу (a8_task_timeout_s + оракул): контейнер тримає адреси, видані на старті.
+a8_egress_keep_hours: 24
+a8_egress_state_dir: /var/lib/a8-egress # «епоха домен адреса», переживає ребут
+a8_egress_hosts_file: /run/a8-egress/hosts # «домен адреса» для --add-host, не переживає
 
 # Мінімальний список. Кожен рядок має причину — без неї домен сюди не потрапляє.
 a8_egress_domains:
@@ -103,6 +108,21 @@ a8_egress_domains:
   - pypi.org # uv
   - files.pythonhosted.org # колеса пакетів для uv
   - generativelanguage.googleapis.com # agy/Gemini у ролі рев'юера
+  # Смуга виконавця: agy у контейнері (DNS-вимір `agy models` на A8, 2026-12-21).
+  # Без oauth2 agy не оновить прострочений токен входу і попросить «sign in»,
+  # хоча логін у копії ~/.gemini є (V26g 2026-12-20). Решта четверо досяжні й
+  # без власного рядка (мабуть, спільні адреси з generativelanguage) — рядок
+  # тримає їх досяжними й після ротації адрес. antigravity-unleash.goog agy теж
+  # питає, але відповідає й без нього — не додаємо.
+  - oauth2.googleapis.com # agy: оновлення токена входу Google
+  - daily-cloudcode-pa.googleapis.com # agy
+  - aicode.googleapis.com # agy
+  - www.googleapis.com # agy
+  - play.googleapis.com # agy
+  # `agy models` відповідає й без lh3 (21.12), а справжній виклик моделі — ні: перевірка
+  # права доступу тягне картинку профілю, чекає ~29 с і виходить з кодом 1 до початку
+  # роботи (пілот #248, 2026-12-23). Там лежать і чужі публічні картинки — лише читання.
+  - lh3.googleusercontent.com # agy: перевірка права доступу перед викликом моделі
 
 # CIDR'и, які додаються без DNS-резолву.
 a8_egress_extra_cidrs: []

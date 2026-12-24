@@ -98,6 +98,10 @@ RULES=(
   # Межа «приватні вхідні yurii → публічний репозиторій» і запис у hart-inbox (рішення
   # yurii 2026-10-04, orchestrator-autonomy.md §7).
   'дозволи й безпека|tools/scripts/inbox-*'
+  # Токен GitHub App і двері оркестратора на A8 (ADR-044): хто їх змінює, змінює те, що
+  # модель може прочитати й опублікувати. #434 за шляхом був «звичайний».
+  'дозволи й безпека|tools/scripts/gh-app-token*'
+  'дозволи й безпека|tools/scripts/orch-*'
   # Сам механізм рецензії: PR, що його послаблює, не має проходити з однією рецензією.
   'дозволи й безпека|tools/scripts/review-class*'
   'дозволи й безпека|tools/scripts/journal-rules*'
@@ -157,6 +161,7 @@ RULES=(
   'CI|.prettierrc*'
   'CI|*conftest.py'
   'CI|tools/scripts/workflow-permissions*'
+  'CI|tools/scripts/guards-plan*'
   # Експорт і валідатори §7: усе, що визначає файли, які отримає виробництво.
   'експорт і валідатори §7|workers/cad/flatcraft_cad/*'
   'експорт і валідатори §7|workers/cad/tests/snapshots/*'

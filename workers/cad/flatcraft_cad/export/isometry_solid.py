@@ -8,7 +8,8 @@
 Мапінг — пер-шаблонний, бо кожен шаблон по-своєму згортається:
   • perforated_panel — пласка плита, отвір ⟂ товщині (вісь Y);
   • corner_angle — L-профіль: сегмент B (горизонт.) ⟂ Z, сегмент A (вертик.) ⟂ X;
-  • wall_shelf — mount holes на back-стінці ⟂ X.
+  • wall_shelf — mount holes на back-стінці ⟂ X;
+  • furniture_leg — отвори верхньої монтажної пластини ⟂ Y.
 
 Циліндри-різаки вирізаються одним boolean-викликом (`Shape.cut(*tools)`), тож
 навіть сітка перфо-панелі (сотні отворів) — одна операція, без перевитрати часу.
@@ -21,10 +22,12 @@ from dataclasses import dataclass
 import cadquery as cq
 
 from flatcraft_cad.templates.corner_angle import CornerAngleBuildParameters
+from flatcraft_cad.templates.furniture_leg import FurnitureLegBuildParameters
 from flatcraft_cad.templates.perforated_panel import PerforatedPanelBuildParameters
 from flatcraft_cad.templates.wall_shelf import WallShelfBuildParameters
 from flatcraft_cad.unfold import (
     UnfoldedCornerAngle,
+    UnfoldedFurnitureLeg,
     UnfoldedPerforatedPanel,
     UnfoldedWallShelf,
 )
@@ -100,6 +103,25 @@ def _wall_shelf_cuts(
     ]
 
 
+def _furniture_leg_cuts(
+    params: FurnitureLegBuildParameters, unfolded: UnfoldedFurnitureLeg
+) -> list[_HoleCut]:
+    """Монтажна пластина зверху: y ∈ [H-t, H] → отвір вздовж Y.
+
+    Розгортка починається з вільного краю пластини (X = A), тож physical_X = A - x.
+    """
+    t = params.thickness_mm
+    return [
+        _HoleCut(
+            (params.plate_length_mm - hole.x_mm, params.height_mm - t - _OVERCUT_MM, hole.y_mm),
+            (0.0, 1.0, 0.0),
+            t + 2 * _OVERCUT_MM,
+            hole.diameter_mm / 2.0,
+        )
+        for hole in unfolded.holes
+    ]
+
+
 def _perforated_panel_cuts(
     params: PerforatedPanelBuildParameters, unfolded: UnfoldedPerforatedPanel
 ) -> list[_HoleCut]:
@@ -149,6 +171,10 @@ def with_isometry_holes(
         return _apply_cuts(solid, _corner_angle_cuts(params, unfolded))
     if isinstance(params, WallShelfBuildParameters) and isinstance(unfolded, UnfoldedWallShelf):
         return _apply_cuts(solid, _wall_shelf_cuts(params, unfolded))
+    if isinstance(params, FurnitureLegBuildParameters) and isinstance(
+        unfolded, UnfoldedFurnitureLeg
+    ):
+        return _apply_cuts(solid, _furniture_leg_cuts(params, unfolded))
     if isinstance(params, PerforatedPanelBuildParameters) and isinstance(
         unfolded, UnfoldedPerforatedPanel
     ):

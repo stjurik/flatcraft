@@ -76,6 +76,7 @@ done <<'EOF'
 CI|.github/workflows/ci.yml
 CI|lefthook.yml
 CI|tools/scripts/prove-red-before-green.sh
+CI|tools/scripts/guards-plan.sh
 CI|tools/scripts/check-journals.sh
 CI|tools/scripts/check-journals.test.sh
 CI|package.json
@@ -135,6 +136,17 @@ else
   while IFS= read -r p; do
     expect "роль ставить на A8 — ризиковий: $p" 0 "$p"$'\napps/web/src/x.tsx\n' "клас: ризиковий" ": $p"
   done <<<"$deployed"
+fi
+
+# ─── 1c. Токен App і двері оркестратора — ризикові ще до того, як роль їх поставить ─
+# Розділ 1b бачить лише те, що роль уже копіює. Перелік — з диска: нові двері теж тут.
+doors="$(cd "$HERE" && ls gh-app-token* orch-* 2>/dev/null)"
+if (($(grep -c . <<<"$doors") < 10)); then
+  bad "1c: знайдено менше 10 файлів дверей — тест шукає не там: ${doors:-нічого}"
+else
+  while IFS= read -r f; do
+    expect "токен і двері оркестратора — ризикові: $f" 0 "tools/scripts/$f"$'\n' "клас: ризиковий" "дозволи й безпека: tools/scripts/$f"
+  done <<<"$doors"
 fi
 
 # ─── 2. Звичайні зміни — одна рецензія ─────────────────────────────────────

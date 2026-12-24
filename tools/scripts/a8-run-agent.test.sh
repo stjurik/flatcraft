@@ -64,6 +64,7 @@ sed -e "s|{{ ansible_managed }}|test render|" \
   -e "s|{{ a8_git_author_name }}|a|g" -e "s|{{ a8_git_author_email }}|a@a|g" \
   -e "s|{{ a8_container_image }}|hart-agent:test|g" \
   -e "s|{{ a8_agy_bin }}|$AGYBIN|g" \
+  -e "s|{{ a8_egress_hosts_file }}|$ROOT/egress-hosts|g" \
   -e "s/{{ a8_agy_extra_ro_paths | join(' ') }}/\/opt\/agy-lib/g" \
   -e "s|/usr/local/bin/a8-guard|$ROOT/bin/a8-guard|g" \
   "$TPL" >"$ROOT/a8-run-agent"
@@ -94,6 +95,36 @@ if [[ ! -e "$ROOT/docker-args" ]] || mentions .gemini || mentions "$AGYBIN" || m
 else
   ok "claude: ні теки налаштувань agy, ні agy, ні його бібліотек у контейнері"
 fi
+
+# 1а. Закріплені адреси egress: кожен правильний рядок — --add-host, решта пропущена, і
+# зіпсований останній рядок контейнера не валить. Файла немає чи він симлінк — без закріплень.
+printf '%s\n' 'oauth2.googleapis.com 192.0.2.10' 'oauth2.googleapis.com 192.0.2.11' 'pypi.org 192.0.2.20' \
+  'a.example 192.0.2.30 зайве' '--privileged 192.0.2.31' 'a:b 192.0.2.32' 'c.example 192.0.2.33x' 'b.example не-адреса' >"$ROOT/egress-hosts"
+for who in claude gemini; do
+  rc=0
+  run A8_EXECUTOR=$who $([[ $who == gemini ]] && echo "A8_AGY_HOME=$ROOT/agy-home A8_HOME_SRC=$LANE") || rc=$?
+  got="$(grep -xA1 -- --add-host "$ROOT/docker-args" 2>/dev/null | grep -vxE -- '--add-host|--' | tr '\n' ' ')"
+  [[ $rc == 0 && "$got" == "oauth2.googleapis.com:192.0.2.10 oauth2.googleapis.com:192.0.2.11 pypi.org:192.0.2.20 " ]] &&
+    ok "$who: дозволені адреси закріплено через --add-host, зіпсовані рядки пропущено" ||
+    bad "$who: закріплення (rc=$rc): $got"
+done
+mv "$ROOT/egress-hosts" "$ROOT/egress-real" && ln -s "$ROOT/egress-real" "$ROOT/egress-hosts"
+rc=0
+run A8_EXECUTOR=claude || rc=$?
+((rc == 0)) && ! has_arg --add-host && ok "файл закріплень — симлінк → не читаємо" || bad "симлінк закріплень прочитано (rc=$rc)"
+rm -f "$ROOT/egress-hosts"
+# Root прочитає й 0000, тож під root цей випадок нічого не доводить.
+if ((EUID != 0)); then
+  echo 'pypi.org 192.0.2.20' >"$ROOT/egress-hosts" && chmod 0000 "$ROOT/egress-hosts"
+  rc=0
+  run A8_EXECUTOR=claude || rc=$?
+  ((rc == 0)) && ! has_arg --add-host && ok "файл закріплень нечитабельний → контейнер стартує без них" ||
+    bad "нечитабельний файл закріплень: rc=$rc"
+  rm -f "$ROOT/egress-hosts"
+fi
+rc=0
+run A8_EXECUTOR=claude || rc=$?
+((rc == 0)) && ! has_arg --add-host && ok "файла закріплень немає → контейнер стартує без них" || bad "без файла закріплень: rc=$rc"
 
 # 2. Без A8_EXECUTOR — це claude, як до смуги.
 rc=0
@@ -180,6 +211,58 @@ rc=0
 run A8_EXECUTOR=claude CLAUDE_CODE_OAUTH_TOKEN=tok A8_HOME_SRC="$LANE" || rc=$?
 ((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
   ok "токен Claude з текою задачі gemini → відмова (2), docker не викликано" || bad "claude+токен з LANE: rc=$rc"
+# Контрольна сума lefthook (пілот #248, 20.12): на запис — рівно файл задачі
+# поверх .git/info/lefthook.checksum, а не .git чи .git/info.
+mkdir -p "$ROOT/repo/.git/info" "$ROOT/lhs"
+LHDST="$ROOT/repo/.git/info/lefthook.checksum"
+: >"$LHDST"
+: >"$ROOT/lhs/sum"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 0)) && has_arg "$ROOT/lhs/sum:$LHDST" && has_arg "$ROOT/repo/.git:$ROOT/repo/.git:ro" &&
+  ! mentions "$ROOT/repo/.git/info:" &&
+  ok "gemini: контрольна сума lefthook — файлом задачі поверх .git/info/lefthook.checksum, .git лишається для читання" ||
+  bad "gemini lefthook.checksum (rc=$rc): $(grep -F lefthook "$ROOT/docker-args" 2>/dev/null) $(cat "$ROOT/out")"
+ln -s "$ROOT/lhs/sum" "$ROOT/lhs/link"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/link" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok "A8_LH_SUM — симлінк → відмова (2)" || bad "A8_LH_SUM симлінк: rc=$rc"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/none" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok "A8_LH_SUM — файла немає → відмова (2)" || bad "A8_LH_SUM немає: rc=$rc"
+mv "$LHDST" "$ROOT/lhs/dst-real"
+ln -s "$ROOT/lhs/dst-real" "$LHDST"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok "ціль .git/info/lefthook.checksum — симлінк → відмова (2)" || bad "ціль-симлінк: rc=$rc"
+rm -f "$LHDST"
+mv "$ROOT/lhs/dst-real" "$LHDST"
+mv "$ROOT/repo/.git/info" "$ROOT/lhs/info-real"
+ln -s "$ROOT/lhs/info-real" "$ROOT/repo/.git/info"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok ".git/info — симлінк на теку зі справжнім файлом → відмова (2)" || bad ".git/info-симлінк: rc=$rc"
+rm -f "$ROOT/repo/.git/info"
+mv "$ROOT/lhs/info-real" "$ROOT/repo/.git/info"
+rm -f "$LHDST"
+rc=0
+run A8_EXECUTOR=gemini A8_AGY_HOME="$ROOT/agy-home" A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 2)) && [[ ! -e "$ROOT/docker-args" ]] &&
+  ok "цілі .git/info/lefthook.checksum немає → відмова (2), а не порожнє монтування" || bad "ціль відсутня: rc=$rc"
+: >"$LHDST"
+rc=0
+run A8_EXECUTOR=claude CLAUDE_CODE_OAUTH_TOKEN=tok A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 0)) && ! mentions "$ROOT/lhs/sum" &&
+  ok "смуга Claude (спільний \$HOME, .git на запис) — файл задачі не монтується" || bad "claude з A8_LH_SUM (rc=$rc)"
+rc=0
+run A8_EXECUTOR=claude A8_HOME_SRC="$LANE" A8_LH_SUM="$ROOT/lhs/sum" || rc=$?
+((rc == 0)) && has_arg "$ROOT/lhs/sum:$LHDST" && has_arg "$ROOT/repo/.git:$ROOT/repo/.git:ro" &&
+  ok "залежності, хук, оракул задачі gemini (без токена) — теж з файлом контрольної суми задачі" ||
+  bad "залежності gemini з A8_LH_SUM (rc=$rc)"
 rc=0
 run A8_EXECUTOR=claude A8_HOME_SRC="$LANE" || rc=$?
 ((rc == 0)) && has_arg "$LANE:$CH" && ! mentions CLAUDE_CODE_OAUTH_TOKEN &&
@@ -270,6 +353,12 @@ elif [[ -z "${A8_RUNNER_UNDER_TEST:-}" ]]; then
   }
   # «Передати токен, якщо він є» в гілці gemini — мутант-двійник: токен у
   # середовищі там і так дає відмову. Тому ламаємо інакше — `-e` без умови.
+  mutate "закріплені адреси не передаються" 's/OPT_ARGS\+=\(--add-host "\$name:\$ip"\)/:/'
+  mutate "закріплення: рядок із зайвим полем" 's/\[\[ -z "\$rest" && /[[ /'
+  mutate "закріплення: адреса без перевірки" 's/ && "\$ip" =~ \S+ \]\]/ ]]/'
+  mutate "закріплення: ім'я без перевірки" 's/ && "\$name" =~ \S+ &&/ \&\&/'
+  ((EUID == 0)) || mutate "закріплення: читабельність не перевірено" 's/ && -r "\$HOSTS_FILE"//'
+  mutate "закріплення: симлінк прийнято" 's/ && ! -L "\$HOSTS_FILE"//'
   mutate "gemini передає -e CLAUDE_CODE_OAUTH_TOKEN" \
     's/(    OPT_ARGS\+=\(-v "\$A8_AGY_HOME)/    OPT_ARGS+=(-e CLAUDE_CODE_OAUTH_TOKEN)\n$1/'
   mutate "gemini не відмовляє на токені Claude" \
@@ -289,6 +378,12 @@ elif [[ -z "${A8_RUNNER_UNDER_TEST:-}" ]]; then
   mutate "A8_WT_ADMIN поза .git/worktrees прийнято" 's/    if \[\[ "\$\{A8_WT_ADMIN%\/\*\}" != "\$GITDIR\/worktrees" \|\| /    if [[ /'
   mutate "A8_WT_ADMIN-симлінк прийнято" 's/      -L "\$A8_WT_ADMIN" \|\| ! -d "\$A8_WT_ADMIN"/      ! -d "\$A8_WT_ADMIN"/'
   mutate "сховище задачі без GIT_OBJECT_DIRECTORY" 's/ -e GIT_OBJECT_DIRECTORY="\$A8_OBJ_DIR"\n/\n/'
+  mutate "контрольну суму lefthook не змонтовано" 's/    OPT_ARGS\+=\(-v "\$A8_LH_SUM:\$lh_dst"\)\n//'
+  mutate "A8_LH_SUM-симлінк прийнято" 's/\[\[ -L "\$A8_LH_SUM" \|\| /[[ /'
+  mutate "ціль lefthook.checksum-симлінк прийнято" 's/ -L "\$lh_dst" \|\|//'
+  mutate ".git/info-симлінк прийнято" 's/ -L "\$GITDIR\/info" \|\|//'
+  mutate "відсутню ціль lefthook.checksum прийнято" 's/ \|\| ! -f "\$lh_dst" \]\]/ ]]/'
+  mutate ".git/info на запис замість одного файла" 's/OPT_ARGS\+=\(-v "\$A8_LH_SUM:\$lh_dst"\)/OPT_ARGS+=(-v "\$A8_LH_SUM:\$lh_dst" -v "\$GITDIR\/info:\$GITDIR\/info")/'
   mutate "головний клон на запис і для задачі gemini" 's/  REPO_RO=":ro"\n//'
   mutate "node_modules/.bin головного клону в PATH задачі gemini" 's/  CPATH="\$WORKTREE\/node_modules\/.bin:\/usr\/local\/sbin/  CPATH="\$WORKTREE\/node_modules\/.bin:{{ a8_repo_dir }}\/node_modules\/.bin:\/usr\/local\/sbin/'
   mutate "worktree = головний клон прийнято" 's/(    echo "a8-run-agent: worktree задачі зі своїм[^\n]*\n)    exit 2\n/$1/'

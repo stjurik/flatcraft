@@ -391,6 +391,17 @@
       while read -r ip; do
         ipset test '{{ a8_egress_ipset }}' "$ip" 2>/dev/null && echo "DNS_IN_SET $ip" || echo "DNS_MISSING $ip"
       done
+    # Закріплені адреси: кожна, яку отримає контейнер, мусить бути дозволеною. Замок — щоб
+    # не читати набір і файл посеред оновлення. Читає файл a8-run-agent від агента, не root.
+    if [ -s '{{ a8_egress_hosts_file }}' ]; then
+      exec 9<"$(dirname '{{ a8_egress_hosts_file }}')/refresh.lock" && flock -s -w 300 9 || echo PINS_LOCK_FAILED
+      echo PINS_PRESENT
+      [ ! -L '{{ a8_egress_hosts_file }}' ] &&
+        runuser -u '{{ a8_agent_user }}' -- test -r '{{ a8_egress_hosts_file }}' && echo PINS_READABLE_BY_AGENT
+      while read -r name ip; do
+        ipset test '{{ a8_egress_ipset }}' "$ip" 2>/dev/null || echo "PIN_NOT_ALLOWED $name $ip"
+      done <'{{ a8_egress_hosts_file }}'
+    fi
   register: a8_v_egress
   changed_when: false
   when: a8_egress_enabled | bool
@@ -402,7 +413,13 @@
       - "'enabled' in a8_v_egress.stdout"
       - "'DNS_IN_SET' in a8_v_egress.stdout"
       - "'DNS_MISSING' not in a8_v_egress.stdout"
-    fail_msg: "ipset/таймер/DNS: {{ a8_v_egress.stdout | replace('\n', ' ') }}"
+      - "'PINS_PRESENT' in a8_v_egress.stdout"
+      - "'PINS_READABLE_BY_AGENT' in a8_v_egress.stdout"
+      - "'PINS_LOCK_FAILED' not in a8_v_egress.stdout"
+      - "'PIN_NOT_ALLOWED' not in a8_v_egress.stdout"
+    fail_msg: >-
+      ipset/таймер/DNS/закріплені адреси: {{ a8_v_egress.stdout | replace('\n', ' ') }}
+      (немає PINS_PRESENT — скрипт після оновлення ще не запускався: systemctl start a8-egress-refresh.service)
     quiet: true
   when: a8_egress_enabled | bool
 
@@ -1612,6 +1629,12 @@
       failed_when: false
 
     - name: V26d — agy answers inside the container, and no Claude token is there
+      # oauth2.googleapis.com — окремо від AGY_OK: зі свіжим токеном agy відповідає
+      # і без нього, а з простроченим просить «sign in» (V26g 2026-12-20, вимір
+      # 2026-12-21, README «Смуга виконавця», п.4). Без цієї перевірки V26
+      # залежала б від того, коли agy востаннє запускали на хості.
+      # lh3.googleusercontent.com — так само окремо: `agy models` його не потребує, а
+      # виклик моделі без нього виходить з кодом 1 (пілот #248, 2026-12-23).
       # Worktree — порожня тека, а не головний клон: задачу зі своїм $HOME на
       # головному клоні обгортка відмовляє (він змонтувався б на запис). Головний
       # клон тут — лише для читання, його node_modules/.bin поза PATH, і .git
@@ -1631,6 +1654,8 @@
             printenv PATH | grep -qF {{ a8_repo_dir }}/node_modules/.bin && echo REPO_BIN_IN_PATH || echo REPO_BIN_NOT_IN_PATH;
             touch {{ a8_repo_dir }}/.git/a8-verify-ro 2>/dev/null && { rm -f {{ a8_repo_dir }}/.git/a8-verify-ro; echo GIT_WRITABLE; } || echo GIT_READONLY;
             git -C {{ a8_repo_dir }} rev-parse -q --verify HEAD >/dev/null && echo GIT_READABLE || echo GIT_UNREADABLE;
+            curl -s -o /dev/null -m 8 https://oauth2.googleapis.com/ && echo AGY_OAUTH_REACHABLE || echo AGY_OAUTH_BLOCKED;
+            curl -s -o /dev/null -m 8 https://lh3.googleusercontent.com/ && echo AGY_LH3_REACHABLE || echo AGY_LH3_BLOCKED;
             /usr/local/bin/agy models && echo AGY_OK
       environment:
         A8_EXECUTOR: gemini
@@ -1700,6 +1725,8 @@
       - "'REPO_BIN_NOT_IN_PATH' in a8_v_gemini_side.stdout"
       - "'GIT_READONLY' in a8_v_gemini_side.stdout"
       - "'GIT_READABLE' in a8_v_gemini_side.stdout"
+      - "'AGY_OAUTH_REACHABLE' in a8_v_gemini_side.stdout"
+      - "'AGY_LH3_REACHABLE' in a8_v_gemini_side.stdout"
       - "'AGY_OK' in a8_v_gemini_side.stdout"
       - a8_v_gemini_refuse.rc == 2
       - "'CLAUDE_CODE_OAUTH_TOKEN' in a8_v_gemini_refuse.stderr"
@@ -1710,10 +1737,12 @@
       sha256 A8={{ a8_v_agy_profile.stat.checksum | default('—') }} repo={{ a8_v_agy_profile_repo.stat.checksum }};
       контейнер Claude (rc={{ a8_v_claude_side.rc }}): {{ a8_v_claude_side.stdout_lines | default([]) | join(' ') }};
       копія {{ a8_agy_config_dir }} з профілем виконавця: rc={{ a8_v_agy_copy.rc }} {{ a8_v_agy_copy.stderr | default('') }};
-      контейнер agy (rc={{ a8_v_gemini_side.rc }}): {{ (a8_v_gemini_side.stdout_lines | default([]))[-6:] | join(' | ') }};
+      контейнер agy (rc={{ a8_v_gemini_side.rc }}): {{ a8_v_gemini_side.stdout_lines | default([]) | select('match', '^[A-Z_]+$') | join(' | ') }};
       stderr agy: {{ (a8_v_gemini_side.stderr_lines | default([]))[-6:] | join(' | ') }}
       (agy не знайдено чи бракує бібліотеки — agy не самодостатній, його теку — в a8_agy_extra_ro_paths;
-      просить логін — автентифікація не лише в {{ a8_agy_config_dir }});
+      просить логін при AGY_OAUTH_BLOCKED — egress не пускає до oauth2.googleapis.com і agy не оновить токен;
+      AGY_LH3_BLOCKED — egress не пускає до lh3.googleusercontent.com, і виклик моделі впаде до початку роботи;
+      просить логін при AGY_OAUTH_REACHABLE — мабуть, недійсний сам логін agent: перевірити `sudo -u agent -H agy models` на хості);
       відмова з токеном Claude: rc={{ a8_v_gemini_refuse.rc }} (очікував 2) {{ a8_v_gemini_refuse.stderr | default('') }};
       SHARED_HOME_VISIBLE у виводі agy — контейнер agy бачить спільний container-home (A8_HOME_SRC не діє);
       REPO_WRITABLE / REPO_BIN_IN_PATH — контейнер agy пише в головний клон чи бере його node_modules/.bin (міст до смуги Claude);
