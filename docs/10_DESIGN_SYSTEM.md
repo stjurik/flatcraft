@@ -318,9 +318,11 @@ R-02 mitigation реалізована через **pure helper** `viewportQuali
 - **`useDebouncedValue(parameters, quality.debounceMs)`** у студіях замість раніше hardcoded `100`.
 - **`ExtrudeGeometry({ curveSegments })`** — застосовується до всіх 3 scenes з гибами: L-bracket (1 absarc), Z-bracket (2 absarc, Phase 2.14.b), wall_shelf (1-2 absarc, Phase 2.14.b). corner_angle reuse'є L-bracket builder; perforated_panel — плоский лист без гибів.
 
-### Mobile UX shortcut
+### Модель завжди на екрані
 
-`<StudioPreviewAnchor>` (`apps/web/src/components/studio-preview-anchor.tsx`) — кнопка-anchor `↓ Подивитися 3D-прев'ю`, видима лише на xs/sm/md (`lg:hidden`). Скрол до `#studio-viewport` (id на root-обгортці кожного `XViewport`). Дешевий перехід editor→preview без sticky-FAB (sticky → Phase 2.16+).
+Модель стоїть у липкій панелі `studio-viewport-pane` (`template-studio.tsx`): на телефоні й планшеті — над формою, під шапкою, не вища за 34% екрана; на `lg+` — права колонка на всю висоту вікна. Користувач міняє число і бачить результат без прокрутки. DOM-порядок «форма → модель», щоб Tab одразу вів у поля. Кнопку-якір `StudioPreviewAnchor` прибрано — вона обходила саме цю проблему.
+
+Отвори в сценах темні (`#3b3a37`), метал — `metalness 0.15`: без карти оточення вища металевість робить деталь майже чорною. Червоний і помаранчевий у сцені не вживаємо — вони означають помилку й дію.
 
 ### Чого НЕ робимо
 

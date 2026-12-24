@@ -96,7 +96,7 @@ export const EnclosedShelfParametersSchema = z.object({
     .number()
     .min(100)
     .max(300)
-    .describe("group:Розміри|label:Глибина (= висота back, мм)"),
+    .describe("group:Розміри|label:Глибина і висота задньої стінки (мм)"),
   bend_radius_mm: z
     .union([z.literal(1), z.literal(2.5), z.literal(4), z.literal(5)])
     .describe("group:Гиб|label:Внутрішній радіус (мм)"),
