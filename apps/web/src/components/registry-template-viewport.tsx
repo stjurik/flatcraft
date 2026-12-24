@@ -108,7 +108,7 @@ export function RegistryTemplateViewport<Params extends Record<string, unknown>>
     <div
       id="studio-viewport"
       data-testid={testId}
-      className="border-border bg-surface-sunken aspect-video w-full scroll-mt-20 overflow-hidden rounded-md border"
+      className="border-border bg-surface-sunken aspect-video max-h-[34vh] w-full overflow-hidden rounded-md border lg:aspect-auto lg:h-[calc(100vh-7rem)] lg:max-h-[44rem]"
     >
       {issues.length > 0 ? (
         <InvalidParametersFallback

@@ -29,24 +29,21 @@ export function TemplateDetailContent({
   const description = locale === "en" ? template.descriptionEn : template.descriptionUk;
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-8 px-6 py-12">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8">
       <header className="flex flex-col gap-2">
-        <Link href={catalogHref} className="text-fg-muted hover:text-fg text-sm">
+        <Link
+          href={catalogHref}
+          className="text-fg-muted hover:text-fg min-h-tap inline-flex items-center self-start text-sm"
+        >
           {dict.back}
         </Link>
         <h1
-          className="font-display text-fg text-4xl font-semibold tracking-tight"
+          className="font-display text-fg text-3xl font-semibold tracking-tight md:text-4xl"
           data-testid="template-detail-title"
         >
           {name}
         </h1>
         {description ? <p className="text-fg-muted max-w-2xl">{description}</p> : null}
-        <p
-          className="text-fg-subtle text-xs uppercase tracking-wider"
-          data-testid="template-detail-slug"
-        >
-          {template.slug}
-        </p>
       </header>
 
       <TemplateStudioSwitch
@@ -55,7 +52,7 @@ export function TemplateDetailContent({
         materials={materials}
         unsupported={dict.unsupported}
       />
-    </main>
+    </div>
   );
 }
 

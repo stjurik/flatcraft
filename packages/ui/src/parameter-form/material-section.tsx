@@ -64,7 +64,7 @@ export function MaterialSection({
   return (
     <fieldset className={FIELDSET_CLASS} data-testid="auto-form-group-Матеріал і товщина">
       <legend className={LEGEND_CLASS}>Матеріал і товщина</legend>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[3fr_2fr]">
         <label className="flex flex-col gap-1.5 text-sm" data-testid="field-material_code">
           <span className="text-fg font-medium">Матеріал</span>
           <select
@@ -82,7 +82,7 @@ export function MaterialSection({
         </label>
 
         <label className="flex flex-col gap-1.5 text-sm" data-testid="field-thickness_mm">
-          <span className="text-fg font-medium">Товщина листа, мм</span>
+          <span className="text-fg font-medium">Товщина, мм</span>
           <select
             data-testid="select-thickness_mm"
             className={SELECT_CLASS}

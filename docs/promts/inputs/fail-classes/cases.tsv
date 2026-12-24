@@ -1,5 +1,29 @@
 2026-08-10	no-caller	validateSheet, validateHoles з тестами — реальний шлях експорту їх не кликав	https://github.com/stjurik/flatcraft/issues/285
 2026-08-10	no-caller	deny-правила з docs/16 §1 — у git їх не було, діяли на одній машині	https://github.com/stjurik/flatcraft/issues/285
 2026-10-04	no-caller	weekly-digest.ts з тестами — cron, таймера чи workflow у git немає	https://github.com/stjurik/flatcraft/issues/194
+2026-10-04	agy-sonnet-command	PR #175: контрприклади — модель спробувала команду, відповіді немає	https://github.com/stjurik/flatcraft/issues/224
+2026-10-08	agy-sonnet-command	PR #196: контрприклади — модель спробувала команду, відповіді немає	https://github.com/stjurik/flatcraft/issues/224
 2026-10-27	no-caller	install-orchestrator-profile.sh з тестами — на T470 профіль не встановлено	https://github.com/stjurik/flatcraft/issues/285
 2026-10-27	cmd-from-text	контекст agy складено heredoc без лапок; хук guard-destructive заблокував виклик (048)	https://github.com/stjurik/flatcraft/issues/285#issuecomment-6452623506
+2026-11-01	hook-blocks-safe	змінна як команда в тимчасовому дереві	https://github.com/stjurik/flatcraft/issues/298
+2026-11-01	hook-blocks-safe	знак долара в тексті коментаря прийнято за команду	https://github.com/stjurik/flatcraft/issues/298
+2026-11-01	hook-blocks-safe	grep із вкладеними лапками — помилка розбору	https://github.com/stjurik/flatcraft/issues/298
+2026-11-01	cmd-from-text	два контексти рецензій складено heredoc без лапок; вміст звірено — цілий	https://github.com/stjurik/flatcraft/issues/285#issuecomment-6571593243
+2026-11-02	hook-blocks-safe	читальний grep у тимчасовому дереві	https://github.com/stjurik/hart-inbox/issues/8#issuecomment-6572403306
+2026-11-03	orch-off-schedule	немає ні зведення, ні рецензій — сесії не було	https://github.com/stjurik/flatcraft/issues/285#issuecomment-6662603183
+2026-11-04	orch-off-schedule	сесії не було до 00:50 05.11 за Києвом	https://github.com/stjurik/flatcraft/issues/285#issuecomment-6662603183
+2026-11-05	orch-off-schedule	зведення до 06:00 немає, удень розриви по кілька годин	https://github.com/stjurik/flatcraft/issues/285#issuecomment-6662603183
+2026-11-13	orch-off-schedule	розрив кроків 08:15–23:06	https://github.com/stjurik/hart-inbox/issues/9#issuecomment-6866017566
+2026-11-18	no-caller	fail-classes.sh з тестами — жодна інструкція, таймер чи workflow його не кличе	https://github.com/stjurik/hart-inbox/issues/24
+2026-12-01	hook-blocks-safe	складена команда оновлення серцебиття — помилка розбору лапок	https://github.com/stjurik/hart-inbox/issues/29#issuecomment-7313954290
+2026-12-05	hook-blocks-safe	читання CI з вкладеними лапками, ~18:47 за Києвом	https://github.com/stjurik/flatcraft/issues/363
+2026-12-05	hook-blocks-safe	читання CI з вкладеними лапками, ~19:09 за Києвом	https://github.com/stjurik/flatcraft/issues/363
+2026-12-05	hook-blocks-safe	читання статусу review на кількох PR, 06.12 ~01:09 за Києвом	https://github.com/stjurik/flatcraft/issues/363
+2026-12-07	hook-blocks-safe	підрахунок sha256 і перевірка синтаксису чернеток — змінна в шляху	https://github.com/stjurik/hart-inbox/issues/35#issuecomment-7479637623
+2026-12-11	hook-blocks-safe	складена команда збирання тексту серцебиття — помилка розбору	https://github.com/stjurik/hart-inbox/issues/35#issuecomment-7637419341
+2026-12-16	agy-sonnet-command	PR #377: погляд на безпеку — запит команди, відповіді немає	https://github.com/stjurik/hart-inbox/issues/53#issuecomment-7766714318
+2026-12-17	agy-sonnet-command	PR #391: погляд на безпеку — запит команди, відповіді немає	https://github.com/stjurik/hart-inbox/issues/53#issuecomment-7803084439
+2026-12-17	hook-blocks-safe	heredoc із назвою руйнівної команди в тексті запису	https://github.com/stjurik/hart-inbox/issues/53#issuecomment-7729929060
+2026-12-18	orch-off-schedule	жодного кроку між 18.12 ≈20:20 і 20.12 ≈00:50 за Києвом	https://github.com/stjurik/hart-inbox/issues/69
+2026-12-20	agy-sonnet-command	PR #397: погляд на безпеку — перший виклик: запит команди, відповіді немає	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-7887578460
+2026-12-20	hook-blocks-safe	heredoc з лапками — файл записано інструментом Write	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-7892979443
