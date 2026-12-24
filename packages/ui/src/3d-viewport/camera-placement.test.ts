@@ -1,7 +1,7 @@
 /**
  * Тести camera-placement helper (PR 8a).
  *
- * Перевіряємо інваріант: при кутовій камері з вказаним fov і safety=1.4
+ * Перевіряємо інваріант: при кутовій камері з вказаним fov і типовим safety
  * далекий кут bbox завжди опиняється у frustum (видимий, не клипається).
  */
 import { describe, expect, it } from "vitest";
@@ -20,9 +20,9 @@ describe("computeCameraPlacement", () => {
   it("для габаритної деталі (1000×300×300) camDist >> maxDim", () => {
     const cp = computeCameraPlacement({ x: 1000, y: 300, z: 300 });
     // halfDiag = sqrt(500² + 150² + 150²) ≈ 543
-    // camDist = 543 / sin(20°) * 1.4 ≈ 2223
-    expect(cp.position[0]).toBeGreaterThan(1500);
-    expect(cp.far).toBeGreaterThan(8000);
+    // camDist = 543 / sin(20°) * 1.05 ≈ 1667; x = 0.85 * 1667 ≈ 1417
+    expect(cp.position[0]).toBeGreaterThan(1300);
+    expect(cp.far).toBeGreaterThan(6000);
   });
 
   it("кутове позиціонування за замовчуванням [0.85, 0.6, 0.85]", () => {
