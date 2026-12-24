@@ -1356,7 +1356,8 @@
       orch-step-gh.sh без дієслова rc={{ a8_v_step_door.rc }} (мусить бути 126, не відмова середовища) {{ a8_v_step_door.stderr | default('') }};
       orch-queue.sh у брудному середовищі play rc={{ a8_v_dirty_door.rc }} (мусить бути 126 «середовище з») {{ a8_v_dirty_door.stderr | default('') }};
       check-leak.sh на самій адресі й без файла адреси: rc={{ a8_v_leak_neg.results | map(attribute='rc') | list }} (мусить бути [1, 3]);
-      /etc/a8/orch-leak: {{ a8_v_leak_dir.stat.pw_name | default('—') }}:{{ a8_v_leak_dir.stat.gr_name | default('—') }} {{ a8_v_leak_dir.stat.mode | default('—') }} (мусить бути root:{{ a8_orch_user }} 0750);
+      /etc/a8/orch-leak: {{ a8_v_leak_dir.stat.pw_name | default('—') }}:{{ a8_v_leak_dir.stat.gr_name | default('—') }}
+      {{ a8_v_leak_dir.stat.mode | default('—') }} (мусить бути root:{{ a8_orch_user }} 0750);
       check-leak.sh від orchestrator rc={{ a8_v_leak.rc }} (3 — немає чи не читається /etc/a8/orch-leak/origin-host, root:{{ a8_orch_user }} 0640)
     success_msg: "двері orch-queue.sh status, читач outbox і відмова orch-gh.sh від orchestrator — працюють; брудне середовище play двері відхиляють"
     quiet: true
@@ -1423,7 +1424,9 @@
       крок --dry-run rc={{ a8_v_step.rc }}: {{ a8_v_step.stdout | default('') }} {{ a8_v_step.stderr | default('') }};
       таймер {{ a8_v_step_timer.results | map(attribute='stdout') | list }}, a8_orch_timer_enabled={{ a8_orch_timer_enabled }};
       шаблон дозволів {{ a8_v_step_tpl.stat.pw_name | default('немає') }} {{ a8_v_step_tpl.stat.mode | default('') }}
-    success_msg: "крок оркестратора: {{ a8_v_step.stdout_lines | last | default('') }}; таймер {{ a8_v_step_timer.results | map(attribute='stdout') | join(', ') }}"
+    success_msg: >-
+      крок оркестратора: {{ a8_v_step.stdout_lines | last | default('') }};
+      таймер {{ a8_v_step_timer.results | map(attribute='stdout') | join(', ') }}
     quiet: true
 
 # Ізоляцію agy доводить лише справжній bwrap на цій машині: у CI він не стартує. Тест — з
