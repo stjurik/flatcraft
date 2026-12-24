@@ -61,6 +61,8 @@ jq -e --arg h "$HOME" '. == {
 run="$(mktemp -d "$HOME/.cache/orch-agy.XXXXXX" 2>/dev/null)" || {
   mkdir -p "$HOME/.cache" && run="$(mktemp -d "$HOME/.cache/orch-agy.XXXXXX")" || refuse "немає тимчасової теки"
 }
+# Копії логіну, які лишив виклик, убитий без прибирання. Довше трьох годин виклик не триває.
+find "$HOME/.cache" -maxdepth 1 -name 'orch-agy.*' -mmin +180 -exec chmod -R u+rwX -- {} + -exec rm -rf -- {} + 2>/dev/null
 jail_pid="" egress_pid=""
 cleanup() {
   [[ -n "$jail_pid" ]] && kill "$jail_pid" 2>/dev/null && wait "$jail_pid" 2>/dev/null
@@ -75,11 +77,13 @@ cp -a "$HOME/.gemini" "$run/gemini" || refuse "логін agy не скопій�
 settings="$run/gemini/antigravity-cli/settings.json"
 [[ -L "$settings" ]] && refuse "settings.json agy — симлінк"
 # Порожній чи зіпсований файл — теж «немає»: інакше agy стартував би без профілю.
-jq -e 'type == "object"' "$settings" >/dev/null 2>&1 || echo '{}' >"$settings"
+jq -es 'length == 1 and (.[0] | type == "object")' "$settings" >/dev/null 2>&1 || echo '{}' >"$settings"
 jq --argjson p "$perms" '.permissions = $p' "$settings" >"$run/settings.json" 2>/dev/null &&
   jq -es --argjson p "$perms" 'length == 1 and .[0].permissions == $p' "$run/settings.json" >/dev/null 2>&1 &&
   mv -f "$run/settings.json" "$settings" || refuse "профіль agy не записано"
-rm -f -- "$run/gemini/agy.log" "$report"/{agy.out,agy.log,egress.log}
+rm -f -- "$run/gemini/agy.log" "$report"/{agy.out,agy.log}
+# Журнал мережі дописуємо: інакше відхилене в першому колі зникло б після другого.
+echo "== $(date -u +%FT%TZ) $model" >>"$report/egress.log" || refuse "журнал мережі не відкрито"
 
 # Вихід у мережу: посередник поза ізоляцією, усередину йде лише його сокет.
 clean=(env -i PATH="$PATH" LANG=C.UTF-8)

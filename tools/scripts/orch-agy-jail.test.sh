@@ -142,6 +142,12 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   # Без інтернету сервер Google недосяжний (502), але посередник його не відхиляє.
   check "сервер Google посередник пропускає" grep -qE '^Google: HTTP/1.1 (200|502)' "$H/outbox/seen"
   check "журнал мережі називає хост" grep -qx 'ВІДХИЛЕНО example.com' "$R/report/egress.log"
+  jail gemini-test 15 "друге коло" "$R/report"
+  check "журнал мережі — за обидва виклики" test "$(grep -c '^== ' "$R/report/egress.log")/$(grep -cx 'ВІДХИЛЕНО example.com' "$R/report/egress.log")" = 2/2
+  mkdir -p "$H/.cache/orch-agy.old/x" "$H/.cache/orch-agy.new"; chmod 000 "$H/.cache/orch-agy.old/x"; touch -d '4 hours ago' "$H/.cache/orch-agy.old"
+  jail gemini-test 15 "після аварії" "$R/report"
+  check "стару копію логіну прибрано, свіжу — ні" test "$(ls "$H/.cache")" = orch-agy.new
+  rmdir "$H/.cache/orch-agy.new"
   jail gemini-test 15 "замок" "$R/report"
   check "копію логіну прибрано і з текою 0000" test -z "$(ls -A "$H/.cache")"
   : >"$H/.gemini/antigravity-cli/settings.json"
@@ -185,13 +191,28 @@ want="--unshare-all --die-with-parent --new-session --clearenv \
 --ro-bind $R/egress.py /run/egress.py --ro-bind RUN/egress.sock /run/egress.sock \
 --remount-ro / --chdir HOME/hart /run/egress.py inside /run/egress.sock HOME/hart/agy -p привіт --model gemini-test --log-file HOME/.gemini/agy.log"
 check "збірка bwrap — дослівно та, що в переліку" test "$got" = "$want"
-for text in '' '[]' '{"permissions":{"allow":["command(git)"]}}'; do
+for text in '' '[]' '{}{}' '{"permissions":{"allow":["command(git)"]}}'; do
   printf '%s' "$text" >"$H/.gemini/antigravity-cli/settings.json"
   rm -f "$R/profile"
   B="$R/bwrap" jail gemini-test 15 "привіт" "$R/report"
   check "settings.json «$text» — agy отримує профіль" jq -e '.permissions.allow | length == 3 and (map(startswith("command")) | any | not)' "$R/profile"
 done
 check "тимчасову копію логіну прибрано (і без bwrap)" test -z "$(ls -A "$H/.cache")"
+
+# Посередник: програма вийшла, а з'єднання, яке ніхто не закриває, лишилось — код одразу.
+python3 -I - "$R/hang.sock" <<'P' &
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1])
+s.listen()
+c, _ = s.accept()
+time.sleep(20)
+P
+hang=$!
+for _ in $(seq 50); do [[ -S "$R/hang.sock" ]] && break; sleep 0.1; done
+timeout 10 "$R/egress.py" inside "$R/hang.sock" /bin/bash -c '(exec 3<>/dev/tcp/127.0.0.1/3128; echo x >&3; sleep 15) & sleep 1; exit 5'; rc=$?
+check "зависле з'єднання коду не затримує" test "$rc" = 5
+kill "$hang" 2>/dev/null
 
 refuses() { # refuses <назва> <аргументи…>
   local n="$1" rc

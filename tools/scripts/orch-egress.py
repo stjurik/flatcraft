@@ -60,7 +60,7 @@ async def splice(a: tuple[Reader, Writer], b: tuple[Reader, Writer]) -> None:
 
 
 async def outside(path: str, log_path: str) -> int:
-    log = open(log_path, "w", encoding="utf-8", buffering=1)  # noqa: ASYNC230, SIM115 — живе весь виклик
+    log = open(log_path, "a", encoding="utf-8", buffering=1)  # noqa: ASYNC230, SIM115 — живе весь виклик
 
     async def handle(reader: Reader, writer: Writer) -> None:
         try:
@@ -92,11 +92,12 @@ async def outside(path: str, log_path: str) -> int:
         await splice((reader, writer), up)
 
     parent = os.getppid()
+    # Без `async with`: його вихід у Python 3.12 чекає на кожне відкрите з'єднання.
     server = await asyncio.start_unix_server(handle, path)
-    async with server:
-        # Скрипт ізоляції вбили без прибирання (SIGKILL) — посередник не лишається сам.
-        while os.getppid() == parent:
-            await asyncio.sleep(1)
+    # Скрипт ізоляції вбили без прибирання (SIGKILL) — посередник не лишається сам.
+    while os.getppid() == parent:
+        await asyncio.sleep(1)
+    server.close()
     return 0
 
 
@@ -110,11 +111,11 @@ async def inside(path: str, command: list[str]) -> int:
         await splice((reader, writer), up)
 
     server = await asyncio.start_server(handle, "127.0.0.1", PORT, family=socket.AF_INET)
-    async with server:
-        url = f"http://127.0.0.1:{PORT}"
-        env = {**os.environ, "HTTPS_PROXY": url, "https_proxy": url}
-        child = await asyncio.create_subprocess_exec(*command, env=env)
-        code = await child.wait()
+    url = f"http://127.0.0.1:{PORT}"
+    env = {**os.environ, "HTTPS_PROXY": url, "https_proxy": url}
+    child = await asyncio.create_subprocess_exec(*command, env=env)
+    code = await child.wait()
+    server.close()
     return code if code >= 0 else 128 - code
 
 
