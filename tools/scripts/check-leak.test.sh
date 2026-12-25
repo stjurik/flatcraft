@@ -189,6 +189,10 @@ expect "відомий хост з виділенням усередині" 1 's
 printf '%s\n' '<secret\-origin.invalid>' "Власник <host $(d '\.')>" >"$T/k-angle"
 KNOWN_OVERRIDE="$T/k-angle" expect "відомий рядок у кутових дужках" 1 "<secret-origin.invalid>" "файлом відомої адреси"
 KNOWN_OVERRIDE="$T/k-angle" expect "адреса з кутових дужок відомого рядка" 1 "сервер $(d .)" "файлом відомої адреси" "!$(d .)"
+KNOWN_OVERRIDE="$T/k-angle" expect "слово поруч із кутовими дужками відомого рядка не блокує все" 0 "Власник будинку." "чисто"
+printf '%s\n' '<b>tagged</b>-host.invalid' >"$T/k-tags"
+KNOWN_OVERRIDE="$T/k-tags" expect "відомий рядок з тегами знаходить хост без них" 1 "https://tagged-host.invalid/" "файлом відомої адреси" "!tagged"
+expect "екранована адреса зі степенем упритул" 1 "$(d '\.')²" "блок"
 expect "сутність із цифрою в назві" 1 "10.20.&sup3;0""$(printf .40)" "блок"
 expect "розриви рядка й клітинки таблиці не склеюють чисел" 0 "1.2<br>0.12.17; <td>1.2</td><td>0.12</td>; <p>1.2</p>3.4" "чисто"
 expect "підкреслення біля двокрапок у коді — не адреса" 0 "ab::_cd, ab::__add" "чисто"
@@ -197,12 +201,18 @@ expect "найдовший запис IPv6 — друкується цілим" 
 expect "документаційна з розміткою — попередження" 0 '192.0.**2**.10' "RFC 5737" "чисто"
 
 # Довгий рядок (дамп, лог) не з'їдає тайм-ауту дверей: 64 КіБ менше ніж за 2 с.
-for pat in '10000:' '1:' '::1' '\.a:.:' '1.' '0`' '<!--' '&#46;'; do
-  python3 -c 'import sys; print((sys.argv[1] * 65536)[:65536])' "$pat" >"$T/long.md"
-  LEAK_ORIGIN_FILE="$KNOWN" timeout 2 bash "$SCRIPT" "$T/long.md" >/dev/null 2>&1
+# `long_line` — ще й без traceback: збій python теж дає код 1.
+long_line() { # long_line <секунди> <початок> <повтор>
+  local out rc
+  python3 -c 'import sys; print((sys.argv[1] + sys.argv[2] * 65536)[:65536])' "$2" "$3" >"$T/long.md"
+  out="$(LEAK_ORIGIN_FILE="$KNOWN" timeout "$1" bash "$SCRIPT" "$T/long.md" 2>&1)"
   rc=$?
-  if [[ $rc == [01] ]]; then ok "64 КіБ «$pat» — менше ніж за 2 с"; else bad "64 КіБ «$pat»: rc=$rc"; fi
-done
+  if [[ $rc == [01] && "$out" != *Traceback* ]]; then ok "64 КіБ «$2$3» — менше ніж за $1 с"; else bad "64 КіБ «$2$3»: rc=$rc"; fi
+}
+for pat in '10000:' '1:' '::1' '\.a:.:' '1.' '0`' '<!--' '&#46;'; do long_line 2 '' "$pat"; done
+# Початок робить усі форми рядка різними, тож він перевіряється чотири рази.
+a20="$(printf 'a:%.0s' {1..20})"
+for pat in "a:"":$a20" ':'':a'; do long_line 5 '\.<b>1**.**x ' "$pat"; done
 
 # Файл відомої адреси в незвичному вигляді: BOM, прикраси, CRLF, UTF-16, порожній.
 printf '\xef\xbb\xbfbom-host.invalid\n' >"$T/k-bom"
@@ -338,9 +348,11 @@ if [[ -z "${CHECK_LEAK_UNDER_TEST:-}" && $fail == 0 ]]; then
   mutate "розмітка знімається всюди" 's = MARKUP.sub(lambda m: m.group(1) or m.group(2), s)' 's = re.sub("[*_`~]", "", s)'
   mutate "пробіли навколо крапки лишаються" 'return SPACED_DOT.sub(".", s)' 'return s'
   mutate "пробіл лише з одного боку крапки — теж адреса" '(?<=[0-9]) {1,3}\. {1,3}(?=[0-9])' '(?<=[0-9]) {0,3}\. {1,3}(?=[0-9])'
-  mutate "порожній відомий рядок збігається з усім" ' - {""}' ''
+  mutate "будь-який залишок відомого рядка збігається з усім" 'if HOST_LIKE.search(f := rendered(k, t))' 'if (f := rendered(k, t)) is not None'
+  mutate "показана форма відомого рядка не враховується" 'if HOST_LIKE.search(f := rendered(k, t))' 'if (f := "") and t'
+  mutate "без старої нормалізації" 'unescaped(line), ' ''
   mutate "пошук IPv6 без межі довжини" 'range(min(len(text), s + V6_MAX), s + 1, -1)' 'range(len(text), s + 1, -1)'
-  mutate "без відсіву за двокрапками" ' or ("::" not in cand and cand.count(":") not in (6, 7))' ''
+  mutate "без відсіву за двокрапками" 'if colons > 8 or cand.count("::") > 1 or ("::" not in cand and colons not in (6, 7)):' 'if False:'
   mutate "IPv6 без :: — не адреса" 'not in (6, 7))' 'not in (6,))'
   mutate "межа довжини IPv6 замала" 'V6_MAX = 45' 'V6_MAX = 44'
   mutate "неіснуючий файл — не помилка" '[[ -f "$f" ]] || {' '[[ -e / ]] || {'

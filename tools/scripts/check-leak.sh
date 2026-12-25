@@ -169,9 +169,10 @@ def find_ipv6(line):
                 cand = text[s:end]
                 if cand.count(":") < 2:
                     break
-                # Не адреса: `::` двічі, а без `::` — не сім двокрапок (шість, якщо у
-                # хвості IPv4). Відсів дешевший за розбір, інакше довгий рядок — це секунди.
-                if cand.count("::") > 1 or ("::" not in cand and cand.count(":") not in (6, 7)):
+                # Не адреса: `::` двічі, понад вісім двокрапок, а без `::` — не сім (шість,
+                # якщо у хвості IPv4). Відсів дешевший за розбір: довгий рядок — це секунди.
+                colons = cand.count(":")
+                if colons > 8 or cand.count("::") > 1 or ("::" not in cand and colons not in (6, 7)):
                     continue
                 # Голе `::` у прозі — позначка стиснення, а не адреса; `::1` — адреса.
                 if not re.search(r"[0-9A-Fa-f]", cand):
@@ -201,6 +202,7 @@ MARKUP = re.compile(
     r"(?<=[0-9A-Fa-f])(?:[*_`~]{0,6}(\.)[*_`~]{0,6}|[*`~]{0,6}(::?)[*`~]{0,6})(?=[0-9A-Fa-f])"
 )
 EMPHASIS = re.compile(r"[*`~]")
+HOST_LIKE = re.compile(r"\w[.:-]\w")
 # Пробіли — лише навколо крапки й лише з обох боків: `пп. 1. 2. 3. 4` — перелік.
 SPACED_DOT = re.compile(r"(?<=[0-9]) {1,3}\. {1,3}(?=[0-9])")
 
@@ -284,7 +286,12 @@ else:
         if a is not None:
             known_ips |= forms(a)
 # Ім'я хоста не залежить від регістру — порівнюємо текст без регістру.
-known_fold = {form.casefold() for k in known for form in views(k)} - {""}
+# Показана форма може лишити від рядка саме слово чи пробіл (`слово <хост>`), і воно
+# блокувало б усе підряд, тож беремо лише схожу на ім'я. Рядок, як написано, — завжди.
+known_fold = {f.casefold() for k in known for f in (k, unescaped(k))}
+known_fold |= {
+    f.strip().casefold() for k in known for t in (True, False) if HOST_LIKE.search(f := rendered(k, t))
+}
 
 blocked, warned = [], []
 
