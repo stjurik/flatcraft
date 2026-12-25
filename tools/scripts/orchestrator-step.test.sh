@@ -64,7 +64,8 @@ esac
 S
   chmod +x "$L/orch-gh.sh"
   cp "$L/orch-gh.sh" "$L/orch-step-gh.sh"
-  cp "$HERE"/{review-class,journal-rules,agy-stats-summary,agy-opus-budget,fail-classes,orch-fail-publish}.sh "$L/"
+  cp "$HERE"/{review-class,journal-rules,agy-stats-summary,agy-opus-budget,fail-classes,orch-fail-publish,check-leak}.sh "$L/"
+  echo leak.example.test >"$R/leak"
   cp "$L/orch-gh.sh" "$L/orch-queue.sh"
   printf '#!/bin/bash\ncat "$HOME/outbox/$1"\n' >"$L/orch-outbox-read.py"
   # agy-заглушка: коло N бере план $D/plan-N; код — $D/agy-rc; вивід — $D/agy-out.
@@ -91,7 +92,7 @@ S
   chmod +x "$L"/*
 }
 step() {
-  ORCH_HOME="$H" ORCH_LIBEXEC="$L" ORCH_LOGIC="$HERE/a8-tick-logic.sh" ORCH_CONF="$R/conf" FROM_OUTSIDE=x \
+  ORCH_HOME="$H" ORCH_LIBEXEC="$L" ORCH_LOGIC="$HERE/a8-tick-logic.sh" ORCH_CONF="$R/conf" ORCH_LEAK_FILE="$R/leak" FROM_OUTSIDE=x \
     "$R/step.sh" "$@" >"$R/out" 2>&1
 }
 runs() { cat "$R/agy-n" 2>/dev/null || echo 0; }
@@ -556,12 +557,13 @@ case_file() { printf '%s\n' "${@:2}" >"$D/case-$1"; echo "cp '$D'/case-* '$H/out
 fail_setup 1; case_file a "крок пішов не з тієї теки" "${U}7"; printf 'fail-case drift case-a\nfail-case drift case-a\n' >"$D/plan-1"; step
 check "7c: перелік класів — у вході" grep -qxP 'drift\t1\t-\tдрейф теки' "$R/input-1/fail-classes.txt"
 check "7c: другий випадок — рядок є, задачі немає" test "$(grep -c $'\tdrift\t' "$H/state/fail-classes/cases.tsv")/$(grep -c process-issue "$R/calls")" = 2/0
-check "7c: той самий випадок удруге — відмова" grep -q 'fail-case drift case-a — цей випадок уже внесено' "$H/state/last-results.txt"
+check "7c: другий випадок того самого класу за крок — відмова" grep -q 'fail-case drift case-a — за крок — один випадок на клас' "$H/state/last-results.txt"
 # Наступний крок: рядок ще не в main — його видно Архітектору; третій випадок створює задачу.
-rm -f "$H/state/seen"; echo "cp '$D'/case-* '$H/outbox/'" >"$D/hook-2"; printf '%s\n' "ще раз" "${U}8" >"$D/case-b"; echo 'fail-case drift case-b' >"$D/plan-2"
+rm -f "$H/state/seen"; echo "cp '$D'/case-* '$H/outbox/'" >"$D/hook-2"; printf '%s\n' "ще раз" "${U}8" >"$D/case-b"; printf 'fail-case drift case-a\nfail-case drift case-b\n' >"$D/plan-2"
 echo '{"number":91,"html_url":"https://github.com/stjurik/flatcraft/issues/91"}' >"$D/process-issue"
 sed -i "s#^case #[[ \$1 == process-issue ]] \&\& cp '$H/outbox/fail-case.md' '$R/fail-body'\ncase #" "$L/orch-gh.sh"; step
 check "7c: рядок, якого немає в main, — у вході" grep -q "^cases.tsv: .*крок пішов не з тієї теки" "$R/input-2/fail-classes.txt"
+check "7c: той самий випадок удруге — відмова" grep -q 'fail-case drift case-a — цей випадок уже внесено' "$H/state/last-results.txt"
 check "7c: третій випадок — задача з назвою й таблицею" test "$(head -n 1 "$R/fail-body")/$(grep -c '^| 20' "$R/fail-body")" = "# Змінити процес (правило трьох): дрейф теки/3"
 check "7c: номер задачі записано" grep -qxP 'drift\tдрейф теки\t91' "$H/state/fail-classes/classes.tsv"
 # Архітектор вніс рядки в main, але без номера: наш номер лишається, дублів немає.
@@ -585,8 +587,52 @@ case_file a "текст @хтось" "${U}1"; case_file b "див. https://e.exa
 printf 'fail-case drift case-a\nfail-case drift case-b\nfail-case drift case-c\n' >"$D/plan-1"; step
 check "7c: згадка, адреса й чуже посилання — відмова" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c 'ВІДХИЛЕНО кроком: fail-case' "$H/state/last-results.txt")" = 0/3
 done_
-fail_setup 0; for i in 1 2 3 4; do case_file "$i" "опис $i" "$U$i"; done; printf 'fail-case drift case-%s\n' 1 2 3 4 >"$D/plan-1"; step
-check "7c: за крок — до трьох випадків" test "$(wc -l <"$H/state/fail-classes/cases.tsv")" = 3
+# Новий клас не може дійти до задачі за один крок, а задача — не більш як одна на добу.
+fail_setup 0; for i in 1 2 3; do case_file "$i" "опис $i" "$U$i" "нова поломка"; done; printf 'fail-case fresh case-%s\n' 1 2 3 >"$D/plan-1"; step
+check "7c: новий клас за крок до задачі не доходить" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c process-issue "$R/calls")" = 1/0
+done_
+T="$(date -u +%F)"
+fail_setup 2; case_file a "третій" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; echo "$T issue" >"$H/state/fail-log"; step
+check "7c: друга задача за добу — відмова, випадок не з'їдено" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c process-issue "$R/calls")/$(grep -c 'сьогодні вже створено' "$H/state/last-results.txt")" = 2/0/1
+done_
+fail_setup 2; case_file a "третій" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; echo "2026-01-01 issue" >"$H/state/fail-log"
+echo '{"number":91,"html_url":"https://github.com/stjurik/flatcraft/issues/91"}' >"$D/process-issue"; step
+check "7c: учорашня задача не заважає, нову записано в журнал" test "$(tail -n 1 "$H/state/fail-log")" = "$T issue"
+done_
+for n in 5 6; do
+  fail_setup 0; case_file a "опис" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; for ((i = 0; i < n; i++)); do echo "$T case"; done >"$H/state/fail-log"; step
+  check "7c: межа на добу — після $n" test "$(wc -l <"$H/state/fail-classes/cases.tsv")" = $((6 - n))
+  done_
+done
+# Кожен рядок — опис, який у публічну таблицю не йде.
+long="$(printf 'щ%.0s' {1..301})"
+for t in 'www.e.example/x' 'WWW.e' $'невидимий\u200bзнак' $'напрям\u202eтекст' $'дзвінок\a' 'лінк [x](y)' 'a|b' '`код`' '&#64;хтось' "$long" 'машина leak.example.test' 'сервер 203.0.113.77' 'сервер 8.8.8.8'; do
+  fail_setup 0; case_file a "$t" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; step
+  n=0; [[ "$t" == *203.0.113* ]] && n=1 # документаційний діапазон check-leak пропускає
+  check "7c: опис «$(head -c 40 <<<"$t" | iconv -c -t UTF-8 | tr -d "\a")» — $n рядків" test "$(wc -l <"$H/state/fail-classes/cases.tsv")" = "$n"
+  done_
+done
+fail_setup 0; case_file a "${long%щ}" "${U}7"; case_file b "опис" "${U}8" "назва [x](y)"; printf 'fail-case drift case-a\nfail-case fresh case-b\n' >"$D/plan-1"; step
+check "7c: 300 знаків проходять, назва з розміткою — ні" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(wc -l <"$H/state/fail-classes/classes.tsv")" = 1/2
+done_
+for l in "${U/72/072}7" "${U/72/99}7" "https://github.com/stjurik/flatcraft/commit/abc" "${U}7 хвіст"; do
+  fail_setup 0; case_file a "опис" "$l"; echo 'fail-case drift case-a' >"$D/plan-1"; step
+  check "7c: посилання …${l:27} — відмова" test "$(wc -l <"$H/state/fail-classes/cases.tsv")" = 0
+  done_
+done
+# Реєстр у main порожній, а наші рядки є: зведення не має їх загубити чи подвоїти.
+fail_setup 0; mkdir -p "$H/state/fail-classes"; printf '2026-12-01\tdrift\tнаш\t%s1\n' "$U" >"$H/state/fail-classes/cases.tsv"
+: >"$H/state/fail-classes/classes.tsv"; echo нічого >"$D/plan-1"; step
+check "7c: порожні cases у main і класи в нас — нічого не загублено" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(wc -l <"$H/state/fail-classes/classes.tsv")" = 1/2
+check "7c: наш рядок показано як відсутній у main" grep -q '^cases.tsv: .*наш' "$R/input-1/fail-classes.txt"
+check "7c: лічба випадків правильна" grep -qxP 'drift\t1\t-\tдрейф теки' "$R/input-1/fail-classes.txt"
+done_
+fail_setup 0; : >"$R/seed/$F/classes.tsv"; push_seed; echo нічого >"$D/plan-1"; mkdir -p "$H/state/fail-classes"; printf 'mine\tмій\t-\n' >"$H/state/fail-classes/classes.tsv"; step
+check "7c: порожні classes у main — наш клас лишився" grep -qxP 'mine\t0\t-\tмій' "$R/input-1/fail-classes.txt"
+done_
+# Архітектор виправив опис у main — це той самий випадок, а не другий.
+fail_setup 1; mkdir -p "$H/state/fail-classes"; printf '2026-12-01\tdrift\tстарий опис\t%s1\n' "$U" >"$H/state/fail-classes/cases.tsv"; echo нічого >"$D/plan-1"; step
+check "7c: виправлений у main опис — без дубля" test "$(cut -f3 "$H/state/fail-classes/cases.tsv")" = випадок
 done_
 setup; echo 'fail-case drift x' >"$D/plan-1"; step; rc=$?
 check "7c: реєстру в main немає — крок іде, лічильник ні" test "$rc" = 0 -a "$(grep -c 'реєстр лічильника не прочитано' "$H/state/last-results.txt")" = 1
@@ -726,10 +772,22 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     wait
     mutant "випадок двічі" '$2 == c && $4 == l { f = 1 }' '0 { f = 1 }' &
     mutant "номер задачі з main затирає наш" '$3 == "-" && issue[$1] ~' '0 && issue[$1] ~' &
-    mutant "рядки main дописано вдруге" '!($0 in main)'"' \"\$src/cases.tsv\"" "1' \"\$src/cases.tsv\"" &
-    mutant "випадків без межі" '((++fail_cases <= MAX_FAIL_CASES))' 'true' &
+    mutant "рядки main дописано вдруге" '!(($2 FS $4) in main)' '1' &
+    mutant "кілька випадків класу за крок" '[[ "$fail_seen" != *" $class "* ]]' 'true' &
+    mutant "випадків на добу без межі" '| wc -l) < MAX_FAIL_DAY' '| wc -l) < 999' &
+    mutant "задач на добу без межі" '$1 == d && $2 == "issue" { f = 1 }' '0 { f = 1 }' &
     wait
-    mutant "опис з розміткою" '|| "$desc$name" == *://* ]]' '|| 1 == 2 ]]' &
+    mutant "журнал не бачить задачі" "echo issue || echo case" "echo case || echo case" &
+    mutant "посилання не перевірено" '|| { refused "$note" "запису за посиланням не знайдено"; return 1; }' '|| true' &
+    mutant "опис без check-leak" '{ refused "$note" "опис не пройшов check-leak"; return 1; }' 'true' &
+    mutant "порожній реєстр наших випадків" "'FILENAME == ARGV[1] { n[" "'NR == FNR { n[" &
+    wait
+    mutant "порожній main — рядків не видно" "'FILENAME == ARGV[1] { main[\$0]" "'NR == FNR { main[\$0]" &
+    mutant "опис без межі довжини" '<= $2 + 1))' '<= 9999))' &
+    wait
+    mutant "опис — будь-які знаки" 'LC_ALL=C.UTF-8 grep -qP "^[A-Za-z' 'true "^[A-Za-z' &
+    mutant "www. в описі" "! grep -qi 'www" "! grep -qi 'nope" &
+    mutant "назву не звірено" '|| public_line "$name" 100; }' '|| true; }' &
     mutant "посилання будь-куди" 'https://github\.com/stjurik/' 'https://' &
     mutant "новий клас без назви" '[[ -n "$name" ]] || {' 'true || {' &
     mutant "код 3 мовчить" '"$rc" == 3 ]] && echo' '"$rc" == 9 ]] && echo' &

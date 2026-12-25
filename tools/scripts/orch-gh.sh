@@ -575,6 +575,8 @@ def v_process_issue(args: list[str]) -> object:
         refuse(f"перший рядок файла — «# {PROCESS_TITLE}<клас>», до {MAX_TITLE} друкованих символів")
     if not body.strip():
         refuse("у файлі немає тіла задачі")
+    if not all(line.isprintable() for line in body.split("\n")):
+        refuse("у тілі задачі є керівні чи невидимі знаки")
     leak_check(text)
     # Крок, убитий після створення, не записав номера: наступний мусить знайти ту саму задачу.
     # Лише власну: назву чужої задачі в публічному репозиторії може вибрати будь-хто.

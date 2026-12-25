@@ -21,6 +21,7 @@ case "$4" in
     jq -er '.html_url' <<<"$doc"
     ;;
   comment)
+    [[ $# == 5 ]] || exit 2
     cat -- "$2" >"$OUT" || exit 1
     "$LIBEXEC/orch-gh.sh" comment flatcraft "$5" fail-case.md </dev/null
     ;;

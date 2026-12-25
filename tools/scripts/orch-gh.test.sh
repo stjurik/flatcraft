@@ -619,6 +619,8 @@ printf '# Змінити процес (правило трьох): x\n' >"$ROOT/
 refused "process-issue без тіла" process-issue pi3.md
 printf '# Змінити процес (правило трьох): x\nсервер 203.0.113.77\n' >"$ROOT/outbox/pi4.md"
 refused "process-issue з адресою" process-issue pi4.md
+printf '# Змінити процес (правило трьох): x\nнапрям\u202eтексту\n' >"$ROOT/outbox/pi5.md"
+refused "process-issue з невидимим знаком у тілі" process-issue pi5.md
 new_bad() { # new_bad <назва> <вміст через printf>
   # shellcheck disable=SC2059 # формат — і є вміст
   printf "$2" >"$ROOT/outbox/nb.md"
@@ -935,6 +937,7 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "файл не з outbox-читача" 's/\[os.path.join\(LIBEXEC, "orch-outbox-read.py"\), name\]/["\/bin\/cat", name]/'
   mutate "process-issue: будь-яка назва" 's/not title.startswith\(PROCESS_TITLE\) or //'
   mutate "process-issue: без перевірки адрес" 's/(def v_process_issue.*?)    leak_check\(text\)\n/$1/s'
+  mutate "process-issue: невидимі знаки в тілі" 's/if not all\(line.isprintable\(\) for line in body.split\("\\n"\)\)/if False/'
   mutate "process-issue: чужа задача — своя" 's/ and login\(i.get\("user"\)\) == APP_LOGIN//'
   mutate "process-issue: PR — задача" 's/"pull_request" not in i and i.get\("title"\)/i.get("title")/'
   mutate "inbox-new: дубль заголовка дозволено" 's/            raise Unmet\(f"відкритий запис[^\n]*\n/            pass\n/'
