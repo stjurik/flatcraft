@@ -1105,6 +1105,8 @@
     - journal-rules.sh
     - agy-stats-summary.sh
     - agy-opus-budget.sh
+    - fail-classes.sh
+    - orch-fail-publish.sh
   register: a8_v_lx
 
 - name: V29b — checksums of the same scripts in the repository
