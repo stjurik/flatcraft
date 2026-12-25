@@ -28,15 +28,17 @@
 # `/32`), відому IPv4 у записах IPv6 (mapped, 6to4, NAT64), markdown-екранування й
 # дефанг `[.]`, IPv4 з провідними нулями, `IP.порт` з tcpdump.
 #
-# Кожен рядок перевіряється двічі: як написано і «як його побачить читач» (`rendered`):
-# без невидимих символів, HTML-сутностей, розмітки й пробілів навколо крапок. Друга форма
-# лише додає збіги — жодного з першої вона не скасовує.
+# Кожен рядок перевіряється в кількох формах (`views`), збіг у будь-якій — збіг: як
+# написано; без екранування й дефангу; «як його побачить читач» — без невидимих символів,
+# HTML-сутностей і розмітки, окремо з тегами й без них. З тегами — бо `<…>` навколо самої
+# адреси (автопосилання, коментар) теж схоже на тег і зникло б разом з нею (рецензії #446).
 #
 # ЦЕ ДЕТЕКТОР ВИПАДКОВИХ ВИТОКІВ, А НЕ БАР'ЄР ПРОТИ НАВМИСНИХ. Хто хоче винести адресу
 # повз нього, той зможе: словами, base64, двома коментарями. «Чисто» означає «випадково
 # вставленої адреси не видно», і не більше.
 #
 # ЧОГО НЕ ДОВОДИТЬ.
+#   - Розмітку чи посилання посеред числа адреси, рідкісні «порожні» символи Unicode.
 #   - Адресу, розбиту переносом рядка, записану через дефіси (PTR) чи закодовану.
 #   - Секрети взагалі (токени, ключі) й імена машин — лише адреси й рядки відомого файла.
 #   - Рідкісні записи IPv4: ціле (2130706433), шістнадцяткове (0x7f000001),
@@ -167,7 +169,9 @@ def find_ipv6(line):
                 cand = text[s:end]
                 if cand.count(":") < 2:
                     break
-                if cand.count("::") > 1:  # не адреса; відсів дешевший за розбір
+                # Не адреса: `::` двічі, а без `::` — не сім двокрапок (шість, якщо у
+                # хвості IPv4). Відсів дешевший за розбір, інакше довгий рядок — це секунди.
+                if cand.count("::") > 1 or ("::" not in cand and cand.count(":") not in (6, 7)):
                     continue
                 # Голе `::` у прозі — позначка стиснення, а не адреса; `::1` — адреса.
                 if not re.search(r"[0-9A-Fa-f]", cand):
@@ -182,16 +186,21 @@ def find_ipv6(line):
 
 # Знаки, які читач бачить як крапку чи двокрапку, а NFKC не зводить до них.
 LOOKALIKE = str.maketrans({"\u3002": ".", "\u2236": ":", "\ua789": ":", "\u02d0": ":"})
-ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z]{2,31});")
+ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
 HTML_TAG = re.compile(r"<!--.{0,200}?-->|</?[A-Za-z][^<>]{0,200}>")
+# Теги, які на сторінці розривають текст: без пробілу сусідні числа злиплися б в адресу.
+HTML_BREAK = re.compile(r"</?(?:br|hr|p|div|li|ul|ol|t[dhr]|h[1-6])\b[^<>]{0,200}>", re.IGNORECASE)
 # Екранування markdown (`192\.0\.2\.1`, `secret\-origin`) на GitHub не видно.
 MD_ESCAPE = re.compile(r"\\(?=[!-/:-@\[-`{-~])")
 # Дефанг: `192[.]0(.)2[dot]1`.
 DEFANG = re.compile(r"[\[({](\.|:|dot)[\])}]", re.IGNORECASE)
 PERCENT = re.compile(r"%(2e|3a)", re.IGNORECASE)
 # Розмітка впритул до крапки чи двокрапки між hex-цифрами: `192.**0**.2.1`. Лише впритул:
-# інакше добуток `1.5*2.5*3.5` став би адресою.
-MARKUP = re.compile(r"(?<=[0-9A-Fa-f])[*_`~]{0,6}(::?|\.)[*_`~]{0,6}(?=[0-9A-Fa-f])")
+# інакше добуток `1.5*2.5*3.5` став би адресою. `_` біля двокрапки — частина імені в коді.
+MARKUP = re.compile(
+    r"(?<=[0-9A-Fa-f])(?:[*_`~]{0,6}(\.)[*_`~]{0,6}|[*`~]{0,6}(::?)[*`~]{0,6})(?=[0-9A-Fa-f])"
+)
+EMPHASIS = re.compile(r"[*`~]")
 # Пробіли — лише навколо крапки й лише з обох боків: `пп. 1. 2. 3. 4` — перелік.
 SPACED_DOT = re.compile(r"(?<=[0-9]) {1,3}\. {1,3}(?=[0-9])")
 
@@ -202,17 +211,28 @@ def visible(c):
     return c in "\t\n" or unicodedata.category(c) not in ("Cc", "Cf", "Mn", "Me")
 
 
-def rendered(line):
-    """Рядок, яким його побачить читач на GitHub; лише для пошуку."""
+def unescaped(line):
+    """Без екранування й дефангу; більше нічого не прибирає."""
+    return line.replace("\\.", ".").replace("\\-", "-").replace("\\_", "_").replace("[.]", ".")
+
+
+def rendered(line, tags):
+    """Рядок, яким його побачить читач на GitHub; `tags` — лишити HTML-теги."""
     s = ENTITY.sub(lambda m: html.unescape(m.group(0)), line)
     s = unicodedata.normalize("NFKC", s).translate(LOOKALIKE)
     s = "".join(c for c in s if visible(c))
-    s = HTML_TAG.sub("", s)
+    if not tags:
+        s = HTML_TAG.sub("", HTML_BREAK.sub(" ", s))
     s = MD_ESCAPE.sub("", s)
     s = DEFANG.sub(lambda m: "." if m.group(1).lower() == "dot" else m.group(1), s)
     s = PERCENT.sub(lambda m: "." if m.group(1).lower() == "2e" else ":", s)
-    s = MARKUP.sub(r"\1", s)
+    s = MARKUP.sub(lambda m: m.group(1) or m.group(2), s)
     return SPACED_DOT.sub(".", s)
+
+
+def views(line):
+    """Усі форми рядка без повторів: у звичайного тексту вона одна."""
+    return dict.fromkeys((line, unescaped(line), rendered(line, True), rendered(line, False)))
 
 
 def forms(addr):
@@ -257,14 +277,14 @@ else:
     for k in known:
         # Адреси беремо й з «прикрашених» рядків: `203.0.113.77 # origin`,
         # `deploy@198.51.100.9:22`, `192.0.2.44/32`.
-        nk = rendered(k)
-        for _, a in find_ipv4(nk) + find_ipv6(nk):
-            known_ips |= forms(a)
+        for nk in views(k):
+            for _, a in find_ipv4(nk) + find_ipv6(nk):
+                known_ips |= forms(a)
         a = parse_ip(k)
         if a is not None:
             known_ips |= forms(a)
 # Ім'я хоста не залежить від регістру — порівнюємо текст без регістру.
-known_fold = {form.casefold() for k in known for form in (k, rendered(k))} - {""}
+known_fold = {form.casefold() for k in known for form in views(k)} - {""}
 
 blocked, warned = [], []
 
@@ -277,8 +297,10 @@ for f in files:
     with open(f, encoding="utf-8", errors="replace") as fh:
         for i, line in enumerate(fh, 1):
             found, v6_tails, hit = {}, set(), False
-            for scan in dict.fromkeys((line, rendered(line))):
-                hit = hit or any(p in scan.casefold() for p in known_fold)
+            for scan in views(line):
+                # Відомий рядок шукаємо й без виділення: `secret-**origin**`.
+                texts = (scan.casefold(), EMPHASIS.sub("", scan).casefold())
+                hit = hit or any(p in t for p in known_fold for t in texts)
                 found |= dict.fromkeys(find_ipv4(scan) + find_ipv6(scan))
                 v6_tails |= v4_after_colon(scan)
             if hit or any(forms(addr) & known_ips for _, addr in found):
