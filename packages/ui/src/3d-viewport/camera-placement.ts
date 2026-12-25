@@ -10,7 +10,7 @@
  *
  * Формула:
  *   - bbox-half-diagonal r = sqrt((x/2)² + (y/2)² + (z/2)²)
- *   - camDist = r / sin(fov_rad/2) * safetyFactor (1.4 default)
+ *   - camDist = r / sin(fov_rad/2) * safetyFactor (1.05 default)
  *   - Position: (camDist*0.85, camDist*0.6, camDist*0.85) — кутова перспектива
  *   - Near/Far: 1 / camDist*4 — щедрий діапазон, щоб OrbitControls zoom не клипав
  *
@@ -35,7 +35,9 @@ export interface CameraPlacement {
 export interface CameraPlacementOptions {
   /** Vertical FOV у градусах. Default 40. */
   readonly fovDeg?: number;
-  /** Запас на OrbitControls zoom-out (множник до camDist). Default 1.4. */
+  /** Запас на OrbitControls zoom-out (множник до camDist). Default 1.05
+   * (вектор кута має довжину 1.34, тож фактичний запас — 1.4).
+   */
   readonly safetyFactor?: number;
   /**
    * Зсув кута камери у форматі [x, y, z] (нормалізовано). Default
@@ -45,7 +47,7 @@ export interface CameraPlacementOptions {
 }
 
 const DEFAULT_FOV_DEG = 40;
-const DEFAULT_SAFETY = 1.4;
+const DEFAULT_SAFETY = 1.05;
 const DEFAULT_ANGLE: readonly [number, number, number] = [0.85, 0.6, 0.85];
 
 export function computeCameraPlacement(

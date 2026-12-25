@@ -35,9 +35,9 @@ test.describe("/privacy (WP3 legal-мінімум)", () => {
     }
   });
 
-  test("Footer SiteLinks «Privacy» веде на /privacy (не /soon)", async ({ page }) => {
+  test("Footer SiteLinks «Приватність» веде на /privacy (не /soon)", async ({ page }) => {
     await page.goto("/");
-    const link = page.getByTestId("site-links").getByRole("link", { name: "Privacy" });
+    const link = page.getByTestId("site-links").getByRole("link", { name: "Приватність" });
     await expect(link).toHaveAttribute("href", "/privacy");
     await link.click();
     await expect(page).toHaveURL(/\/privacy$/);

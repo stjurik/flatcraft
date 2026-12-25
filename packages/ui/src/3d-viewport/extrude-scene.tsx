@@ -97,7 +97,7 @@ function ExtrudedMesh({ commands, depthMm, curveSegments }: ExtrudedMeshProps) {
 
   return (
     <mesh geometry={geometry} position={[cx, cy, cz]}>
-      <meshStandardMaterial color="#94a3b8" metalness={0.5} roughness={0.45} />
+      <meshStandardMaterial color="#94a3b8" metalness={0.15} roughness={0.55} />
     </mesh>
   );
 }

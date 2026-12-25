@@ -9,10 +9,10 @@ import { TemplateCard } from "./template-card";
 
 const IS_DEV = process.env.NEXT_PUBLIC_ENV === "dev";
 
-export type TabValue = "products" | "parts";
+export type TabValue = "all" | "products" | "parts";
 
 export function parseTab(raw: string | undefined): TabValue {
-  return raw === "parts" ? "parts" : "products";
+  return raw === "parts" || raw === "products" ? raw : "all";
 }
 
 interface CatalogContentProps {
@@ -23,8 +23,8 @@ interface CatalogContentProps {
 /**
  * `/templates` каталог (ADR-037 §2) — спільний server-компонент для uk/en
  * дзеркал. Server-side parallel fetch — обидва listing'и завжди
- * загружаються, навіть якщо активний tab показує тільки один. Це дає
- * миттєвий tab-switch (shallow routing на клієнті без round-trip).
+ * завантажуються: лічильники у перемикачі потрібні на кожному вигляді.
+ * За замовчуванням показуємо все — деталі не ховаються за другою вкладкою.
  */
 export async function CatalogContent({ tab, locale = DEFAULT_LOCALE }: CatalogContentProps) {
   const dict = dictionaries[locale].catalog;
@@ -55,8 +55,7 @@ export async function CatalogContent({ tab, locale = DEFAULT_LOCALE }: CatalogCo
     <>
       {/* Mini-hero */}
       <section className="bg-bg border-border border-b">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-10 md:px-6 md:py-14">
-          <p className="text-fg-subtle text-xs uppercase tracking-wide">{dict.eyebrow}</p>
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-8 md:px-6 md:py-10">
           <h1
             data-testid="templates-page-title"
             className="font-display text-fg xs:text-4xl text-3xl font-semibold md:text-5xl"
@@ -74,23 +73,32 @@ export async function CatalogContent({ tab, locale = DEFAULT_LOCALE }: CatalogCo
 
       {/* Grid */}
       <section className="bg-surface-sunken flex-1">
-        <div className="mx-auto max-w-6xl px-4 py-10 md:px-6 md:py-14">
-          {tab === "products" ? (
-            <ProductsGrid
-              products={products}
-              error={productsError}
-              baseTemplateNameBySlug={baseTemplateNameBySlug}
-              locale={locale}
-              dict={dict}
-            />
-          ) : (
-            <TemplatesGrid
-              templates={templates}
-              error={templatesError}
-              locale={locale}
-              dict={dict}
-            />
-          )}
+        <div className="mx-auto flex max-w-6xl flex-col gap-10 px-4 py-8 md:px-6 md:py-10">
+          {tab !== "parts" ? (
+            <div className="flex flex-col gap-5">
+              <h2 className="font-display text-fg text-2xl font-semibold">
+                {dict.productsHeading}
+              </h2>
+              <ProductsGrid
+                products={products}
+                error={productsError}
+                baseTemplateNameBySlug={baseTemplateNameBySlug}
+                locale={locale}
+                dict={dict}
+              />
+            </div>
+          ) : null}
+          {tab !== "products" ? (
+            <div className="flex flex-col gap-5">
+              <h2 className="font-display text-fg text-2xl font-semibold">{dict.partsHeading}</h2>
+              <TemplatesGrid
+                templates={templates}
+                error={templatesError}
+                locale={locale}
+                dict={dict}
+              />
+            </div>
+          ) : null}
         </div>
       </section>
     </>

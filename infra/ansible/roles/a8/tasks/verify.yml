@@ -1093,10 +1093,18 @@
     - orch-queue.sh
     - orch-outbox-read.py
     - check-agy-scope.sh
+    - check-leak.sh
     - orch-gh.sh
     - orch-labels.tsv
     - gh-app-token.sh
     - orch-step-gh.sh
+    - orch-agy-jail.sh
+    - orch-egress.py
+    - orchestrator-step.sh
+    - review-class.sh
+    - journal-rules.sh
+    - agy-stats-summary.sh
+    - agy-opus-budget.sh
   register: a8_v_lx
 
 - name: V29b — checksums of the same scripts in the repository
@@ -1240,6 +1248,59 @@
   become: true
   become_user: "{{ a8_orch_user }}"
 
+- name: V29f8 — as orchestrator — check-leak.sh from libexec with the known address file
+  # 0 — файл відомої адреси є, читається від orchestrator і не порожній (інакше код 3).
+  # Перевіряємо список міток: адрес у ньому немає. Вивід вмісту файла не показує.
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - LEAK_ORIGIN_FILE=/etc/a8/orch-leak/origin-host
+      - /usr/local/libexec/a8-orch/check-leak.sh
+      - /usr/local/libexec/a8-orch/orch-labels.tsv
+    chdir: /
+  register: a8_v_leak
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29f8b — as orchestrator — check-leak.sh blocks the known address and a missing address file
+  # Негативний бік V29f8: сам файл адреси мусить дати «БЛОК» (1), а без нього — 3, не «чисто».
+  # no_log: у виводі першої проби може бути адреса сервера; assert нижче бере лише коди.
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - "LEAK_ORIGIN_FILE={{ item.0 }}"
+      - /usr/local/libexec/a8-orch/check-leak.sh
+      - "{{ item.1 }}"
+    chdir: /
+  loop:
+    - [/etc/a8/orch-leak/origin-host, /etc/a8/orch-leak/origin-host]
+    - [/etc/a8/orch-leak/v29-missing, /usr/local/libexec/a8-orch/orch-labels.tsv]
+  register: a8_v_leak_neg
+  changed_when: false
+  failed_when: false
+  no_log: true
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V29f8c — stat the directory of the known address
+  ansible.builtin.stat:
+    path: /etc/a8/orch-leak
+    follow: false
+  register: a8_v_leak_dir
+
+- name: V29f9 — stat the known address file
+  ansible.builtin.stat:
+    path: /etc/a8/orch-leak/origin-host
+    follow: false
+    get_checksum: false
+  register: a8_v_leak_file
+
 - name: V29f7 — as orchestrator — the queue door in the play's dirty environment refuses
   # Навмисно БЕЗ `env -u`: play дає `PYTHONNOUSERSITE=1`, і двері на встановленій копії
   # мусять відмовити до ssh (ADR-044 п.5, умова 2). Без цієї проби перевірку середовища
@@ -1275,6 +1336,16 @@
       - a8_v_step_door.rc == 126
       - "'ВІДХИЛЕНО' in a8_v_step_door.stderr"
       - "'середовище з' not in a8_v_step_door.stderr"
+      - a8_v_leak.rc == 0
+      - a8_v_leak_neg.results | map(attribute='rc') | list == [1, 3]
+      - a8_v_leak_dir.stat.isdir | default(false)
+      - a8_v_leak_dir.stat.pw_name == 'root'
+      - a8_v_leak_dir.stat.gr_name == a8_orch_user
+      - a8_v_leak_dir.stat.mode == '0750'
+      - a8_v_leak_file.stat.isreg | default(false)
+      - a8_v_leak_file.stat.pw_name == 'root'
+      - a8_v_leak_file.stat.gr_name == a8_orch_user
+      - a8_v_leak_file.stat.mode == '0640'
       - a8_v_dirty_door.rc == 126
       - "'середовище з' in a8_v_dirty_door.stderr"
     fail_msg: >-
@@ -1283,8 +1354,112 @@
       читач ../outbox/… rc={{ a8_v_reader.results[1].rc }} (мусить бути 1, без повтору аргументу);
       orch-gh.sh без дієслова rc={{ a8_v_gh_door.rc }} {{ a8_v_gh_door.stderr | default('') }};
       orch-step-gh.sh без дієслова rc={{ a8_v_step_door.rc }} (мусить бути 126, не відмова середовища) {{ a8_v_step_door.stderr | default('') }};
-      orch-queue.sh у брудному середовищі play rc={{ a8_v_dirty_door.rc }} (мусить бути 126 «середовище з») {{ a8_v_dirty_door.stderr | default('') }}
+      orch-queue.sh у брудному середовищі play rc={{ a8_v_dirty_door.rc }} (мусить бути 126 «середовище з») {{ a8_v_dirty_door.stderr | default('') }};
+      check-leak.sh на самій адресі й без файла адреси: rc={{ a8_v_leak_neg.results | map(attribute='rc') | list }} (мусить бути [1, 3]);
+      /etc/a8/orch-leak: {{ a8_v_leak_dir.stat.pw_name | default('—') }}:{{ a8_v_leak_dir.stat.gr_name | default('—') }}
+      {{ a8_v_leak_dir.stat.mode | default('—') }} (мусить бути root:{{ a8_orch_user }} 0750);
+      check-leak.sh від orchestrator rc={{ a8_v_leak.rc }} (3 — немає чи не читається /etc/a8/orch-leak/origin-host, root:{{ a8_orch_user }} 0640)
     success_msg: "двері orch-queue.sh status, читач outbox і відмова orch-gh.sh від orchestrator — працюють; брудне середовище play двері відхиляють"
+    quiet: true
+
+# ─── V30. Крок оркестратора: встановлено, проходить насухо, таймер за змінною (S3c) ─
+- name: V30a — as orchestrator — dry run of the step from libexec
+  # Усе локальне: STOP, lock, клон на origin/main, налаштування. Моделі й запису немає.
+  ansible.builtin.command:
+    argv:
+      [
+        /usr/bin/env,
+        -u,
+        PYTHONNOUSERSITE,
+        /usr/local/libexec/a8-orch/orchestrator-step.sh,
+        --dry-run,
+      ]
+    chdir: /
+  register: a8_v_step
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V30b — read the step timer state
+  ansible.builtin.command:
+    argv: [systemctl, "{{ item }}", orchestrator-step.timer]
+  loop: [is-enabled, is-active]
+  register: a8_v_step_timer
+  changed_when: false
+  failed_when: false
+
+- name: V30c — checksum of the agy permission template
+  ansible.builtin.stat:
+    path: /usr/local/libexec/a8-orch/orchestrator-permissions.json
+    checksum_algorithm: sha256
+    follow: false
+  register: a8_v_step_tpl
+
+- name: V30c2 — checksum of the same template in the repository
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/../../tools/agy/orchestrator-permissions.json"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: a8_v_step_tpl_repo
+
+- name: V30d — the step runs dry and the timer matches a8_orch_timer_enabled
+  # «зайнято» і «STOP» — чинні стани живої машини. Увімкнений таймер з «пропущено»
+  # (немає ключа App чи логіну agy) — кожен крок падав би.
+  ansible.builtin.assert:
+    that:
+      - a8_v_step.rc == 0
+      # У лапках: без них «: » усередині робить з умови словник, а він завжди «істина».
+      - "a8_v_step.stdout is search('(?m)^orch-step: (dry-run: OK|зайнято|STOP|пауза квоти|пропуск)')"
+      - not (a8_orch_timer_enabled | bool) or 'пропущено' not in a8_v_step.stdout
+      # Точні слова: `not-found`, `masked` чи таймер, запущений рукою, — не «вимкнено».
+      - a8_v_step_timer.results | map(attribute='stdout') | list == (['enabled', 'active'] if (a8_orch_timer_enabled | bool) else ['disabled', 'inactive'])
+      - a8_v_step_tpl.stat.isreg | default(false)
+      - a8_v_step_tpl.stat.pw_name == 'root'
+      - a8_v_step_tpl.stat.gr_name == 'root'
+      - a8_v_step_tpl.stat.mode == '0644'
+      - a8_v_step_tpl.stat.checksum == a8_v_step_tpl_repo.stat.checksum
+    fail_msg: >-
+      крок --dry-run rc={{ a8_v_step.rc }}: {{ a8_v_step.stdout | default('') }} {{ a8_v_step.stderr | default('') }};
+      таймер {{ a8_v_step_timer.results | map(attribute='stdout') | list }}, a8_orch_timer_enabled={{ a8_orch_timer_enabled }};
+      шаблон дозволів {{ a8_v_step_tpl.stat.pw_name | default('немає') }} {{ a8_v_step_tpl.stat.mode | default('') }}
+    success_msg: >-
+      крок оркестратора: {{ a8_v_step.stdout_lines | last | default('') }};
+      таймер {{ a8_v_step_timer.results | map(attribute='stdout') | join(', ') }}
+    quiet: true
+
+# Ізоляцію agy доводить лише справжній bwrap на цій машині: у CI він не стартує. Тест — з
+# клону оркестратора (main), заглушка замість agy; моделі, логіну й ключів він не торкається.
+- name: V30e — as orchestrator — the agy isolation test with the real bwrap
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/env
+      - -u
+      - PYTHONNOUSERSITE
+      - JAIL_REQUIRE_BWRAP=1
+      # Та сама версія скрипта, що перевіряється: так тест іде без мутантів (вони — в CI).
+      - JAIL_UNDER_TEST=/usr/local/libexec/a8-orch/orch-agy-jail.sh
+      - EGRESS_UNDER_TEST=/usr/local/libexec/a8-orch/orch-egress.py
+      - bash
+      - "{{ a8_orch_home }}/hart/tools/scripts/orch-agy-jail.test.sh"
+    chdir: /
+  register: a8_v_jail
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_orch_user }}"
+
+- name: V30f — agy is isolated on this machine
+  ansible.builtin.assert:
+    that:
+      - a8_v_jail.rc == 0
+      - "'ПРОПУЩЕНО' not in a8_v_jail.stdout"
+      - "'секретів усередині не існує' in a8_v_jail.stdout"
+    fail_msg: >-
+      ізоляцію agy не доведено, rc={{ a8_v_jail.rc }}:
+      {{ a8_v_jail.stdout_lines | default([]) | select('search', '^(✗|ПРОПУЩЕНО)') | list }} {{ a8_v_jail.stderr | default('') }}
+    success_msg: "agy ізольовано: ні секретів, ні мережі хоста, назовні — лише сервери Google"
     quiet: true
 
 # ─── V15. Образ агента: claude і uv справді є в контейнері ─────────────────
@@ -1633,6 +1808,8 @@
       # і без нього, а з простроченим просить «sign in» (V26g 2026-12-20, вимір
       # 2026-12-21, README «Смуга виконавця», п.4). Без цієї перевірки V26
       # залежала б від того, коли agy востаннє запускали на хості.
+      # lh3.googleusercontent.com — так само окремо: `agy models` його не потребує, а
+      # виклик моделі без нього виходить з кодом 1 (пілот #248, 2026-12-23).
       # Worktree — порожня тека, а не головний клон: задачу зі своїм $HOME на
       # головному клоні обгортка відмовляє (він змонтувався б на запис). Головний
       # клон тут — лише для читання, його node_modules/.bin поза PATH, і .git
@@ -1653,6 +1830,7 @@
             touch {{ a8_repo_dir }}/.git/a8-verify-ro 2>/dev/null && { rm -f {{ a8_repo_dir }}/.git/a8-verify-ro; echo GIT_WRITABLE; } || echo GIT_READONLY;
             git -C {{ a8_repo_dir }} rev-parse -q --verify HEAD >/dev/null && echo GIT_READABLE || echo GIT_UNREADABLE;
             curl -s -o /dev/null -m 8 https://oauth2.googleapis.com/ && echo AGY_OAUTH_REACHABLE || echo AGY_OAUTH_BLOCKED;
+            curl -s -o /dev/null -m 8 https://lh3.googleusercontent.com/ && echo AGY_LH3_REACHABLE || echo AGY_LH3_BLOCKED;
             /usr/local/bin/agy models && echo AGY_OK
       environment:
         A8_EXECUTOR: gemini
@@ -1723,6 +1901,7 @@
       - "'GIT_READONLY' in a8_v_gemini_side.stdout"
       - "'GIT_READABLE' in a8_v_gemini_side.stdout"
       - "'AGY_OAUTH_REACHABLE' in a8_v_gemini_side.stdout"
+      - "'AGY_LH3_REACHABLE' in a8_v_gemini_side.stdout"
       - "'AGY_OK' in a8_v_gemini_side.stdout"
       - a8_v_gemini_refuse.rc == 2
       - "'CLAUDE_CODE_OAUTH_TOKEN' in a8_v_gemini_refuse.stderr"
@@ -1737,6 +1916,7 @@
       stderr agy: {{ (a8_v_gemini_side.stderr_lines | default([]))[-6:] | join(' | ') }}
       (agy не знайдено чи бракує бібліотеки — agy не самодостатній, його теку — в a8_agy_extra_ro_paths;
       просить логін при AGY_OAUTH_BLOCKED — egress не пускає до oauth2.googleapis.com і agy не оновить токен;
+      AGY_LH3_BLOCKED — egress не пускає до lh3.googleusercontent.com, і виклик моделі впаде до початку роботи;
       просить логін при AGY_OAUTH_REACHABLE — мабуть, недійсний сам логін agent: перевірити `sudo -u agent -H agy models` на хості);
       відмова з токеном Claude: rc={{ a8_v_gemini_refuse.rc }} (очікував 2) {{ a8_v_gemini_refuse.stderr | default('') }};
       SHARED_HOME_VISIBLE у виводі agy — контейнер agy бачить спільний container-home (A8_HOME_SRC не діє);

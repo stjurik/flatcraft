@@ -8,7 +8,7 @@ import { dictionaries } from "../i18n/dictionaries";
 import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import { track } from "../lib/analytics";
 
-type TabValue = "products" | "parts";
+type TabValue = "all" | "products" | "parts";
 
 interface CatalogToggleProps {
   readonly value: TabValue;
@@ -20,14 +20,14 @@ interface CatalogToggleProps {
 }
 
 /**
- * Client toggle для `/templates?tab=products|parts` (Phase 3.0 PR 3).
+ * Client toggle для `/templates?tab=products|parts`.
  *
  * Чому окремий client-component, а не inline у page.tsx: page.tsx — server
  * component (server-side fetch), потрібен useRouter/useSearchParams хук для
  * navigation. Server-side обчислюється `value` (з searchParams), а нaс
  * хвилює лише transition при кліку.
  *
- * `?tab=products` — default (не зберігається у URL), `?tab=parts` — explicit.
+ * «Усе» — default (не зберігається у URL), `products`/`parts` — explicit.
  * Це робить початковий URL `/templates` чистим. `locale` (ADR-037 §2)
  * будує URL на `/en/templates` замість `/templates`.
  */
@@ -49,6 +49,11 @@ export function CatalogToggle({ value, counts, locale = DEFAULT_LOCALE }: Catalo
 
   const options: ReadonlyArray<SegmentedControlOption<TabValue>> = [
     {
+      value: "all",
+      label: dict.toggleAllLabel(counts.products + counts.parts),
+      ariaLabel: dict.toggleAllAria(counts.products + counts.parts),
+    },
+    {
       value: "products",
       label: dict.toggleProductsLabel(counts.products),
       ariaLabel: dict.toggleProductsAria(counts.products),
@@ -62,7 +67,7 @@ export function CatalogToggle({ value, counts, locale = DEFAULT_LOCALE }: Catalo
 
   const handleChange = (next: TabValue) => {
     const params = new URLSearchParams(searchParams?.toString() ?? "");
-    if (next === "products") {
+    if (next === "all") {
       // Default — прибираємо з URL для чистоти.
       params.delete("tab");
     } else {
@@ -82,7 +87,7 @@ export function CatalogToggle({ value, counts, locale = DEFAULT_LOCALE }: Catalo
       options={options}
       ariaLabel={dict.toggleAria}
       testId="catalog-toggle"
-      className="mt-4"
+      className="mt-4 self-start"
     />
   );
 }
