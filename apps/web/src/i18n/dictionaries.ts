@@ -19,6 +19,12 @@ export interface Dictionary {
     readonly siteDescription: string;
     readonly ogLocale: string;
     readonly homeAriaLabel: string;
+    readonly nav: {
+      readonly aria: string;
+      readonly catalog: string;
+      readonly about: string;
+      readonly discord: string;
+    };
     readonly footerTagline: string;
     readonly footerDonate: string;
     readonly cookieNote: string;
@@ -47,6 +53,7 @@ export interface Dictionary {
     readonly heroSub: string;
     readonly heroCta: string;
     readonly heroAnchorHow: string;
+    readonly heroDemoBadge: string;
     readonly heroDemoAria: string;
     readonly heroReducedCaption: string;
     readonly howTitle: string;
@@ -90,6 +97,10 @@ export interface Dictionary {
     readonly title: string;
     readonly subtitle: string;
     readonly toggleAria: string;
+    readonly toggleAllLabel: (count: number) => string;
+    readonly toggleAllAria: (count: number) => string;
+    readonly productsHeading: string;
+    readonly partsHeading: string;
     readonly toggleProductsLabel: (count: number) => string;
     readonly toggleProductsAria: (count: number) => string;
     readonly togglePartsLabel: (count: number) => string;
@@ -114,7 +125,6 @@ export interface Dictionary {
     readonly configureAria: (name: string) => string;
     readonly basedOnLabel: string;
     readonly cta: string;
-    readonly placeholderSoon: string;
   };
   readonly templateDetail: {
     readonly back: string;
@@ -152,21 +162,27 @@ const uk: Dictionary = {
       "10 експортів/міс безкоштовно. Соціальний проєкт на підтримку ЗСУ.",
     ogLocale: "uk_UA",
     homeAriaLabel: "Перейти на головну",
+    nav: {
+      aria: "Головне меню",
+      catalog: "Каталог",
+      about: "Про проєкт",
+      discord: "Discord ↗",
+    },
     footerTagline:
-      "Соціальна платформа для виробів з листового металу. Без CAD-навичок — DXF, PDF, STEP безкоштовно.",
+      "Соціальна платформа для виробів з листового металу. Без CAD-навичок — DXF і PDF безкоштовно.",
     footerDonate: "Підтримати ЗСУ",
     cookieNote: "Без трекінг-cookies (аналітика Umami self-hosted, cookie-less).",
     siteLinks: {
       sitemapAria: "Карта сайту",
       productTitle: "Продукт",
-      templates: "Шаблони",
+      templates: "Каталог",
       about: "Про проєкт",
       unlock: "Розблокувати",
       communityTitle: "Спільнота",
       discord: "Discord ↗",
       legalTitle: "Юридичне",
-      privacy: "Privacy",
-      terms: "Terms",
+      privacy: "Приватність",
+      terms: "Умови користування",
       cookies: "Cookies",
     },
     localeSwitcher: {
@@ -179,26 +195,27 @@ const uk: Dictionary = {
   home: {
     heroHeadline: "Креслення листового металу за 60 секунд. Без CAD-навичок.",
     heroSub:
-      "Оберіть шаблон, налаштуйте розміри, скачайте DXF + PDF. Безкоштовно до 10 експортів на місяць.",
-    heroCta: "Переглянути шаблони →",
+      "Оберіть модель, вкажіть розміри, скачайте DXF + PDF. Безкоштовно до 10 експортів на місяць.",
+    heroCta: "Відкрити каталог →",
     heroAnchorHow: "Як це працює ↓",
+    heroDemoBadge: "Живе демо",
     heroDemoAria: "Демо: автоматична зміна параметрів L-кронштейна",
     heroReducedCaption:
-      "Параметри інтерактивні у редакторі — а тут показуємо статичний бракет (ваш браузер просить менше анімації).",
+      "Параметри інтерактивні у редакторі — а тут показуємо нерухомий кронштейн (ваш браузер просить менше анімації).",
     howTitle: "Як це працює",
     howSub: "Від ідеї до креслення — 60 секунд.",
     steps: [
       {
-        title: "Оберіть шаблон",
-        desc: "5 готових виробів: L- і Z-кронштейни, кутник, настінна полиця, перфо-панель. Кожен — з валідним bend-allowance і шарами під лазер.",
+        title: "Оберіть модель",
+        desc: "Кронштейни, кутники, полиці, перфо-панелі. Розгортка кожної моделі враховує подовження металу на гибах.",
       },
       {
         title: "Налаштуйте розміри",
-        desc: "Повзунки і поля з обмеженнями вашої виробничої машини. Зміна параметра — миттєвий 3D-прев'ю; помилка валідації — підсвічене червоним поле.",
+        desc: "Ви вводите числа, 3D-модель одразу змінюється. Якщо розмір неможливо виготовити на верстаті, поле стане червоним і підкаже межу.",
       },
       {
         title: "Скачайте креслення",
-        desc: "DXF з 5 шарами для лазерної різки + PDF з розгорткою, таблицею гибів і BOM. STEP — за запитом.",
+        desc: "DXF для лазерного різання з контуром і лініями гибу та PDF з розгорткою, таблицею гибів і специфікацією.",
       },
     ],
     trustExports: "10 експортів/міс безкоштовно",
@@ -214,7 +231,7 @@ const uk: Dictionary = {
     heroSubtitle: "BETA-проєкт для DIY-спільноти, малого бізнесу і архітекторів.",
     whatTitle: "Що це таке",
     whatP1:
-      "hart — це веб-конструктор типових виробів з листового металу: кронштейнів, полиць, кутників, перфорованих панелей. Ви задаєте розміри повзунками й полями, бачите 3D-прев'ю у реальному часі — і одразу отримуєте готові креслення.",
+      "hart — це веб-конструктор типових виробів з листового металу: кронштейнів, полиць, кутників, перфорованих панелей. Ви вводите розміри, бачите 3D-прев'ю у реальному часі — і одразу отримуєте готові креслення.",
     whatP2:
       "CAD-навички не потрібні. Усю «важку» геометрію — розгортку з урахуванням k-фактора, перевірку радіусів гибки під вашу товщину й матеріал — платформа рахує сама.",
     whatP3:
@@ -222,8 +239,8 @@ const uk: Dictionary = {
     freeTitle: "Безкоштовно. Чому?",
     freeCards: [
       {
-        title: "BETA — без обмежень",
-        body: "На час BETA-релізу все безкоштовно. Реєстрація не потрібна — відкрив, налаштував, скачав.",
+        title: "Без оплати й реєстрації",
+        body: "До 10 експортів на місяць безкоштовно. Відкрили, налаштували, скачали.",
       },
       {
         title: "Неприбутковий проєкт",
@@ -258,8 +275,12 @@ const uk: Dictionary = {
     eyebrow: "Каталог",
     title: "Каталог",
     subtitle:
-      "Готові вироби з мінімальною конфігурацією або параметричні шаблони для повної свободи — у будь-якому випадку отримаєте DXF + PDF.",
+      "Вироби вже налаштовані, лишається вказати габарити. У деталях можна змінити кожен розмір. В обох випадках отримаєте DXF + PDF.",
     toggleAria: "Вид каталогу",
+    toggleAllLabel: (count: number) => `Усе · ${count}`,
+    toggleAllAria: (count: number) => `Увесь каталог (${count})`,
+    productsHeading: "Готові вироби",
+    partsHeading: "Деталі з повним налаштуванням",
     toggleProductsLabel: (count: number) => `Вироби · ${count}`,
     toggleProductsAria: (count: number) => `Готові вироби (${count})`,
     togglePartsLabel: (count: number) => `Деталі · ${count}`,
@@ -271,9 +292,9 @@ const uk: Dictionary = {
     errorTitle: "Не вдалося завантажити каталог",
     devHintApi: "dev hint: запустіть",
     emptyProducts: "Поки немає опублікованих виробів.",
-    emptyParts: "Поки немає опублікованих шаблонів.",
-    emptyProductsHint: "Перший продукт додамо у PR 6 — декоративну перфо-панель.",
-    emptyPartsHint: "Зайдіть пізніше — ми постійно додаємо нові шаблони.",
+    emptyParts: "Поки немає опублікованих деталей.",
+    emptyProductsHint: "Подивіться деталі: там можна налаштувати кожен розмір.",
+    emptyPartsHint: "Зайдіть пізніше — ми постійно додаємо нові деталі.",
     devHintSeed: "dev hint: запустіть",
   },
   templateCard: {
@@ -284,18 +305,17 @@ const uk: Dictionary = {
     configureAria: (name: string) => `Налаштувати: ${name}`,
     basedOnLabel: "На основі:",
     cta: "Налаштувати →",
-    placeholderSoon: "рендер скоро",
   },
   templateDetail: {
-    back: "← Усі шаблони",
+    back: "← До каталогу",
     notFoundTitle: "Шаблон не знайдено · hart",
-    unsupported: (slug: string) => `Студія для slug «${slug}» з'явиться у наступних фазах.`,
+    unsupported: (slug: string) => `Модель «${slug}» поки не можна налаштувати на сайті.`,
   },
   productDetail: {
-    back: "← Усі вироби",
+    back: "← До каталогу",
     notFoundTitle: "Виріб не знайдено · hart",
     unsupportedBase: (baseSlug: string) =>
-      `Студія для базового шаблону «${baseSlug}» з'явиться у наступних PR Phase 3.0.`,
+      `Модель «${baseSlug}» поки не можна налаштувати на сайті.`,
   },
   exportFlow: {
     exportFailed: "Експорт не вдався",
@@ -323,13 +343,19 @@ const en: Dictionary = {
       "10 free exports/month. A social project supporting Ukraine's defense.",
     ogLocale: "en_US",
     homeAriaLabel: "Go to homepage",
-    footerTagline: "A social platform for sheet-metal parts. No CAD skills — DXF, PDF, STEP, free.",
+    nav: {
+      aria: "Main menu",
+      catalog: "Catalog",
+      about: "About",
+      discord: "Discord ↗",
+    },
+    footerTagline: "A social platform for sheet-metal parts. No CAD skills — free DXF and PDF.",
     footerDonate: "Support Ukraine",
     cookieNote: "No tracking cookies (analytics via self-hosted, cookie-less Umami).",
     siteLinks: {
       sitemapAria: "Sitemap",
       productTitle: "Product",
-      templates: "Templates",
+      templates: "Catalog",
       about: "About",
       unlock: "Unlock",
       communityTitle: "Community",
@@ -350,8 +376,9 @@ const en: Dictionary = {
     heroHeadline: "Sheet-metal drawings in 60 seconds. No CAD skills needed.",
     heroSub:
       "Pick a template, set your dimensions, download DXF + PDF. Free for up to 10 exports a month.",
-    heroCta: "Browse templates →",
+    heroCta: "Open the catalog →",
     heroAnchorHow: "How it works ↓",
+    heroDemoBadge: "Live demo",
     heroDemoAria: "Demo: auto-cycling parameters of an L-bracket",
     heroReducedCaption:
       "Parameters are interactive in the editor — here we show a static bracket (your browser asked for less motion).",
@@ -360,15 +387,15 @@ const en: Dictionary = {
     steps: [
       {
         title: "Pick a template",
-        desc: "5 ready-made parts: L- and Z-brackets, corner angle, wall shelf, perforated panel. Each ships with valid bend-allowance and laser-cut layers.",
+        desc: "Brackets, corner angles, shelves, perforated panels. Every flat pattern accounts for how the metal stretches at the bends.",
       },
       {
         title: "Set your dimensions",
-        desc: "Sliders and fields constrained to your production machine. Change a parameter — instant 3D preview; a validation error highlights the field in red.",
+        desc: "Type the numbers and the 3D model updates right away. If a size can't be made on the machine, the field turns red and shows the limit.",
       },
       {
         title: "Download the drawing",
-        desc: "DXF with 5 laser-cutting layers + PDF with the unfold, bend table, and BOM. STEP on request.",
+        desc: "A DXF for laser cutting with the outline and bend lines, plus a PDF with the flat pattern, bend table, and parts list.",
       },
     ],
     trustExports: "10 free exports/month",
@@ -384,7 +411,7 @@ const en: Dictionary = {
     heroSubtitle: "A BETA project for the DIY community, small businesses, and architects.",
     whatTitle: "What this is",
     whatP1:
-      "hart is a web-based configurator for common sheet-metal parts: brackets, shelves, corner angles, perforated panels. You set the dimensions with sliders and fields, see a live 3D preview — and get finished drawings right away.",
+      "hart is a web-based configurator for common sheet-metal parts: brackets, shelves, corner angles, perforated panels. You type in the dimensions, see a live 3D preview — and get finished drawings right away.",
     whatP2:
       "No CAD skills required. The platform handles all the tricky geometry itself — unfolding with k-factor, checking bend radii against your thickness and material.",
     whatP3:
@@ -392,8 +419,8 @@ const en: Dictionary = {
     freeTitle: "Free. Why?",
     freeCards: [
       {
-        title: "BETA — no limits",
-        body: "Everything is free during the BETA release. No sign-up needed — open it, configure it, download it.",
+        title: "No payment, no sign-up",
+        body: "Up to 10 free exports a month. Open it, configure it, download it.",
       },
       {
         title: "Non-profit project",
@@ -428,8 +455,12 @@ const en: Dictionary = {
     eyebrow: "Catalog",
     title: "Catalog",
     subtitle:
-      "Ready-made parts with minimal configuration, or fully parametric templates for complete freedom — either way you get DXF + PDF.",
+      "Ready-made parts only need your overall size. Templates let you change every dimension. Either way you get DXF + PDF.",
     toggleAria: "Catalog view",
+    toggleAllLabel: (count: number) => `All · ${count}`,
+    toggleAllAria: (count: number) => `Whole catalog (${count})`,
+    productsHeading: "Ready-made parts",
+    partsHeading: "Fully adjustable templates",
     toggleProductsLabel: (count: number) => `Parts · ${count}`,
     toggleProductsAria: (count: number) => `Ready-made parts (${count})`,
     togglePartsLabel: (count: number) => `Templates · ${count}`,
@@ -442,7 +473,7 @@ const en: Dictionary = {
     devHintApi: "dev hint: run",
     emptyProducts: "No published parts yet.",
     emptyParts: "No published templates yet.",
-    emptyProductsHint: "We'll add the first part in PR 6 — a decorative perforated panel.",
+    emptyProductsHint: "Try the templates: every dimension there is adjustable.",
     emptyPartsHint: "Check back later — we're steadily adding new templates.",
     devHintSeed: "dev hint: run",
   },
@@ -454,18 +485,16 @@ const en: Dictionary = {
     configureAria: (name: string) => `Configure: ${name}`,
     basedOnLabel: "Based on:",
     cta: "Configure →",
-    placeholderSoon: "preview coming soon",
   },
   templateDetail: {
-    back: "← All templates",
+    back: "← Back to catalog",
     notFoundTitle: "Template not found · hart",
-    unsupported: (slug: string) => `The studio for slug "${slug}" is coming in a future phase.`,
+    unsupported: (slug: string) => `"${slug}" can't be configured on the site yet.`,
   },
   productDetail: {
-    back: "← All parts",
+    back: "← Back to catalog",
     notFoundTitle: "Part not found · hart",
-    unsupportedBase: (baseSlug: string) =>
-      `The studio for the "${baseSlug}" base template is coming in a future Phase 3.0 PR.`,
+    unsupportedBase: (baseSlug: string) => `"${baseSlug}" can't be configured on the site yet.`,
   },
   exportFlow: {
     exportFailed: "Export failed",

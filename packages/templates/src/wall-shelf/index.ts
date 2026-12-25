@@ -50,8 +50,10 @@ const profileValidator: ProfileValidator<WallShelfParameters> = (params, thickne
 function shelfSummary(p: WallShelfParameters): string {
   const totalHoles = p.mount_hole_rows * p.mount_hole_cols;
   const lipNote =
-    p.front_lip_mm === 0 ? "1 гиб (без front lip)" : `2 гиби (front lip ${p.front_lip_mm} мм)`;
-  return `${lipNote} · ${totalHoles} mounting holes Ø${p.mount_hole_diameter_mm} мм на back.`;
+    p.front_lip_mm === 0
+      ? "1 гиб (без передньої губки)"
+      : `2 гиби (передня губка ${p.front_lip_mm} мм)`;
+  return `${lipNote} · ${totalHoles} монтажних отворів Ø${p.mount_hole_diameter_mm} мм на задній стінці.`;
 }
 
 // Hotfix 2.10.e: bends — частина моделі (дефолт [down, down]), генерик-редактор

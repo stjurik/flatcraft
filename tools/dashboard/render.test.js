@@ -326,3 +326,92 @@ test("trend-віджет: 12 тижнів (парна кількість) — п
   );
   assert.ok(!/\bwk-minor\b/.test(cls[11]), "останній тиждень без позначки: " + JSON.stringify(cls));
 });
+
+// ─── Вкладки (#431) ──────────────────────────────────────────────────────────
+
+const TAB_DEFS = [
+  { key: "a", title: "А", tab: "state" },
+  { key: "b", title: "Б", tab: "tasks" },
+  { key: "c", title: "В", tab: "tasks", ord: 4 },
+];
+
+// Панель — від свого тега до наступної панелі.
+function panelOf(html, key) {
+  const from = html.indexOf('id="panel-' + key + '"');
+  assert.ok(from >= 0, "немає панелі " + key);
+  const next = html.indexOf('role="tabpanel"', from);
+  return html.slice(from, next < 0 ? html.length : next);
+}
+
+function tabOf(html, key) {
+  const m = new RegExp('<a role="tab" id="tab-' + key + '".*?</a>').exec(html);
+  assert.ok(m, "немає вкладки " + key);
+  return m[0];
+}
+
+function tabsFor(sections, opts) {
+  return DashRender.renderTabs(TAB_DEFS, { sections }, NOW, opts);
+}
+
+test("tabFromHash: відомий ключ — вкладка, решта — «Стан»", () => {
+  assert.equal(DashRender.tabFromHash("#resources"), "resources");
+  for (const h of ["", "#", "#xx", "#toString", undefined]) {
+    assert.equal(DashRender.tabFromHash(h), "state");
+  }
+});
+
+test("renderTabs: відкрита одна панель, розділи — у своїх вкладках", () => {
+  const html = tabsFor([envelope({ section: "a" })], { active: "tasks" });
+  assert.equal((html.match(/ hidden>/g) || []).length, 3, html);
+  assert.ok(!/^[^>]* hidden/.test(panelOf(html, "tasks")), html);
+  assert.ok(tabOf(html, "tasks").includes('aria-selected="true"'));
+  assert.ok(tabOf(html, "state").includes('aria-selected="false"'));
+  assert.ok(panelOf(html, "state").includes('id="sec-a"'));
+  assert.equal(html.split('id="sec-a"').length, 2, "відомий розділ показано не один раз");
+  assert.ok(panelOf(html, "tasks").includes('id="sec-b"'));
+  assert.ok(panelOf(html, "tasks").includes('<span class="ord">4</span>'));
+  assert.ok(panelOf(html, "help").includes("не підключено"));
+});
+
+test("renderTabs: розділ, якого сторінка не знає, — у «Стан» і лише раз", () => {
+  const html = tabsFor([envelope({ section: "новий", title: "<b>Новий</b>" })]);
+  assert.ok(panelOf(html, "state").includes('id="sec-новий"'));
+  assert.equal(html.split('id="sec-новий"').length, 2);
+  assert.ok(!html.includes("<b>Новий"));
+});
+
+test("renderTabs: позначка вкладки — найгірший стан, а не перший чи останній", () => {
+  const b = (over) => envelope({ section: "b", ...over });
+  const c = (over) => envelope({ section: "c", ...over });
+  const mark = (...sections) => /st-(\w+)/.exec(tabOf(tabsFor(sections), "tasks"))[1];
+  assert.equal(mark(b(), c()), "good");
+  assert.equal(mark(b({ status: "error" }), c({ status: "stale" })), "crit");
+  assert.equal(mark(b({ status: "stale" }), c({ status: "error" })), "crit");
+  assert.equal(mark(b({ status: "not_measured" }), c({ status: "stale" })), "warn");
+  assert.equal(mark(b(), c({ status: "not_measured" })), "none");
+  assert.equal(mark(b()), "none");
+  assert.equal(mark(b(), c({ collected_at: "2026-09-30T10:00:00Z" })), "warn");
+});
+
+test("renderTabs: порожня вкладка й сторінка без знімка — жодного зеленого", () => {
+  assert.ok(tabOf(tabsFor([]), "help").includes("st-none"));
+  const html = DashRender.renderTabs(TAB_DEFS, null, NOW);
+  assert.ok(!html.includes("st-good"), html);
+  assert.ok(html.includes('id="sec-c"'));
+});
+
+test("renderTabs: режим прикладу доходить до розділів", () => {
+  assert.ok(tabsFor([envelope({ section: "a" })], { example: true }).includes("приклад"));
+});
+
+test("renderTabs: невідома active і розділ без tab — «Стан»", () => {
+  const defs = [
+    { key: "a", title: "А" },
+    { key: "b", title: "Б", tab: "xx" },
+  ];
+  const html = DashRender.renderTabs(defs, null, NOW, { active: "xx" });
+  assert.ok(tabOf(html, "state").includes('aria-selected="true"'), html);
+  assert.ok(!/^[^>]* hidden/.test(panelOf(html, "state")), html);
+  assert.ok(panelOf(html, "state").includes('id="sec-a"'), html);
+  assert.ok(panelOf(html, "state").includes('id="sec-b"'), html);
+});

@@ -41,9 +41,9 @@ test.describe("/terms (WP3 legal-мінімум)", () => {
     }
   });
 
-  test("Footer SiteLinks «Terms» веде на /terms (не /soon)", async ({ page }) => {
+  test("Footer SiteLinks «Умови користування» веде на /terms (не /soon)", async ({ page }) => {
     await page.goto("/");
-    const link = page.getByTestId("site-links").getByRole("link", { name: "Terms" });
+    const link = page.getByTestId("site-links").getByRole("link", { name: "Умови користування" });
     await expect(link).toHaveAttribute("href", "/terms");
     await link.click();
     await expect(page).toHaveURL(/\/terms$/);

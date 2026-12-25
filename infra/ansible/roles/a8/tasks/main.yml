@@ -486,10 +486,70 @@
     - orch-queue.sh
     - orch-outbox-read.py
     - check-agy-scope.sh
+    - check-leak.sh
     - orch-gh.sh
     - orch-labels.tsv
     - gh-app-token.sh
     - orch-step-gh.sh
+    - orch-agy-jail.sh
+    - orch-egress.py
+    - orchestrator-step.sh
+    - review-class.sh
+    - journal-rules.sh
+    - agy-stats-summary.sh
+    - agy-opus-budget.sh
+
+- name: Install the agy permission template of the orchestrator
+  # Чотири правила без жодної команди; orch-agy-jail.sh відмовляє на будь-який інший вміст.
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../tools/agy/orchestrator-permissions.json"
+    dest: /usr/local/libexec/a8-orch/orchestrator-permissions.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the step directories of the orchestrator
+  # input — дані кроку (модель читає), state — пам'ять скрипта (модель її не бачить).
+  ansible.builtin.file:
+    path: "{{ a8_orch_home }}/{{ item }}"
+    state: directory
+    owner: "{{ a8_orch_user }}"
+    group: "{{ a8_orch_user }}"
+    mode: "0700"
+    follow: false
+  loop:
+    - input
+    - state
+
+- name: Create the directory of the known address for the orchestrator doors
+  ansible.builtin.file:
+    path: /etc/a8/orch-leak
+    state: directory
+    owner: root
+    group: "{{ a8_orch_user }}"
+    mode: "0750"
+
+- name: Install the known address file for the orchestrator doors
+  # З нею двері orch-gh.sh звіряють кожен коментар у публічний flatcraft (check-leak.sh,
+  # ADR-044 п.5, умова 6). Джерело — поза git, на керівній машині; немає його — роль
+  # зупиняється тут, бо без файла двері відмовляли б у кожній публікації. Вміст — адреса
+  # сервера: no_log і без diff.
+  ansible.builtin.copy:
+    src: "{{ lookup('ansible.builtin.env', 'HOME') }}/.flatcraft/leak/origin-host"
+    dest: /etc/a8/orch-leak/origin-host
+    owner: root
+    group: "{{ a8_orch_user }}"
+    mode: "0640"
+  no_log: true
+  diff: false
+
+- name: Install the orchestrator step settings
+  ansible.builtin.template:
+    src: orchestrator-step.conf.j2
+    dest: /etc/a8/orchestrator-step.conf
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Print the A8 orchestrator profile on the controller
   # Рішення Архітектора 04.12 (hart-inbox #35; ADR-044 п.4, редакція 5 у #338):
@@ -1350,6 +1410,27 @@
     name: a8-tick.timer
     enabled: "{{ a8_tick_timer_enabled | bool }}"
     state: "{{ 'started' if a8_tick_timer_enabled | bool else 'stopped' }}"
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Install the orchestrator step service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - orchestrator-step.service
+    - orchestrator-step.timer
+  notify: Reload systemd
+
+- name: Set orchestrator step timer state from a8_orch_timer_enabled
+  # Як у таймера черги: стан описує змінна в git, а не рука.
+  ansible.builtin.systemd_service:
+    name: orchestrator-step.timer
+    enabled: "{{ a8_orch_timer_enabled | bool }}"
+    state: "{{ 'started' if a8_orch_timer_enabled | bool else 'stopped' }}"
     daemon_reload: true
   when: not ansible_check_mode
 

@@ -48,7 +48,6 @@ export const SEED_PRODUCTS: ReadonlyArray<ProductSeed> = [
     // Phase 3.0 PR 6 (ADR-027 Рішення 6): перший публічний product. Preset
     // над base шаблоном `perforated_panel` (ADR-031, уніфікований). Геометрія +
     // висота ребра редаговані; форма отвору фіксована; material — у студії.
-    // previewImageUrl — null до PR 8 (generate-product-previews.ts).
     slug: "perforated-panel-decorative",
     name: "Декоративна перфо-панель",
     description:
@@ -67,7 +66,7 @@ export const SEED_PRODUCTS: ReadonlyArray<ProductSeed> = [
       "margin_mm",
       "rib_height_mm",
     ],
-    previewImageUrl: null,
+    previewImageUrl: "/template-previews/perforated_panel.png",
     useCases: ["інтер'єр", "офіс", "дім"],
     isPublished: true,
   },
@@ -79,11 +78,11 @@ export const SEED_PRODUCTS: ReadonlyArray<ProductSeed> = [
     slug: "closed-shelf-standard",
     name: "Закрита полиця стандартна",
     description:
-      "Готова до виготовлення настінна полиця з трьома гибами (back + 2 бокові). Налаштуйте ширину, глибину і матеріал — отримайте DXF + PDF для лазерного різання.",
+      "Готова до виготовлення настінна полиця з трьома гибами (задня стінка і дві боковини). Налаштуйте ширину, глибину і матеріал — отримайте DXF + PDF для лазерного різання.",
     baseTemplateSlug: "enclosed_shelf",
     fixedParameters: {},
     userEditableFields: ["width_mm", "depth_mm", "bend_radius_mm"],
-    previewImageUrl: null,
+    previewImageUrl: "/template-previews/enclosed_shelf.png",
     useCases: ["інтер'єр", "офіс", "дім", "ванна"],
     isPublished: true,
   },

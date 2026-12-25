@@ -277,6 +277,123 @@
     );
   }
 
+  // Вкладки пульта (#431). Порядок — той, у якому їх видно на сторінці.
+  var TABS = [
+    { key: "state", title: "Стан" },
+    { key: "tasks", title: "Задачі" },
+    { key: "resources", title: "Ресурси" },
+    { key: "help", title: "Довідка" },
+  ];
+
+  // Невідома вкладка — завжди «Стан»: і в адресі, і в полі tab розділу.
+  function knownTab(key) {
+    for (var i = 0; i < TABS.length; i++) {
+      if (TABS[i].key === key) return key;
+    }
+    return TABS[0].key;
+  }
+
+  function tabFromHash(hash) {
+    return knownTab(String(hash || "").replace(/^#/, ""));
+  }
+
+  // Від найгіршого до найкращого. Позначка вкладки — найгірший стан її розділів:
+  // схований розділ із помилкою не може ховатися під зеленою вкладкою (ADR-042 §3).
+  var WORST_FIRST = ["error", "stale", "not_measured", "missing", "ok"];
+
+  function worstState(states) {
+    for (var i = 0; i < WORST_FIRST.length; i++) {
+      if (states.indexOf(WORST_FIRST[i]) !== -1) return WORST_FIRST[i];
+    }
+    return "missing"; // вкладка без розділів зеленою не буває
+  }
+
+  // Розділи сторінки разом із їхніми даними: спершу відомі (defs), далі ті, що є
+  // лише в знімку, — новий збирач видно одразу, навіть якщо сторінка його не знає.
+  function placeSections(defs, snapshot) {
+    var envs = Object.create(null);
+    ((snapshot && snapshot.sections) || []).forEach(function (env) {
+      if (env && env.section) envs[env.section] = env;
+    });
+    var placed = defs.map(function (def) {
+      var env = envs[def.key] || null;
+      delete envs[def.key];
+      return { key: def.key, title: def.title, ord: def.ord, tab: knownTab(def.tab), env: env };
+    });
+    Object.keys(envs).forEach(function (key) {
+      placed.push({ key: key, title: envs[key].title, tab: TABS[0].key, env: envs[key] });
+    });
+    return placed;
+  }
+
+  function tabHtml(tab, isActive, state) {
+    var b = STATE_BADGE[state];
+    return (
+      '<a role="tab" id="tab-' +
+      tab.key +
+      '" href="#' +
+      tab.key +
+      '" aria-controls="panel-' +
+      tab.key +
+      '" aria-selected="' +
+      isActive +
+      '">' +
+      esc(tab.title) +
+      ' <span class="st ' +
+      b.cls +
+      '" title="' +
+      esc(b.label) +
+      '"><i aria-hidden="true">' +
+      b.glyph +
+      '</i><span class="sr-only">' +
+      esc(b.label) +
+      "</span></span></a>"
+    );
+  }
+
+  // renderTabs(defs, snapshot, now, opts?) → HTML-рядок: смуга вкладок і чотири панелі.
+  // defs: [{key, title, ord?, tab?}]; snapshot: {sections: [...]} або null;
+  // opts: {active, example}.
+  function renderTabs(defs, snapshot, now, opts) {
+    opts = opts || {};
+    var active = knownTab(opts.active);
+    var placed = placeSections(defs, snapshot);
+    var links = "";
+    var panels = "";
+    TABS.forEach(function (tab) {
+      var own = placed.filter(function (p) {
+        return p.tab === tab.key;
+      });
+      var states = own.map(function (p) {
+        return sectionState(p.env, now);
+      });
+      var body = own
+        .map(function (p) {
+          return renderSection(p.env, now, {
+            key: p.key,
+            title: p.title,
+            ord: p.ord,
+            example: opts.example,
+          });
+        })
+        .join("");
+      links += tabHtml(tab, tab.key === active, worstState(states));
+      panels +=
+        '<div class="flow" role="tabpanel" id="panel-' +
+        tab.key +
+        '" aria-labelledby="tab-' +
+        tab.key +
+        '"' +
+        (tab.key === active ? "" : " hidden") +
+        ">" +
+        (body || '<p class="muted">Розділів цієї вкладки ще не підключено.</p>') +
+        "</div>";
+    });
+    return (
+      '<nav class="tabs" role="tablist" aria-label="Вкладки пульта">' + links + "</nav>" + panels
+    );
+  }
+
   // pageNow(snapCollectedAt, example, clockMs) → «зараз» для сторінки, мс.
   // Справжній знімок судиться за годинником того, хто дивиться: знімок міг
   // лежати годину (ADR-042 §3 п.1). Лише ?example бере час самої фікстури, щоб
@@ -291,6 +408,9 @@
   }
 
   var DashRender = {
+    TABS: TABS,
+    tabFromHash: tabFromHash,
+    renderTabs: renderTabs,
     pageNow: pageNow,
     sectionState: sectionState,
     sourcesSummary: sourcesSummary,
