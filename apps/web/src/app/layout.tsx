@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { AnalyticsScripts } from "../components/analytics-scripts";
 import { HtmlLangSync } from "../components/html-lang-sync";
-import { LocalizedFooter, SiteHeaderHomeLink } from "../components/site-chrome";
+import { LocalizedFooter, SiteHeaderHomeLink, SiteHeaderNav } from "../components/site-chrome";
 import { WebVitals } from "../components/web-vitals";
 import { dictionaries } from "../i18n/dictionaries";
 import { SITE_URL } from "../lib/site-url";
@@ -71,11 +71,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <WebVitals />
         <header
           data-testid="site-header"
-          className="bg-bg-elevated border-border xs:px-4 sticky top-0 z-30 flex h-14 items-center justify-between border-b md:px-6"
+          className="bg-bg-elevated border-border xs:px-4 sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b px-3 md:px-6"
         >
           <SiteHeaderHomeLink />
-          {/* Праве місце — заповниться меню/auth-кнопками у Phase 3+. */}
-          <div aria-hidden="true" />
+          <SiteHeaderNav />
         </header>
         <main className="flex flex-1 flex-col">{children}</main>
         <LocalizedFooter />

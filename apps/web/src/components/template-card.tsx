@@ -50,7 +50,7 @@ export function TemplateCard({ template, locale = DEFAULT_LOCALE }: TemplateCard
         </div>
       </Link>
 
-      <div className="flex flex-col gap-2 p-5">
+      <div className="flex flex-1 flex-col gap-3 p-5">
         <h3 className="font-display text-fg text-xl font-semibold">
           <Link
             href={href}
@@ -64,16 +64,11 @@ export function TemplateCard({ template, locale = DEFAULT_LOCALE }: TemplateCard
 
         {description ? <p className="text-fg-muted text-sm">{description}</p> : null}
 
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <Button asChild variant="default" size="md">
-            <Link href={href} prefetch data-testid="template-card-cta">
-              {dict.cta}
-            </Link>
-          </Button>
-          <span className="text-fg-subtle font-mono text-xs" data-testid="template-card-slug">
-            {template.slug}
-          </span>
-        </div>
+        <Button asChild variant="default" size="md" className="mt-auto self-start">
+          <Link href={href} prefetch data-testid="template-card-cta">
+            {dict.cta}
+          </Link>
+        </Button>
       </div>
     </article>
   );
