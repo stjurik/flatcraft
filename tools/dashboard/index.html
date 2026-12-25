@@ -230,6 +230,45 @@
         background: var(--rule-strong);
       }
 
+      .tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        border-bottom: 1px solid var(--rule-strong);
+      }
+      .tabs a {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-bottom: 3px solid transparent;
+        color: var(--ink-2);
+        font-family: var(--font-cond);
+        font-weight: 600;
+        font-size: 16px;
+        text-decoration: none;
+      }
+      .tabs a:hover {
+        color: var(--ink);
+        background: var(--accent-soft);
+      }
+      .tabs a[aria-selected="true"] {
+        color: var(--ink);
+        border-bottom-color: var(--accent);
+      }
+      .tabs a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
       .flow {
         display: grid;
         gap: 16px;
@@ -515,14 +554,14 @@
         "use strict";
 
         var SECTIONS = [
-          { key: "quotas", title: "Квоти ШІ" },
-          { key: "inbox", title: "Чекає на вас", ord: 1 },
-          { key: "queue", title: "Черга A8 і процеси за розкладом", ord: 2 },
-          { key: "a8", title: "A8 зараз", ord: 3 },
-          { key: "review", title: "Рецензенти й квоти", ord: 4 },
-          { key: "t5", title: "Трек T5", ord: 5 },
-          { key: "trend", title: "Продукт і процес", ord: 6 },
-          { key: "sources", title: "Джерела даних", ord: 7 },
+          { key: "quotas", title: "Квоти ШІ", tab: "resources" },
+          { key: "inbox", title: "Чекає на вас", tab: "tasks", ord: 1 },
+          { key: "queue", title: "Черга A8 і процеси за розкладом", tab: "tasks", ord: 2 },
+          { key: "a8", title: "A8 зараз", tab: "state", ord: 3 },
+          { key: "review", title: "Рецензенти й квоти", tab: "resources", ord: 4 },
+          { key: "t5", title: "Трек T5", tab: "tasks", ord: 5 },
+          { key: "trend", title: "Продукт і процес", tab: "tasks", ord: 6 },
+          { key: "sources", title: "Джерела даних", tab: "state", ord: 7 },
         ];
 
         function isExampleMode() {
@@ -535,6 +574,21 @@
             if (s && s.section) map[s.section] = s;
           });
           return map;
+        }
+
+        // Перемальовування замінює вкладку, на якій стоїть фокус клавіатури, —
+        // повертаємо його на відкриту вкладку, інакше Tab почне сторінку спочатку.
+        function drawTabs(snap, now, example) {
+          var flow = document.getElementById("flow");
+          var active = DashRender.tabFromHash(window.location.hash);
+          var focused = document.activeElement;
+          var hadFocus = !!(focused && /^tab-/.test(focused.id || ""));
+          flow.innerHTML = DashRender.renderTabs(SECTIONS, snap, now, {
+            active: active,
+            example: example,
+          });
+          var tab = hadFocus && document.getElementById("tab-" + active);
+          if (tab) tab.focus();
         }
 
         function fmtStamp(ms) {
@@ -558,7 +612,6 @@
         function render() {
           var snap = window.SNAPSHOT;
           var example = isExampleMode();
-          var flow = document.getElementById("flow");
           var hasSnapshot = !!(snap && Array.isArray(snap.sections));
 
           document.getElementById("snap-missing").hidden = hasSnapshot;
@@ -568,13 +621,7 @@
           if (!hasSnapshot) {
             document.getElementById("snap-time").textContent = "—";
             document.getElementById("src-count").textContent = "0 з " + SECTIONS.length;
-            flow.innerHTML = SECTIONS.map(function (def) {
-              return DashRender.renderSection(null, Date.now(), {
-                key: def.key,
-                title: def.title,
-                ord: def.ord,
-              });
-            }).join("");
+            drawTabs(null, Date.now(), false);
             return;
           }
 
@@ -585,14 +632,7 @@
           });
           var summary = DashRender.sourcesSummary(envsInOrder, now);
 
-          flow.innerHTML = SECTIONS.map(function (def) {
-            return DashRender.renderSection(map[def.key] || null, now, {
-              key: def.key,
-              title: def.title,
-              ord: def.ord,
-              example: example,
-            });
-          }).join("");
+          drawTabs(snap, now, example);
 
           document.getElementById("snap-time").textContent = fmtStamp(
             Date.parse(snap.collected_at),
@@ -647,6 +687,7 @@
         }
         applyTheme(saved);
 
+        window.addEventListener("hashchange", render);
         boot();
       })();
     </script>

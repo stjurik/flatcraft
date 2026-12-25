@@ -35,6 +35,7 @@ HEAVY=(
   install-orchestrator-profile
   orch-gh
   orch-step-gh
+  orchestrator-step
 )
 
 # Єдиний перелік: з нього і правило, і шаблони sparse-checkout для важких тестів у

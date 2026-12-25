@@ -1896,7 +1896,12 @@ old = "  '^tools/agy(/|$)'\n"
 assert s.count(old) == 1, "фікстура застаріла: шаблон tools/agy у backstop'і виглядає інакше"
 open(p, "w").write(s.replace(old, "", 1))
 PY2
-assert_exit "мутація 37c/інв.18: backstop без tools/agy → 1" 1 "$mut" "роль ставить tools/agy/executor-permissions.json на хост"
+# Профілів два (виконавець і оркестратор), тож порушень два — назвати має обидва.
+assert_exit "мутація 37c/інв.18: backstop без tools/agy → 1" 1 "$mut"
+for profile in executor orchestrator; do
+  grep -qF "роль ставить tools/agy/$profile-permissions.json на хост" "$tmproot/out" ||
+    { echo "✗ мутація 37c/інв.18: порушення не називає профіль «$profile»"; sed 's/^/    /' "$tmproot/out"; fail=1; }
+done
 cp "$REPO/$FPS_T" "$mut/$FPS_T"
 # 37d–g (контрприклад Argon №5, PR #277): форми src, яких розбирач не знає, —
 # fail closed, а не «нічого не знайшов». Кожна — окремим блоком у кінці задач.
@@ -2585,6 +2590,8 @@ lab23 "if у дужках і в лапках" 0 0 '- name: Lab when ok' '  ansib
 lab23 "YAML-лапки '' усередині умови" 0 0 '- name: Lab quotes' '  ansible.builtin.debug:' '    msg: x' "  when: \"'x'' y' in z\""
 lab23 "блоковий скаляр - >- з if без дужок (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab folded' '  ansible.builtin.assert:' '    that:' '      - >-' '        a if b' '        else c'
 lab23 "інлайн-список [a if b else c] (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab inline' '  ansible.builtin.assert:' '    that: [a if b else c]'
+lab23 "умова з «: » без лапок — словник, завжди істина (V30d, 24.12)" 0 1 '- name: Lab dict' '  ansible.builtin.assert:' '    that:' "      - a.stdout is search('x: y')"
+lab23 "та сама умова в лапках" 0 0 '- name: Lab dict ok' '  ansible.builtin.assert:' '    that:' "      - \"a.stdout is search('x: y')\""
 lab23 "when: усередині чужого msg: | — не умова" 0 0 '- name: Lab msg' '  ansible.builtin.debug:' '    msg: |' '      when: a if b else c'
 lab23 "багаторядкова умова з дужками — не порушення" 0 0 '- name: Lab multi' '  ansible.builtin.assert:' '    that:' '      - >-' '        (a if b' '        else c)'
 if python3 -I -c 'import yaml, jinja2' 2>/dev/null; then
