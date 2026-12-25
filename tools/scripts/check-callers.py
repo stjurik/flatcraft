@@ -22,7 +22,9 @@
 
 ЧОГО НЕ ДОВОДИТЬ. Ловить забутий скрипт, а не навмисний обхід: приманку в документі чи
 рядку коду за виклик вважатиме. Два скрипти з однаковим ім'ям у різних теках не
-розрізняє — виклик одного прикриє другий. Що виклик записано — не доказ, що він справді відбувся (таймер
+розрізняє — виклик одного прикриє другий. Крок workflow з `if: false` чи ім'я скрипта в
+`name:` теж зійде за виклик. Навпаки, ` #` усередині лапок обрізає решту рядка: справжній
+виклик після нього не видно, і перевірка дарма червона. Що виклик записано — не доказ, що він справді відбувся (таймер
 вимкнено, інструкцію не виконали). Ім'я скрипта в рядку-повідомленні іншого скрипта
 теж зійде за виклик. Функцій без виклику не бачить — лише файли.
 
@@ -79,6 +81,11 @@ def without_comments(path, text):
         text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
         # `//` після «:» чи лапки — це адреса, а не коментар.
         return re.sub(r"(?<![:\"'`\w])//.*", "", text)
+    if path.endswith(".j2"):
+        text = re.sub(r"\{#.*?#\}", "", text, flags=re.S)
+    if path.startswith(".github/workflows/"):
+        # Фільтр тригера називає файл, а не запускає його.
+        text = re.sub(r"(?m)^(\s*)paths(?:-ignore)?:(?: *\[.*\]| *\n(?:\1\s*- .*\n?)+)", "", text)
     if re.search(r"\.py(?:\.j2)?$", path):
         text = re.sub(r"\"\"\".*?\"\"\"|\'\'\'.*?\'\'\'", "", text, flags=re.S)
     return re.sub(r"(?m)(^|[\s;])#.*", r"\1", text)
@@ -156,6 +163,9 @@ def name_pattern(script):
     if script.endswith(".j2"):
         tail += r"(?:\.j2)?"
     generic = "/scripts/" in script and not script.startswith("tools/scripts/")
+    if generic:
+        subdir = script.rsplit("/scripts/", 1)[1].rpartition("/")
+        tail = re.escape(subdir[0] + subdir[1]) + tail
     head = r"(?<![\w.-])scripts/" if generic else r"(?<![\w.-])"
     return re.compile(head + tail + NAME_END)
 
@@ -195,7 +205,7 @@ def find_callers(repo, seeds=()):
         for name, cmd in (pkg.get("scripts") or {}).items()
     }
 
-    def npm_called(key, text):
+    def npm_called(key, text, inside):
         f, name = key
         own = repo.packages[f].get("name")
         for call in re.findall(r"\bturbo\b([^\n`|&;]*)", text):
@@ -204,12 +214,13 @@ def find_callers(repo, seeds=()):
                 return True
         for call in re.findall(r"\bpnpm\b([^\n`|&;]*)", text):
             names, package = npm_target(call)
-            here = package == own if package else f == "package.json"
+            here = package == own if package else f == inside
             if name in names and here:
                 return True
         return False
 
-    def scan(source, text, by_path_only=False):
+    def scan(source, text, by_path_only=False, inside="package.json"):
+        """inside — чий це `pnpm x` без --filter: команда пакета кличе свій же пакет."""
         found = False
         for s in repo.scripts:
             if s in live or s == source:
@@ -223,7 +234,7 @@ def find_callers(repo, seeds=()):
                 live[s] = source
                 found = True
         for key in npm:
-            if key not in live_npm and npm_called(key, text):
+            if key not in live_npm and npm_called(key, text, inside):
                 live_npm[key] = source
                 found = True
         return found
@@ -248,7 +259,7 @@ def find_callers(repo, seeds=()):
         for k in todo:
             scanned.add(k)
             if isinstance(k, tuple):
-                scan(f"{k[0]} «{k[1]}»", npm[k])
+                scan(f"{k[0]} «{k[1]}»", npm[k], inside=k[0])
             else:
                 scan(k, code[k])
 

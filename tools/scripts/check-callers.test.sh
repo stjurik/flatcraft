@@ -109,7 +109,22 @@ run_scenarios() {
   put apps/a/src/scripts/job.ts 'export {}'
   expect "однойменний файл поза scripts/ → червоний" 1 "job.ts: ніхто не кличе"
 
+  new; put infra/ansible/roles/r/templates/cron.j2 "{# 0 3 * * * bash $X #}"
+  expect "коментар Jinja в шаблоні → червоний" 1 "$ORPHAN"
+  new; put .github/workflows/ci.yml 'on:' '  push:' '    paths-ignore:' "      - $X"
+  expect "paths-ignore списком → червоний" 1 "$ORPHAN"
+  new; put .github/workflows/ci.yml 'on:' '  push:' "    paths: [$X]"
+  expect "paths в одному рядку → червоний" 1 "$ORPHAN"
+
   # ─── виклик є ───
+  new; put .github/workflows/ci.yml 'on:' '  push:' '    paths:' '      - "a/**"' "run: bash $X"
+  expect "виклик одразу після paths → зелений" 0
+  new; put .github/workflows/ci.yml 'run: pnpm --filter @a/a build'
+  put packages/a/package.json '{"name":"@a/a","scripts":{"build":"pnpm gen","gen":"bash ../../tools/scripts/x.sh"}}'
+  expect "команда пакета кличе сусідню без --filter → зелений" 0
+  new; put .github/workflows/ci.yml "run: bash $X && tsx apps/a/src/scripts/sub/job.ts"
+  put apps/a/src/scripts/sub/job.ts 'export {}'
+  expect "скрипт у підтеці scripts/ → зелений" 0
   new; put lefthook.yml "run: bash $X"
   expect "lefthook → зелений" 0
   new; put CLAUDE.md '```bash' "bash $X  # пояснення" '```'
@@ -252,6 +267,10 @@ mutate "lefthook не рахується" '|^lefthook\.yml$' ''
 mutate "scripts/ не вимагається" 'if generic else' 'if False else'
 mutate "infra — теж лише зі scripts/" '"/scripts/" in script and not' 'not'
 mutate "шаблон .j2 не розпізнається" 'if script.endswith(".j2"):' 'if False:'
+mutate "коментар Jinja рахується" 'if path.endswith(".j2"):' 'if False:'
+mutate "paths рахується" 'if path.startswith(".github/workflows/"):' 'if False:'
+mutate "сусідня команда пакета не рахується" 'else f == inside' 'else f == "package.json"'
+mutate "підтека scripts/ губиться" 'tail = re.escape(subdir[0] + subdir[1]) + tail' 'pass'
 mutate "виняток без issue проходить" 'if kind == "чекає" and' 'if False and'
 wait
 for ((i = 1; i <= m; i++)); do
