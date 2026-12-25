@@ -4,3 +4,4 @@ dash-roles.test.sh #432
 dash-ipv6-boundary.test.sh #248
 dash-quotas.test.sh #378
 dash-inbox.test.sh #166
+dash-a8.test.sh #456
