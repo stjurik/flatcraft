@@ -70,6 +70,7 @@ ENV
 
   export A8_CONFIG="$ETC/a8.env" A8_JOURNAL="$BIN/a8-journal" A8_GUARD="$BIN/a8-guard"
   export A8_GIT_LIB="$HERE/a8-git-lib.sh"
+  export A8_REQUEUE_RETRY_S=0
 }
 teardown() {
   # Утримувач lock'а, якщо лишився: у його рядку запуску є $ROOT.
@@ -619,13 +620,15 @@ STUB
   mkfailed a
   for _ in 1 2 3; do mkrun a failed; done
   rotate 1
+  : >"$LOGS/runs.log.07" # не архів logrotate: номер із нулем і незавершений файл не рахуються
+  : >"$LOGS/runs.log.2.gz.tmp"
   keep_state ok failed failed failed
   [[ "$(guard_rc)" == 12 ]] || bad "передумова 8b(а): пауза мала б стояти"
   run_rq --dry-run --reset-pause a
   state_kept && [[ "$OUT" == *"прибрав би 3 з 3"* ]] &&
     ok "архів, --dry-run: число те саме, змін немає" || bad "архів dry-run: $OUT"
   run_rq --reset-pause a
-  [[ "$(cat "$LOGS/last-results")" == ok && "$OUT" == *"прибрано 3 з 3"* && "$(guard_rc)" == 0 ]] &&
+  [[ $RC -eq 0 && "$(cat "$LOGS/last-results")" == ok && "$OUT" == *"прибрано 3 з 3"* && "$OUT" != *"розриві"* && "$(guard_rc)" == 0 ]] &&
     ok "три падіння в runs.log.1.gz → знято 3, паузи немає" || bad "архів (а): $(cat "$LOGS/last-results") / $OUT"
   teardown
 
@@ -734,23 +737,40 @@ STUB
   cp "$LOGS/runs.log" "$LOGS/runs.log.1"
   keep_state failed failed failed
   run_rq --reset-pause a
-  state_kept && [[ "$OUT" == *"повторює"* ]] &&
-    ok "runs.log.1 повторює runs.log → last-results не чіпається" || bad "архів (ж): $OUT"
+  state_kept && [[ "$OUT" == *"повторює"* && "$OUT" == *"повтор цієї команди паузи не зніме"* ]] &&
+    ok "runs.log.1 повторює runs.log → last-results не чіпається, про повтор сказано" || bad "архів (ж): $OUT"
+  teardown
+
+  # (ж-1) учора ротація збилась між копією і обрізанням: сьогодні та сама пара — .1 і .2.
+  setup
+  mkfailed a
+  mkrun z failed
+  rotate 3
+  mkrun a failed
+  rotate 1
+  cp "$LOGS/runs.log.1.gz" "$LOGS/runs.log.2.gz"
+  keep_state failed failed
+  run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"runs.log.2.gz повторює"* ]] &&
+    ok ".2.gz повторює .1.gz → чуже падіння не знімається" || bad "архів (ж-1): $OUT"
   teardown
 
   # (з) той самий номер двічі: gzip ще не дописав .1.gz.
   setup
   mkfailed a
   mkrun a failed
-  rotate 1 plain
-  gzip -k "$LOGS/runs.log.1"
+  rotate 2 plain
+  gzip -k "$LOGS/runs.log.2"
+  mkrun a failed
+  rotate 1
   keep_state failed failed failed
   run_rq --reset-pause a
   state_kept && [[ "$OUT" == *"ротація не завершена"* ]] &&
-    ok "є і .1, і .1.gz → last-results не чіпається" || bad "архів (з): $OUT"
+    ok "є і .2, і .2.gz → last-results не чіпається" || bad "архів (з): $OUT"
   teardown
 
-  # (и) logrotate пересунув архіви, поки йшов лік (zcat-обгортка додає новий архів).
+  # (и) logrotate пересунув архіви, поки йшов лік (zcat-обгортка додає новий архів): другий
+  # лік уже бачить усталений стан.
   setup
   mkfailed a
   mkrun a failed
@@ -760,8 +780,23 @@ STUB
   printf '#!/bin/sh\n: >"%s/runs.log.2"\nexec %s "$@"\n' "$LOGS" "$(command -v zcat)" >"$ROOT/shim/zcat"
   chmod +x "$ROOT/shim/zcat"
   PATH="$ROOT/shim:$PATH" run_rq --reset-pause a
-  state_kept && [[ "$OUT" == *"змінилися під час ліку"* ]] &&
-    ok "архіви змінилися під час ліку → last-results не чіпається" || bad "архів (и): $OUT"
+  [[ $RC -eq 0 && "$(tr '\n' ' ' <"$LOGS/last-results")" == "failed failed " && "$OUT" == *"прибрано 1 з 1"* ]] &&
+    ok "архіви змінилися під час ліку раз → лік повторено, знято 1" || bad "архів (и): $OUT"
+  teardown
+
+  # (и-1) вміст міняється щоразу, а імена ті самі, як за повних 14 архівів.
+  setup
+  mkfailed a
+  mkrun a failed
+  rotate 1
+  keep_state failed failed failed
+  mkdir -p "$ROOT/shim"
+  printf '#!/bin/sh\n%s "$@"; rc=$?\ncp "%s" "%s/new" && mv -f "%s/new" "%s"\nexit $rc\n' "$(command -v zcat)" \
+    "$LOGS/runs.log.1.gz" "$ROOT" "$ROOT" "$LOGS/runs.log.1.gz" >"$ROOT/shim/zcat"
+  chmod +x "$ROOT/shim/zcat"
+  PATH="$ROOT/shim:$PATH" run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"змінилися під час ліку"* && "$OUT" == *"повтор цієї команди паузи не зніме"* ]] &&
+    ok "архів підмінено під тим самим ім'ям → last-results не чіпається" || bad "архів (и-1): $OUT"
   teardown
 
   # 9. fetch не вдався → 2, нічого не змінено.
@@ -1006,7 +1041,11 @@ elif [[ -z "${A8_REQUEUE_UNDER_TEST:-}" ]]; then
   mutate "архів: частковий zcat приймається" 's/"\$\{reader\[@\]\}" -- "\$src" 2>\/dev\/null \| jq/{ "\${reader[@]}" -- "\$src" 2>\/dev\/null || true; } | jq/'
   mutate "архів: розрив мовчить" 's/    if \[\[ -n "\$ATTR_NOTE" \]\]; then/    if false; then/'
   mutate "архів: розрив перестрибується" 's/(лік зупинено на розриві"\n)      break/$1      continue/'
-  mutate "архів: копія runs.log рахується двічі" 's/"\$SRC_FIRST" == "\$live_first"/"" == "\$live_first"/'
+  mutate "архів: копія runs.log рахується двічі" 's/"\$SRC_FIRST" == "\$prev_first"/"" == "\$prev_first"/'
+  mutate "архів: повтор шукається лише в .1" 's/    if \[\[ -n "\$SRC_FIRST" \]\]; then prev_first="\$SRC_FIRST"; fi/    prev_first=""/'
+  mutate "архів: відбиток лише за іменами" 's/%n %i %s/%n/'
+  mutate "архів: лік не повторюється" 's/ATTR_RETRY=1/ATTR_RETRY=0/g'
+  mutate "архів: номер із нулем рахується" 's/\^\[1-9\]\[0-9\]\{0,3\}\$ \]\] && \(\(num/^[0-9]+\$ ]] && ((num/'
   mutate "архів: .1 разом з .1.gz приймається" 's/if \[\[ -e "\$f" && -e "\$f\.gz" \]\]; then/if false; then/'
   mutate "архів: зміна під час ліку не помічається" 's/  if \[\[ "\$\(archives_state "\$runs"\)" != "\$before" \]\]; then/  if false; then/'
   mutate "reset не зупиняється на ok" 's/          break\n/          i--; continue\n/'

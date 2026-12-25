@@ -62,7 +62,8 @@
 # падіння лежать уже в runs.log.1.gz. Лік іде далі в runs.log.1 (чи .1.gz), .2, … за
 # НОМЕРОМ, доки не зупиниться; старіші за точку зупинки архіви не читаються. Архів не
 # прочитано до зупинки, той самий номер і стиснутий, і ні, або ротація йде саме зараз —
-# не знімається нічого. Бракує номера посередині — лік зупиняється на розриві, про це
+# не знімається нічого. Ротація триває мить, а задачу вже повернуто і вдруге команда її не
+# знайде, тож лік повторюється сам, до 5 разів. Бракує номера посередині — лік зупиняється на розриві, про це
 # сказано у виводі: знімається лише те, що пораховано до нього. Копія —
 # last-results.bak-<UTC-час>. Далі друкується результат `a8-guard check`. Без
 # прапорця last-results не чіпається. Пауза лікується прибраним ОБЛІКОМ, не
@@ -580,10 +581,13 @@ process_id() {
 # attributed_failures <id>... → ATTR: скільки останніх запусків поспіль (за runs.log і його
 # архівами, з кінця, лише event=run) — result=failed повернених id; ATTR_WHY — чому порахувати
 # не вдалося (тоді ATTR=0 і нічого не знімається); ATTR_NOTE — лік неповний, але чинний
-# (розрив у номерах). Лік зупиняє перший інший запуск.
+# (розрив у номерах); ATTR_RETRY=1 — причина схожа на ротацію посередині, варто порахувати
+# ще раз. Лік зупиняє перший інший запуск.
 ATTR=0
 ATTR_WHY=""
 ATTR_NOTE=""
+ATTR_RETRY=0
+RETRY_S="${A8_REQUEUE_RETRY_S:-2}" # точка підміни для тесту
 
 # archives_state <runs.log> — відбиток архівів. Змінився, поки ми рахували, — logrotate
 # пересунув номери, і той самий рядок міг порахуватися двічі (у runs.log і в .1).
@@ -628,7 +632,8 @@ attributed_failures() {
   ATTR=0
   ATTR_WHY=""
   ATTR_NOTE=""
-  local runs="$A8_LOGS_DIR/runs.log" ids_json before f num max=0 n total live_first
+  ATTR_RETRY=0
+  local runs="$A8_LOGS_DIR/runs.log" ids_json before f num max=0 n total prev_first
   if [[ ! -r "$runs" ]]; then
     ATTR_WHY="немає $runs — не знаю, чиї це падіння"
     return 0
@@ -646,11 +651,12 @@ attributed_failures() {
 
   count_source "$runs" "$ids_json" || return 0
   total="$SRC_C"
-  live_first="$SRC_FIRST"
+  prev_first="$SRC_FIRST"
   for ((n = 1; n <= max; n++)); do
     if [[ "$SRC_DONE" == true ]]; then break; fi
     f="$runs.$n"
     if [[ -e "$f" && -e "$f.gz" ]]; then
+      ATTR_RETRY=1
       ATTR_WHY="є і $f, і $f.gz — ротація не завершена, не знаю, чиї це падіння"
       return 0
     fi
@@ -661,15 +667,19 @@ attributed_failures() {
       break
     fi
     count_source "$f" "$ids_json" || return 0
-    # copytruncate: між копією і обрізанням ті самі рядки лежать і в runs.log, і в .1.
-    if ((n == 1)) && [[ -n "$live_first" && "$SRC_FIRST" == "$live_first" ]]; then
-      ATTR_WHY="$f повторює $runs — ротація не завершена, не знаю, чиї це падіння"
+    # copytruncate: між копією і обрізанням ті самі рядки лежать і в runs.log, і в .1. Збій
+    # саме тут лишає таку пару назавжди, і далі вона зсувається в .1 і .2.
+    if [[ -n "$prev_first" && "$SRC_FIRST" == "$prev_first" ]]; then
+      ATTR_RETRY=1
+      ATTR_WHY="$f повторює новіший журнал — ротація не завершена, не знаю, чиї це падіння"
       return 0
     fi
+    if [[ -n "$SRC_FIRST" ]]; then prev_first="$SRC_FIRST"; fi
     total=$((total + SRC_C))
   done
   if [[ "$(archives_state "$runs")" != "$before" ]]; then
-    ATTR_WHY="архіви $runs змінилися під час ліку (ротація) — повтори команду"
+    ATTR_RETRY=1
+    ATTR_WHY="архіви $runs змінилися під час ліку (ротація)"
     return 0
   fi
   ATTR="$total"
@@ -681,16 +691,21 @@ attributed_failures() {
 # кінці рядка ([[:space:]]), порожні рядки не рахуються (інакше рядок «failed\r»
 # гвардія вважала б падінням, а ми — ні).
 reset_pause() {
-  local tmp removed bak
+  local tmp removed bak try
   if (($# == 0)); then
     echo "reset-pause: жодної задачі не повернуто — last-results не чіпаю"
   elif [[ ! -f "$STATE" ]]; then
     echo "reset-pause: немає $STATE — прибирати нічого"
   else
-    attributed_failures "$@"
+    for try in 1 2 3 4 5; do
+      attributed_failures "$@"
+      if ((!ATTR_RETRY || try == 5)); then break; fi
+      sleep "$RETRY_S"
+    done
     if [[ -n "$ATTR_NOTE" ]]; then echo "reset-pause: $ATTR_NOTE"; fi
     if [[ -n "$ATTR_WHY" ]]; then
       echo "reset-pause: $ATTR_WHY — last-results не чіпаю"
+      if ((!dry)); then echo "reset-pause: повтор цієї команди паузи не зніме: задачу вже повернуто в чергу"; fi
     elif ((ATTR == 0)); then
       echo "reset-pause: runs.log не приписує поверненим задачам жодного з останніх падінь — last-results не чіпаю"
     else
