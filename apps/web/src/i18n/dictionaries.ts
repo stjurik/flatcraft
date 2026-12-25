@@ -292,9 +292,9 @@ const uk: Dictionary = {
     errorTitle: "Не вдалося завантажити каталог",
     devHintApi: "dev hint: запустіть",
     emptyProducts: "Поки немає опублікованих виробів.",
-    emptyParts: "Поки немає опублікованих шаблонів.",
+    emptyParts: "Поки немає опублікованих деталей.",
     emptyProductsHint: "Подивіться деталі: там можна налаштувати кожен розмір.",
-    emptyPartsHint: "Зайдіть пізніше — ми постійно додаємо нові шаблони.",
+    emptyPartsHint: "Зайдіть пізніше — ми постійно додаємо нові деталі.",
     devHintSeed: "dev hint: запустіть",
   },
   templateCard: {
