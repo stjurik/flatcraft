@@ -43,9 +43,9 @@ tpl, root, dst, *domains = sys.argv[1:]
 env = jinja2.Environment(trim_blocks=True, keep_trailing_newline=True, undefined=jinja2.StrictUndefined)
 env.filters["bool"] = bool
 text = env.from_string(open(tpl, encoding="utf-8").read()).render(
-    ansible_managed="test", a8_egress_bridge="docker0", a8_egress_lock_file=f"{root}/lock", a8_egress_dns_timeout_s=3, a8_egress_ipset="tset", a8_egress_keep_hours=24, a8_egress_refresh_minutes=30,
+    ansible_managed="test", a8_egress_bridge="docker0", a8_egress_lock_file=f"{root}/lock", a8_egress_dns_timeout_s=3, a8_egress_ipset="tset", a8_egress_keep_hours="24.9", a8_egress_refresh_minutes=30,
     a8_egress_state_dir=f"{root}/state", a8_egress_hosts_file=f"{root}/run/hosts",
-    a8_egress_domains=domains, a8_egress_extra_cidrs=[], a8_egress_enforce=True)
+    a8_egress_domains=domains, a8_egress_extra_cidrs=[], a8_egress_enforce=os.environ.get("ENFORCE", "1") == "1")
 # Правила — журнал викликів у теці тесту; межа очікування замка — секунда, а не 300.
 text = text.replace("/usr/local/bin/a8-egress-rules", f"{root}/bin/a8-egress-rules").replace("-w 300 9", f"-w {os.environ.get('LOCK_W', '300')} 9")
 open(dst, "w", encoding="utf-8").write(text)
@@ -156,8 +156,9 @@ check "тека закріплень 0755, замок 0600 поза нею" test
 # Немаршрутизовні адреси з DNS: ні в наборі, ні в закріпленнях. Сусідні з ними — публічні.
 # Межі діапазонів — вигадані адреси, складені з частин під час запуску: літералів у файлі
 # немає, як у check-leak.test.sh (рішення yurii 2026-10-09).
-bad_ips=("0 0 0 1" "10 0 0 5" "100 64 0 1" "100 127 255 1" "127 0 0 1" "169 254 1 1" "172 16 0 1" "172 31 0 1" "192 168 7 7" "224 0 0 1" "255 255 255 255")
-good_ips=("100 63 0 1" "100 128 0 1" "169 253 0 1" "172 15 0 1" "172 32 0 1" "192 167 0 1" "223 0 0 1")
+bad_ips=("0 0 0 1" "10 0 0 5" "100 64 0 1" "100 127 255 1" "127 0 0 1" "169 254 1 1" "172 16 0 1" "172 31 0 1" "192 168 7 7" "192 0 0 8" "192 88 99 1" "198 18 0 1" "198 19 255 1" "224 0 0 1" "255 255 255 255" "100 1 1 256")
+good_ips=("1 0 0 1" "9 0 0 1" "11 0 0 1" "100 63 0 1" "100 128 0 1" "126 0 0 1" "128 0 0 1" "169 253 0 1" "169 255 0 1" "172 15 0 1" "172 32 0 1"
+  "192 0 1 1" "192 88 98 1" "192 88 100 1" "192 167 0 1" "192 169 0 1" "198 17 0 1" "198 20 0 1" "223 0 0 1" "100 1 1 255")
 bad_ips=("${bad_ips[@]// /.}")
 good_ips=("${good_ips[@]// /.}")
 dns oauth.test "${bad_ips[@]}" "${good_ips[@]}"
@@ -167,15 +168,16 @@ for ip in "${bad_ips[@]}"; do
 done
 for ip in "${good_ips[@]}"; do check "DNS відповів $ip: дозволено" in_set "$ip"; done
 
-# Годинник назад: до 5 хв пам'ять лишається, на добу — ні.
+# Годинник назад: до 5 хв пам'ять лишається, далі — ні.
 dns oauth.test 192.0.2.61
 step 31
 rm "$R/dns/oauth.test"
-echo $((1800000000 + 31 * 3600 - 60)) >"$R/now"
+echo $((1800000000 + 31 * 3600 - 300)) >"$R/now"
 PATH="$R/bin:$PATH" bash "$R/refresh" >"$R/out" 2>&1
-check "годинник на 60 с назад: адреса й закріплення лишились" bash -c 'grep -qxF 192.0.2.61/32 "$1" && grep -qx "oauth.test 192.0.2.61" "$2"' _ "$R/sets/tset" "$R/run/hosts"
-step 7
-check "годинник на добу назад: пам'ять відкинуто" not_in_set 192.0.2.61
+check "годинник на 300 с назад: адреса й закріплення лишились" bash -c 'grep -qxF 192.0.2.61/32 "$1" && grep -qx "oauth.test 192.0.2.61" "$2"' _ "$R/sets/tset" "$R/run/hosts"
+echo $((1800000000 + 31 * 3600 - 301)) >"$R/now"
+PATH="$R/bin:$PATH" bash "$R/refresh" >"$R/out" 2>&1
+check "годинник на 301 с назад: пам'ять відкинуто" not_in_set 192.0.2.61
 
 # Правила примусу — за будь-якого виходу. run_rc: код виходу, а виклики правил — у rules-calls.
 run_rc() {
@@ -188,6 +190,10 @@ dns oauth.test 192.0.2.62
 echo $((1800000000 + 40 * 3600)) >"$R/now"
 run_rc "$R/refresh"
 check "звичайний запуск: правила застосовано один раз, код 0" bash -c '[[ $1 == 0 && "$2" == apply ]]' _ "$rc" "$(cat "$R/rules-calls")"
+
+ENFORCE=0 render "$R/refresh-off" oauth.test pypi.test
+run_rc "$R/refresh-off"
+check "примус вимкнено: набір оновлено, правил не застосовано, код 0" test "$(wc -l <"$R/rules-calls") $rc $(grep -cxF 192.0.2.62/32 "$R/sets/tset")" = "0 0 1"
 
 LOCK_W=1 render "$R/refresh-lock" oauth.test pypi.test
 : >"$R/flushes"
@@ -295,9 +301,17 @@ if [[ -z "${MUTANT:-}" && $fail == 0 ]]; then
   mutate "крок годинника стирає пам'ять" 's/now \+ SKEW_S/now/'
   mutate "домен поза списком лишається" 's/ && index\(domains, " " \$2 " "\)//'
   mutate "адреса без перевірки" 's/public\(\$3\) && //'
-  for cond in 'o\[1\] == 0' 'o\[1\] == 10' 'o\[1\] == 127' 'o\[1\] >= 224' 'o\[1\] == 100' 'o\[1\] == 169' 'o\[1\] == 172' 'o\[1\] == 192'; do
+  for cond in 'o\[1\] == 0' 'o\[1\] == 10' 'o\[1\] == 127' 'o\[1\] >= 224' 'o\[1\] == 100' 'o\[1\] == 169' 'o\[1\] == 172' 'o\[1\] == 192 && o\[2\] == 168' 'o\[1\] == 192 && o\[2\] == 0' 'o\[1\] == 192 && o\[2\] == 88' 'o\[1\] == 198' 'o\[2\] == 18' 'o\[2\] == 19' 'o\[i\] > 255'; do
     mutate "пропущено діапазон $cond" "s/$cond/0/"
   done
+  mutate "192.0.0/24 ширший" 's/ && o\[3\] == 0//'
+  mutate "192.88.99/24 ширший" 's/ && o\[3\] == 99//'
+  mutate "192.168/16 ширший" 's/(o\[1\] == 192) && o\[2\] == 168/$1/'
+  mutate "169.254/16 ширший" 's/ && o\[2\] == 254//'
+  mutate "198.18/15 ширший" 's/ && \(o\[2\] == 18 \|\| o\[2\] == 19\)//'
+  mutate "завищений SKEW_S" 's/SKEW_S=300/SKEW_S=3600/'
+  mutate "дробові години пам'яті" 's/KEEP_S=(.*?) \| int/KEEP_S=$1/'
+  mutate "правила при вимкненому примусі" 's/if a8_egress_enforce \| bool/if true/'
   mutate "CGNAT ширший за /10" 's/o\[2\] >= 64 && o\[2\] <= 127/1/'
   mutate "172.16/12 ширший" 's/o\[2\] >= 16 && o\[2\] <= 31/1/'
   mutate "дублікати рядків" 's/ && !dup\[\$2 " " \$3\]\+\+//'
