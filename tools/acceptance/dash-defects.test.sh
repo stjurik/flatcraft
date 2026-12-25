@@ -215,13 +215,13 @@ eq "рядок вади несе назву й посилання з GitHub" "$O
 eq "у невалідної вади є причина, у валідної — null" "$O" \
   '[.data.defects[] | (.valid and .reason == null) or ((.valid | not) and ((.reason // "") | length > 0))] | all' 'true'
 reason() { jq -r --argjson n "$1" '.data.defects[] | select(.number == $n) | .reason' "$O" 2>/dev/null; }
-check_reason() { # check_reason <номер> <підрядок>
-  if [[ "$(reason "$1")" == *"$2"* ]]; then ok "причина №$1 — «$2»"; else bad "причина №$1 — очікував «$2», отримав «$(reason "$1")»"; fi
+# Формулювання причини вільне (#402 його не задає): має бути видно, про який PR мова.
+check_reason() { # check_reason <номер issue> <номер PR>
+  if [[ "$(reason "$1")" =~ (^|[^0-9])$2([^0-9]|$) ]]; then ok "причина №$1 називає PR $2"; else bad "причина №$1 — очікував номер PR $2, отримав «$(reason "$1")»"; fi
 }
-check_reason 14 "не злито"
-check_reason 15 "feat/epic"
-check_reason 16 "Внесено в PR"
-check_reason 22 "#999"
+check_reason 14 403
+check_reason 15 404
+check_reason 22 999
 
 eq "рецензенти: увесь журнал, без тіней, збоїв, повторів і чужих PR" "$O" \
   '[.data.defects[] | select(.valid) | [.number, (.reviewers | sort)]] | sort' '[
@@ -267,7 +267,9 @@ fi
 # ─── Та сама відповідь у locale C (mawk і gawk читають кирилицю байтами) ─────
 O2="$T/lc.json"
 LC_ALL=C run "$O2" --from "$D"
-if [[ -s "$O2" ]] && cmp -s "$O" "$O2"; then ok "LC_ALL=C — той самий вивід"; else bad "LC_ALL=C — вивід інший: $(jq -c '.data.by_reviewer' "$O2" 2>/dev/null)"; fi
+# Порядок у масивах #402 не задає, тому порівнюємо вміст, а не байти.
+sorted() { jq -cS 'walk(if type == "array" then sort else . end)' "$1" 2>/dev/null; }
+if [[ -s "$O2" && "$(sorted "$O")" == "$(sorted "$O2")" ]]; then ok "LC_ALL=C — ті самі дані"; else bad "LC_ALL=C — вивід інший: $(jq -c '.data.by_reviewer' "$O2" 2>/dev/null)"; fi
 
 # ─── --since зсуває вікно і для вад, і для знаменника ───────────────────────
 O2="$T/since.json"
@@ -335,6 +337,8 @@ while (($#)); do
   case "$1" in
     -X | --method) method="$2"; explicit=1; shift ;;
     --method=*) method="${1#*=}"; explicit=1 ;;
+    -X?*) method="${1#-X}"; explicit=1 ;;
+    --input | --input=*) echo "SECRET: тіло запиту заборонено: $all" >&2; exit 1 ;;
     -f | -F | --field | --raw-field) fields=1; path+="&$2"; shift ;;
     --paginate) pag=1 ;;
     --slurp) slurp=1 ;;
@@ -403,7 +407,8 @@ mkdir -p "$T/real"
 issue 1 - $'Внесено в PR: #351\nКлас: no-caller' | jq -s . >"$T/real/issues.json"
 pull 351 2026-12-05T10:00:00Z claude/a | jq -s . >"$T/real/pulls.json"
 O2="$T/real.json"
-timeout 60 bash "$SCRIPT" --from "$T/real" --now "$NOW" >"$O2" 2>/dev/null
+env -u DASH_DEFECTS_JOURNAL -u FAIL_CLASSES_DIR \
+  timeout 60 bash "$SCRIPT" --from "$T/real" --now "$NOW" >"$O2" 2>/dev/null
 if [[ "$(jq -r '.status' "$O2" 2>/dev/null)" == ok ]] &&
   [[ "$(jq -r '.data.defects[0] | .class + "|" + (.reviewers | join(";"))' "$O2" 2>/dev/null)" == "no-caller|"*"Gemini 4 Hydrogen (High)"* ]]; then
   ok "без змінних середовища читає журнал і реєстр репозиторію (рецензенти PR #351)"
