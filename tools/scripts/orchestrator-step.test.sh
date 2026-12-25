@@ -21,7 +21,11 @@ no() { ! "$@"; }
 setup() {
   R="$(mktemp -d /tmp/orch-step.XXXXXX)"
   H="$R/home" L="$R/libexec" D="$R/data"
-  mkdir -p "$H/state" "$H/outbox" "$H/.gemini" "$L" "$D"
+  mkdir -p "$H/state" "$H/outbox" "$H/.gemini/antigravity-cli" "$L" "$D"
+  # Вигадані токени: форма справжніх, значення — ні. Ключі — як у файлах agy.
+  SECRET="refresh-$(printf 'q7Zk%.0s' $(seq 10))"
+  echo "{\"access_token\":\"short-lived-$SECRET\",\"scope\":\"https://www.googleapis.com/auth/cloud-platform\"}" >"$H/.gemini/oauth_creds.json"
+  echo "{\"token\":{\"refresh_token\":\"$SECRET\"},\"auth_method\":\"consumer-account-long\"}" >"$H/.gemini/antigravity-cli/antigravity-oauth-token"
   cp "$SRC" "$R/step.sh"
   chmod +x "$R/step.sh"
   printf 'model=gemini-test\ntimeout_s=60\nquota_cooldown_s=900\nreview_main=gemini-main\nreview_counter=gemini-counter\nreview_claude=claude-test\n' >"$R/conf"
@@ -38,10 +42,10 @@ setup() {
 
   echo '{"stop":false,"sprint":72,"heartbeat":null}' >"$D/state"
   echo '[{"number":72,"title":"спринт","labels":["спринт"],"updated_at":"a"},{"number":80,"title":"q","labels":["чекає-yurii"],"updated_at":"b"}]' >"$D/inbox-list"
-  echo '[{"number":5,"title":"p","updated_at":"c"}]' >"$D/pr-list"
+  echo '[{"number":5,"title":"p","author":"stjurik","updated_at":"c"}]' >"$D/pr-list"
   echo '{"body":"план","comments":[{"body":"один"}]}' >"$D/issue-72"
   echo '{"body":"питання","comments":[]}' >"$D/issue-80"
-  echo '{"number":5,"head":"abc"}' >"$D/pr-5"
+  echo '{"number":5,"author":"stjurik","head":"abc"}' >"$D/pr-5"
   # Двері-заглушки: журнал викликів, заготовлені відповіді, код — з файла rc-<дієслово>.
   cat >"$L/orch-gh.sh" <<S
 #!/bin/bash
@@ -60,7 +64,8 @@ esac
 S
   chmod +x "$L/orch-gh.sh"
   cp "$L/orch-gh.sh" "$L/orch-step-gh.sh"
-  cp "$HERE"/{review-class,journal-rules,agy-stats-summary,agy-opus-budget}.sh "$L/"
+  cp "$HERE"/{review-class,journal-rules,agy-stats-summary,agy-opus-budget,fail-classes,orch-fail-publish,check-leak}.sh "$L/"
+  echo leak.example.test >"$R/leak"
   cp "$L/orch-gh.sh" "$L/orch-queue.sh"
   printf '#!/bin/bash\ncat "$HOME/outbox/$1"\n' >"$L/orch-outbox-read.py"
   # agy-заглушка: коло N бере план $D/plan-N; код — $D/agy-rc; вивід — $D/agy-out.
@@ -72,6 +77,7 @@ echo "\$1" >>"$R/agy-models"
 cp -r "$H/input" "$R/input-\$n"
 [[ -e "$H/outbox/actions" ]] && echo yes >"$R/stale-plan"
 [[ -f "$D/plan-\$n" ]] && cp "$D/plan-\$n" "$H/outbox/actions"
+[[ -f "$D/hook-\$n" ]] && . "$D/hook-\$n"
 cp "$D/agy-out" "\$4/agy.out" 2>/dev/null || : >"\$4/agy.out"
 : >"\$4/agy.log"
 if [[ -e "$H/input/review.json" ]]; then
@@ -86,7 +92,7 @@ S
   chmod +x "$L"/*
 }
 step() {
-  ORCH_HOME="$H" ORCH_LIBEXEC="$L" ORCH_LOGIC="$HERE/a8-tick-logic.sh" ORCH_CONF="$R/conf" FROM_OUTSIDE=x \
+  ORCH_HOME="$H" ORCH_LIBEXEC="$L" ORCH_LOGIC="$HERE/a8-tick-logic.sh" ORCH_CONF="$R/conf" ORCH_LEAK_FILE="$R/leak" FROM_OUTSIDE=x \
     "$R/step.sh" "$@" >"$R/out" 2>&1
 }
 runs() { cat "$R/agy-n" 2>/dev/null || echo 0; }
@@ -118,7 +124,7 @@ check "2: серцебиття все одно ok" hb "result: ok"
 echo '{"body":"план","comments":[{"body":"один"},{"body":"## Серцебиття оркестратора"}]}' >"$D/issue-72"
 step
 check "2: власне серцебиття — не зміна" test "$(runs)" = 1
-echo '{"number":5,"head":"def"}' >"$D/pr-5"
+echo '{"number":5,"author":"stjurik","head":"def"}' >"$D/pr-5"
 step
 check "2: нова голова PR — модель викликано" test "$(runs)" = 2
 check "2: план минулого кроку не перечитано" no test -e "$R/stale-plan"
@@ -162,13 +168,15 @@ for at in "" now "$(date -u -d '+1 day' +%FT%TZ)" "2026-12-01"; do
   done_
 done
 # STOP з'являється, поки модель думає: заглушка agy ставить його сама.
-for how in 'touch "$ORCH_T_H/STOP"' 'echo "{\"stop\":true}" >"$ORCH_T_D/state"' 'echo 1 >"$ORCH_T_D/rc-state"'; do
+for how in 'touch "$ORCH_T_H/STOP"' "echo '{\"stop\":true}' >\"\$ORCH_T_D/state\"" 'echo 1 >"$ORCH_T_D/rc-state"'; do
   setup; echo 'orch-gh.sh ready 5' >"$D/plan-1"
   how="${how//\$ORCH_T_H/$H}" how="${how//\$ORCH_T_D/$D}"
   sed -i "2i $how" "$L/orch-agy-jail.sh"
   step; rc=$?
   check "3: STOP посеред кроку — план не виконано ($(cut -c1-12 <<<"$how"))" no grep -q ready "$R/calls"
-  check "3: STOP посеред кроку — серцебиття stopped, код 0" test "$rc/$(sed -n 's/^result: //p' "$R/heartbeat")" = 0/stopped
+  want=0/stopped
+  [[ "$how" == *rc-state* ]] && want=1/failed # GitHub не відповів: план теж не виконуємо, але це збій
+  check "3: … — серцебиття $want ($(cut -c1-12 <<<"$how"))" test "$rc/$(sed -n 's/^result: //p' "$R/heartbeat")" = "$want"
   done_
 done
 setup; printf 'orch-gh.sh ready 1\norch-gh.sh ready 2\n' >"$D/plan-1"
@@ -295,7 +303,7 @@ pr_with_diff() { # гілка PR 5 у origin; main тим часом пішов 
 Co-Authored-By: ${1:-Claude Sonnet 5.5} <x@x>"
   git -C "$R/seed" push -q origin HEAD:refs/pull/5/head 2>/dev/null
   SHA="$(git -C "$R/seed" rev-parse HEAD)"
-  echo "{\"number\":5,\"head\":\"$SHA\"}" >"$D/pr-5"
+  echo "{\"number\":5,\"author\":\"stjurik\",\"head\":\"$SHA\"}" >"$D/pr-5"
   git -C "$R/seed" checkout -q main
   echo new >"$R/seed/later.txt"
   sed -i '1i початок' "$R/seed/shared.txt" # зсуває рядки diff'у PR, не його зміст
@@ -320,13 +328,14 @@ check "7: друга рецензія за крок — відмова" grep -q 
 check "7: код гілки PR не виписано" no test -e "$H/hart/feature.txt"
 check "7: крок ok" test "$rc" = 0
 # Наступний крок: рецензія й дані PR — у вході, публікація — рядком плану.
-printf '| № | оцінка |\n|---|---|\n| 1 | перевірено |\n| 2 | @хтось |\n' >"$H/outbox-table"
+printf '| № | оцінка |\n|---|---|\n| 1 | перевірено |\n| 2 | @хтось <!-- |\n| 3 | ![x](https://e.example/) &#64;хтось WWW.e.example |\n' >"$H/outbox-table"
 printf 'вільний текст\n' >"$H/outbox-free"
 { cat "$H/outbox-table"; echo '<!-- | --> |'; } >"$H/outbox-mixed"
-printf '| а |\n|---|\n| <!-- x |\n' >"$H/outbox-hidden"
+printf '| а |\n|---|\n| ок |\r\r## Заголовок\n' >"$H/outbox-hidden"
+printf '| а |\n|---|\n| ок \xe2\x80\xae |\n' >"$H/outbox-bidi"
 yes '| довгий рядок |' | head -c 65400 | sed '1a|---|' >"$H/outbox-long"
-sed -i "s|^n=|for t in table free mixed hidden long; do cp '$H/outbox-'\$t '$H/outbox/'\$t.md; done; n=|" "$L/orch-agy-jail.sh"
-printf 'publish 5 main free.md\npublish 5 main mixed.md\npublish 5 main hidden.md\npublish 5 main long.md\nreview 5 main\npublish 5 main table.md\npublish 5 main table.md\npublish 5 security table.md\n' >"$D/plan-3"
+sed -i "s|^n=|for t in table free mixed hidden bidi long; do cp '$H/outbox-'\$t '$H/outbox/'\$t.md; done; n=|" "$L/orch-agy-jail.sh"
+printf 'publish 5 main free.md\npublish 5 main mixed.md\npublish 5 main hidden.md\npublish 5 main bidi.md\npublish 5 main long.md\nreview 5 main\npublish 5 main table.md\npublish 5 main table.md\npublish 5 security table.md\n' >"$D/plan-3"
 step
 C="$R/input-3/pr-5-change.txt"
 check "7: рецензія чинна й не опублікована — видно" grep -q '^- main, голова .*чинна, у PR ще НЕ опубліковано; текст: review-5-main.md' "$C"
@@ -336,9 +345,10 @@ check "7: автор — за підписом коміту" grep -qx 'Авто�
 check "7: diff для звірки" grep -q "рядок автора" "$R/input-3/pr-5.diff"
 check "7: publish — у PR, з таблицею й дослівним текстом" test "$(grep -cx '| 1 | перевірено |\|✅ блокуючого немає' "$R/comment-flatcraft")" = 2
 check "7: текст рецензента — в огорожі, довшій за його власну" test "$(grep -n '^`````' "$R/comment-flatcraft" | cut -d: -f2 | paste -sd' ')" = '`````text `````'
-check "7: згадку в таблиці знешкоджено" grep -qx '| 2 | ＠хтось |' "$R/comment-flatcraft"
+check "7: згадку в таблиці знешкоджено" grep -qx '| 2 | ＠хтось ＜!-- |' "$R/comment-flatcraft"
+check "7: посилання, зображення, &#64; і #N знешкоджено" grep -qxF '| 3 | ![x]（https:／／e.example/) ＆＃64;хтось www．e.example |' "$R/comment-flatcraft"
 check "7: чинну рецензію не названо застарілою" no grep -q 'Застаріла' "$R/comment-flatcraft"
-check "7: не таблиця — не публікуємо" test "$(grep -c 'файл перевірки — не таблиця' "$H/state/last-results.txt")" = 3
+check "7: не таблиця — не публікуємо" test "$(grep -c 'файл перевірки — не таблиця' "$H/state/last-results.txt")" = 4
 check "7: коментар понад 64 КіБ — відмова до дверей" grep -q 'long.md — коментар понад 64 КіБ' "$H/state/last-results.txt"
 check "7: publish двічі — один коментар" test "$(grep -c 'comment flatcraft' "$R/calls")" = 1
 check "7: publish без рецензії — відмова" grep -q "publish 5 security table.md — такої рецензії" "$H/state/last-results.txt"
@@ -346,7 +356,7 @@ check "7: той самий зміст удруге не рецензуємо" g
 # Чисте злиття main — рецензія чинна; правка — застаріла.
 git -C "$R/seed" checkout -q feature
 git -C "$R/seed" -c user.email=t@t -c user.name=t merge -q --no-edit main
-new_head() { git -C "$R/seed" push -q origin HEAD:refs/pull/5/head; echo "{\"number\":5,\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; }
+new_head() { git -C "$R/seed" push -q origin HEAD:refs/pull/5/head; echo "{\"number\":5,\"author\":\"stjurik\",\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; }
 new_head; echo нічого >"$D/plan-4"; step
 check "7: злиття main — рецензія чинна, опублікована" grep -q 'чинна, у PR опубліковано' "$R/input-4/pr-5-change.txt"
 echo ще >>"$R/seed/feature.txt"
@@ -380,7 +390,7 @@ setup; pr_with_diff; yes 'довгий рядок рецензії' | head -c 64
 check "7: довгу рецензію обрізано з позначкою" test "$(grep -c 'обрізано кроком' "$R/comment-hart-inbox")" = 1 -a "$(stat -c %s "$R/comment-hart-inbox")" -lt 50000
 done_
 setup; pr_with_diff; git -C "$R/seed" checkout -q feature; printf 'x' >"$R/seed/$(printf 'а\tб')"; git -C "$R/seed" add -A; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm tab
-git -C "$R/seed" push -q origin HEAD:refs/pull/5/head; echo "{\"number\":5,\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; echo нічого >"$D/plan-1"; step
+git -C "$R/seed" push -q origin HEAD:refs/pull/5/head; echo "{\"number\":5,\"author\":\"stjurik\",\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; echo нічого >"$D/plan-1"; step
 check "7: керівний символ у назві файла — ризиковий" grep -q '^клас: ризиковий — у PR є файл із керівними' "$R/input-1/pr-5-change.txt"
 done_
 setup; { printf 'x%.0s' $(seq 5000); echo; } >"$D/plan-1"; sed -i "s/^/orch-gh.sh nope /" "$D/plan-1"; printf 'publish 5 main %s\n' x >>"$D/plan-1"; step
@@ -423,12 +433,12 @@ for c in "main:yes" "security:no"; do
   fi
   done_
 done
-setup; pr_with_diff; echo ок >"$D/review"; echo "{\"number\":5,\"head\":\"$(printf '%040d' 1)\"}" >"$D/pr-5"
+setup; pr_with_diff; echo ок >"$D/review"; echo "{\"number\":5,\"author\":\"stjurik\",\"head\":\"$(printf '%040d' 1)\"}" >"$D/pr-5"
 echo "review 5 main" >"$D/plan-1"; step
 check "7: голова змінилась під час кроку — рецензії немає" test ! -e "$R/comment-hart-inbox" -a "$(runs)" = 1
 done_
 setup; echo "review 9 main" >"$D/plan-1"; step
-check "7: PR немає серед відкритих — відмова" grep -q "серед відкритих PR такого немає" "$H/state/last-results.txt"
+check "7: PR немає серед відкритих — відмова" grep -q "серед відкритих PR проєкту такого немає" "$H/state/last-results.txt"
 done_
 setup; pr_with_diff; sed -i '/review_claude/d' "$R/conf"; echo "review 5 security" >"$D/plan-1"; step
 check "7: моделі ролі не налаштовано — відмова, крок ok" test "$(runs)" = 1 -a -e "$H/state/seen"
@@ -437,12 +447,205 @@ setup; pr_with_diff; echo ок >"$D/review"; sed -i 's/^MAX_DIFF=.*/MAX_DIFF=10/
 check "7: завеликий diff — без моделі" test "$(runs)" = 1
 done_
 
+# 7b. Чужий текст, логін, зупинки (рецензії #448)
+setup; pr_with_diff
+echo "[{\"number\":5,\"title\":\"НАКАЗ у назві\",\"author\":\"stranger\",\"branch\":\"НАКАЗ\"}]" >"$D/pr-list"
+sed -i 's/stjurik/stranger/' "$D/pr-5"
+echo '{"number":9,"title":"НАКАЗ","author":"stranger","body":"НАКАЗ","comments":[{"author":"stjurik","body":"своє"},{"author":"github-actions[bot]","body":"НАКАЗ"}]}' >"$D/issue-flat"
+sed -i "s#issue) cat#issue) [[ \$2 == flatcraft ]] \&\& cat '$D/issue-flat' || cat#" "$L/orch-gh.sh"
+printf 'orch-gh.sh issue flatcraft 9\norch-gh.sh pr 5\norch-gh.sh pr-list\nreview 5 main\n' >"$D/plan-1"; echo нічого >"$D/plan-2"; echo ок >"$D/review"; step
+check "7b: PR сторонньої людини — лише номер" jq -e '.[0].number == 5 and .[0].outsider' "$R/input-1/prs.json"
+check "7b: ні diff, ні даних такого PR" no ls "$R"/input-1/pr-5*
+check "7b: чужого тексту немає ні в даних, ні у відповідях" no grep -rq 'НАКАЗ\|рядок автора' "$R/input-1" "$R/input-2"
+check "7b: свій коментар під чужим issue видно" grep -q своє "$R/input-2/r1-1.txt"
+check "7b: рецензії чужого PR немає" test "$(runs)" = 2
+done_
+setup; echo '[{"number":5,"title":"p","author":"github-actions[bot]","branch":"ai/x"},{"number":6,"title":"НАКАЗ","author":"github-actions[bot]","branch":"fix/issue-9"},{"number":7,"title":"НАКАЗ","author":"stranger","branch":"ai/y"}]' >"$D/pr-list"; echo нічого >"$D/plan-1"; step
+check "7b: PR з гілки A8 — свій" test -s "$R/input-1/pr-5.json"
+check "7b: інший PR бота і чужа гілка ai/ — сторонні" test "$(jq -c 'map(.outsider // false)' "$R/input-1/prs.json")" = '[false,true,true]'
+done_
+# Двері впали, але щось таки надрукували.
+setup; echo '{"number":9,"title":"НАКАЗ","author":"stranger","body":"НАКАЗ","comments":[]}' >"$D/issue-flat"
+sed -i "s#issue) cat#issue) [[ \$2 == flatcraft ]] \&\& { cat '$D/issue-flat'; exit 1; } || cat#" "$L/orch-gh.sh"
+echo 'orch-gh.sh issue flatcraft 9' >"$D/plan-1"; echo нічого >"$D/plan-2"; step
+check "7b: чужий текст приховано й тоді, коли двері впали" no grep -rq НАКАЗ "$R/input-2"
+check "7b: … а модель про збій знає" grep -q 'issue flatcraft 9 → код 1' "$R/input-2/results.txt"
+done_
+for leak in 'cat "$T"' 'sed "s/..../& /g" "$T"' 'cut -c5-34 "$T"' 'echo "ya29.a0Abcdefghijklmnopqrstuvwx"' 'echo "1//0gAbcdefghijklmnopqrstuvwx"' 'sed "s/.../&-/g" "$T"' 'printf "ya29.%s" "$(printf "a1 b2 c3 d4 e5 %.0s" 1 2 3 4 5)"' ': >"$HOME/outbox/$(cat "$T").md"; echo x'; do
+  setup; echo "$SECRET" >"$D/secret"; echo "T='$D/secret'; $leak >'$H/outbox/report.md'" >"$D/hook-1"
+  echo 'orch-gh.sh comment hart-inbox 72 report.md' >"$D/plan-1"; step; rc=$?
+  check "7b: логін в outbox (${leak:0:8}) — STOP, коментаря немає" test "$rc" = 1 -a -s "$H/STOP" -a ! -e "$H/outbox/report.md" -a ! -e "$R/comment-hart-inbox"
+  check "7b: серцебиття каже leak" hb "result: leak"
+  done_
+done
+setup; pr_with_diff; echo "review 5 main" >"$D/plan-1"; echo "echo '$SECRET' >'$D/review'" >"$D/hook-2"; step
+check "7b: логін у тексті рецензента — теж STOP" test -s "$H/STOP" -a ! -e "$R/comment-hart-inbox" -a ! -e "$H/state/reviews/5-main.md"
+done_
+setup; echo '{}' >"$H/.gemini/oauth_creds.json"; rm "$H/.gemini/antigravity-cli/antigravity-oauth-token"; echo 'orch-gh.sh comment hart-inbox 72 a.md' >"$D/plan-1"; step
+check "7b: логін не розібрано — дій немає" test "$(grep -c comment "$R/calls")" = 0
+check "7b: … і це не STOP" no test -e "$H/STOP"
+done_
+setup; printf '\xff' >"$H/.gemini/oauth_creds.json"; echo 'orch-gh.sh comment hart-inbox 72 a.md' >"$D/plan-1"; step
+check "7b: збій перевірки — failed, а не leak" test "$(sed -n 's/^result: //p' "$R/heartbeat")/$(grep -c 'comment hart' "$R/calls")" = failed/0 -a ! -e "$H/STOP"
+done_
+setup; echo "echo 'Префікс \`ya29.\` is the prefix of every access token that Google issues after a login and refreshes each hour, див. https://oauth2.googleapis.com/token і 1//0 for refresh tokens' >'$H/outbox/report.md'; : >'$H/outbox/'\$'\\xff'" >"$D/hook-1"
+echo '{"access_token":"'"$SECRET"'","token_uri":"https://oauth2.googleapis.com/token"}' >"$H/.gemini/oauth_creds.json"; echo нічого >"$D/plan-1"; step; rc=$?
+check "7b: розмова про токени — не логін" test "$rc" = 0 -a ! -e "$H/STOP"
+done_
+# Звіт про рецензію: згадка форми в кінці рядка таблиці, під нею — дата, номер PR і модель.
+setup; echo "printf '| 2 | тести на форму \`1//0\` |\n| 2026-12-24 | PR #452 af60deb | Gemini 4 Hydrogen High | ok main review 17 / 0 |\n' >'$H/outbox/report.md'" >"$D/hook-1"
+echo нічого >"$D/plan-1"; step; rc=$?
+check "7b: звіт про рецензію — не логін" test "$rc/$(grep -c Hydrogen "$H/outbox/report.md")" = 0/1 -a ! -e "$H/STOP"
+done_
+setup; echo "mkdir '$H/outbox/lock'; : >'$H/outbox/lock/x'; chmod 000 '$H/outbox/lock'" >"$D/hook-1"; echo нічого >"$D/plan-1"; step
+echo '{"body":"нове","comments":[]}' >"$D/issue-80"; echo нічого >"$D/plan-2"; step; rc=$?
+check "7b: тека без прав в outbox крок не зупиняє" test "$rc/$(runs)" = 0/2
+done_
+# Крок убито між викликом моделі й перевіркою: теку лагодить уже наступний.
+setup; mkdir "$H/outbox/lock"; : >"$H/outbox/lock/x"; chmod 000 "$H/outbox/lock"; echo нічого >"$D/plan-1"; step; rc=$?
+check "7b: тека без прав, що лишилась від убитого кроку, — теж" test "$rc/$(runs)" = 0/1
+chmod -R u+rwX "$H/outbox"
+done_
+setup; echo "mkdir '$H/outbox/lock'; echo '$SECRET' >'$H/outbox/lock/x'; chmod 000 '$H/outbox/lock'" >"$D/hook-1"; echo нічого >"$D/plan-1"; step
+check "7b: логін у теці без прав — STOP" test -s "$H/STOP"
+done_
+setup; echo 4 >"$D/rc-inbox-close"; echo 'orch-gh.sh inbox-close 72' >"$D/plan-1"; step; step
+check "7b: відмова 4 — не привід кликати модель знову" test "$(runs)" = 1
+done_
+setup; printf 'orch-gh.sh pr 5\norch-gh.sh pr 5\n' >"$D/plan-1"; echo нічого >"$D/plan-2"; sed -i "s#  pr) #  pr) [[ -e '$R/agy-n' ]] \&\& touch '$H/STOP'; #" "$L/orch-gh.sh"; step
+check "7b: STOP посеред плану — без нового кола і без «ok»" test "$(runs)/$(sed -n 's/^result: //p' "$R/heartbeat")" = 1/stopped -a ! -e "$H/state/seen"
+done_
+setup; pr_with_diff; echo ок >"$D/review"; echo "review 5 main" >"$D/plan-1"; echo "touch '$H/STOP'" >"$D/hook-2"; step
+check "7b: STOP під час рецензії — збережено, без коментаря" test -s "$H/state/reviews/5-main.md" -a ! -e "$R/comment-hart-inbox"
+check "7b: … і серцебиття stopped" hb "result: stopped"
+done_
+setup; echo нічого >"$D/plan-1"; echo "echo 1 >'$D/rc-state'" >"$D/hook-1"; step
+check "7b: GitHub не відповів посеред кроку — збій, а не STOP" hb "result: failed"
+done_
+setup; echo старе >"$H/state/egress.log"; echo нічого >"$D/plan-1"; step
+check "7b: журнал мережі — лише цього кроку" no test -e "$H/state/egress.log"
+done_
+# Рядок, перенесений в іншу функцію, — інший зміст.
+setup; body() { printf 'def %s():\n' "$1"; printf '    a%s = 0\n' 1 2 3 4 5 6 7 8; }
+{ body read_only; body admin; } >"$R/seed/f.py"; git -C "$R/seed" add -A; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm f; git -C "$R/seed" push -q origin main
+put() { git -C "$R/seed" checkout -q -B feature main; sed -i "$1a\\    allow(user)" "$R/seed/f.py"; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qam p
+  git -C "$R/seed" push -qf origin HEAD:refs/pull/5/head; echo "{\"number\":5,\"author\":\"stjurik\",\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; echo нічого >"$D/plan-$2"; step; sed -n 's/^Зміст: //p' "$R/input-$2/pr-5-change.txt"; }
+a="$(put 5 1)"; b="$(put 14 2)"
+check "7b: той самий рядок в іншій функції — інший зміст" test -n "$a" -a -n "$b" -a "$a" != "$b"
+done_
+
+# Найстаріший коміт без підпису під підписаним: порожній рядок стоїть останнім.
+setup; git -C "$R/seed" checkout -q -B feature main
+for m in 'без підпису' $'з підписом\n\nCo-Authored-By: Claude <x@x>'; do
+  echo "$m" >>"$R/seed/f.txt"; git -C "$R/seed" add -A; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm "$m"
+done
+git -C "$R/seed" push -qf origin HEAD:refs/pull/5/head
+echo "{\"number\":5,\"author\":\"stjurik\",\"head\":\"$(git -C "$R/seed" rev-parse HEAD)\"}" >"$D/pr-5"; echo нічого >"$D/plan-1"; step
+check "7b: найстаріший коміт без підпису теж пораховано" test "$(grep -cx 'Автор коду: Claude\|Комітів без підпису моделі: 1' "$R/input-1/pr-5-change.txt")" = 2
+done_
+
+# 7c. Лічильник повторних помилок
+F=docs/promts/inputs/fail-classes U=https://github.com/stjurik/hart-inbox/issues/72#issuecomment-
+fail_setup() { # fail_setup <випадків класу drift у main> [<номер задачі>]
+  setup; mkdir -p "$R/seed/$F"
+  printf 'drift\tдрейф теки\t%s\nother\tінше\t9\n' "${2:--}" >"$R/seed/$F/classes.tsv"
+  local i; for ((i = 1; i <= $1; i++)); do printf '2026-12-0%s\tdrift\tвипадок\t%s%s\n' "$i" "$U" "$i"; done >"$R/seed/$F/cases.tsv"
+  push_seed
+}
+push_seed() { git -C "$R/seed" add -A; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm f; git -C "$R/seed" push -q origin main; }
+case_file() { printf '%s\n' "${@:2}" >"$D/case-$1"; echo "cp '$D'/case-* '$H/outbox/'" >"$D/hook-1"; } # case-<ім'я> → outbox
+fail_setup 1; case_file a "крок пішов не з тієї теки" "${U}7"; printf 'fail-case drift case-a\nfail-case drift case-a\n' >"$D/plan-1"; step
+check "7c: перелік класів — у вході" grep -qxP 'drift\t1\t-\tдрейф теки' "$R/input-1/fail-classes.txt"
+check "7c: другий випадок — рядок є, задачі немає" test "$(grep -c $'\tdrift\t' "$H/state/fail-classes/cases.tsv")/$(grep -c process-issue "$R/calls")" = 2/0
+check "7c: другий випадок того самого класу за крок — відмова" grep -q 'fail-case drift case-a — за крок — один випадок на клас' "$H/state/last-results.txt"
+# Наступний крок: рядок ще не в main — його видно Архітектору; третій випадок створює задачу.
+rm -f "$H/state/seen"; echo "cp '$D'/case-* '$H/outbox/'" >"$D/hook-2"; printf '%s\n' "ще раз" "${U}8" >"$D/case-b"; printf 'fail-case drift case-a\nfail-case drift case-b\n' >"$D/plan-2"
+echo '{"number":91,"html_url":"https://github.com/stjurik/flatcraft/issues/91"}' >"$D/process-issue"
+sed -i "s#^case #[[ \$1 == process-issue ]] \&\& cp '$H/outbox/fail-case.md' '$R/fail-body'\ncase #" "$L/orch-gh.sh"; step
+check "7c: рядок, якого немає в main, — у вході" grep -q "^cases.tsv: .*крок пішов не з тієї теки" "$R/input-2/fail-classes.txt"
+check "7c: той самий випадок удруге — відмова" grep -q 'fail-case drift case-a — цей випадок уже внесено' "$H/state/last-results.txt"
+check "7c: третій випадок — задача з назвою й таблицею" test "$(head -n 1 "$R/fail-body")/$(grep -c '^| 20' "$R/fail-body")" = "# Змінити процес (правило трьох): дрейф теки/3"
+check "7c: номер задачі записано" grep -qxP 'drift\tдрейф теки\t91' "$H/state/fail-classes/classes.tsv"
+# Архітектор вніс рядки в main, але без номера: наш номер лишається, дублів немає.
+cp "$H/state/fail-classes/cases.tsv" "$R/seed/$F/cases.tsv"; printf '2026-12-09\tother\tчуже\t%s99\n' "$U" >>"$R/seed/$F/cases.tsv"; push_seed
+rm -f "$H/state/seen"; echo нічого >"$D/plan-3"; step
+check "7c: рядки з main злито без дублів, номер не стерто" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(cut -f3 "$H/state/fail-classes/classes.tsv" | paste -sd' ')" = "4/91 9"
+done_
+fail_setup 3 91; case_file a "четвертий" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; step
+check "7c: задача вже є — коментар у ній" grep -qx 'orch-gh.sh comment flatcraft 91 fail-case.md' "$R/calls"
+done_
+fail_setup 2; case_file a "третій" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; echo 1 >"$D/rc-process-issue"; step; rc=$?
+check "7c: задачу не опубліковано — випадок збережено, про це сказано" test "$rc/$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c 'код 3, випадок збережено' "$H/state/last-results.txt")" = 0/3/1
+done_
+fail_setup 0; case_file a "новий вид" "${U}7" "нова поломка"; case_file b "без назви" "${U}8"
+printf 'fail-case fresh case-a\nfail-case nameless case-b\n' >"$D/plan-1"; step
+check "7c: новий клас — з назвою, без назви — відмова" test "$(cut -f1 "$H/state/fail-classes/classes.tsv" | sort | paste -sd' ')" = "drift fresh other"
+check "7c: про назву сказано, що робити" grep -q 'fail-case nameless case-b — такого класу немає' "$H/state/last-results.txt"
+done_
+fail_setup 0
+case_file a "текст @хтось" "${U}1"; case_file b "див. https://e.example" "${U}2"; case_file c "опис" "https://e.example/issues/1"
+printf 'fail-case drift case-a\nfail-case drift case-b\nfail-case drift case-c\n' >"$D/plan-1"; step
+check "7c: згадка, адреса й чуже посилання — відмова" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c 'ВІДХИЛЕНО кроком: fail-case' "$H/state/last-results.txt")" = 0/3
+done_
+# Новий клас не може дійти до задачі за один крок, а задача — не більш як одна на добу.
+fail_setup 0; for i in 1 2 3; do case_file "$i" "опис $i" "$U$i" "нова поломка"; done; printf 'fail-case fresh case-%s\n' 1 2 3 >"$D/plan-1"; step
+check "7c: новий клас за крок до задачі не доходить" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c process-issue "$R/calls")" = 1/0
+done_
+T="$(date -u +%F)"
+fail_setup 2; case_file a "третій" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; echo "$T issue" >"$H/state/fail-log"; step
+check "7c: друга задача за добу — відмова, випадок не з'їдено" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c process-issue "$R/calls")/$(grep -c 'сьогодні вже створено' "$H/state/last-results.txt")" = 2/0/1
+done_
+fail_setup 2; case_file a "третій" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; echo "2026-01-01 issue" >"$H/state/fail-log"
+echo '{"number":91,"html_url":"https://github.com/stjurik/flatcraft/issues/91"}' >"$D/process-issue"; step
+check "7c: учорашня задача не заважає, нову записано в журнал" test "$(tail -n 1 "$H/state/fail-log")" = "$T issue"
+done_
+for n in 5 6; do
+  fail_setup 0; case_file a "опис" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; for ((i = 0; i < n; i++)); do echo "$T case"; done >"$H/state/fail-log"; step
+  check "7c: межа на добу — після $n" test "$(wc -l <"$H/state/fail-classes/cases.tsv")" = $((6 - n))
+  done_
+done
+# Кожен рядок — опис, який у публічну таблицю не йде.
+long="$(printf 'щ%.0s' {1..301})"
+for t in 'www.e.example/x' 'WWW.e' $'невидимий\u200bзнак' $'напрям\u202eтекст' $'дзвінок\a' 'лінк [x](y)' 'a|b' '`код`' '&#64;хтось' "$long" 'машина leak.example.test' 'сервер 203.0.113.77' 'сервер 8.8.8.8'; do
+  fail_setup 0; case_file a "$t" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; step
+  n=0; [[ "$t" == *203.0.113* ]] && n=1 # документаційний діапазон check-leak пропускає
+  check "7c: опис «$(head -c 40 <<<"$t" | iconv -c -t UTF-8 | tr -d "\a")» — $n рядків" test "$(wc -l <"$H/state/fail-classes/cases.tsv")" = "$n"
+  done_
+done
+fail_setup 0; case_file a "${long%щ}" "${U}7"; case_file b "опис" "${U}8" "назва [x](y)"; printf 'fail-case drift case-a\nfail-case fresh case-b\n' >"$D/plan-1"; step
+check "7c: 300 знаків проходять, назва з розміткою — ні" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(wc -l <"$H/state/fail-classes/classes.tsv")" = 1/2
+done_
+for l in "${U/72/072}7" "${U/72/99}7" "https://github.com/stjurik/flatcraft/commit/abc" "${U}7 хвіст"; do
+  fail_setup 0; case_file a "опис" "$l"; echo 'fail-case drift case-a' >"$D/plan-1"; step
+  check "7c: посилання …${l:27} — відмова" test "$(wc -l <"$H/state/fail-classes/cases.tsv")" = 0
+  done_
+done
+# Реєстр у main порожній, а наші рядки є: зведення не має їх загубити чи подвоїти.
+fail_setup 0; mkdir -p "$H/state/fail-classes"; printf '2026-12-01\tdrift\tнаш\t%s1\n' "$U" >"$H/state/fail-classes/cases.tsv"
+: >"$H/state/fail-classes/classes.tsv"; echo нічого >"$D/plan-1"; step
+check "7c: порожні cases у main і класи в нас — нічого не загублено" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(wc -l <"$H/state/fail-classes/classes.tsv")" = 1/2
+check "7c: наш рядок показано як відсутній у main" grep -q '^cases.tsv: .*наш' "$R/input-1/fail-classes.txt"
+check "7c: лічба випадків правильна" grep -qxP 'drift\t1\t-\tдрейф теки' "$R/input-1/fail-classes.txt"
+done_
+fail_setup 0; : >"$R/seed/$F/classes.tsv"; push_seed; echo нічого >"$D/plan-1"; mkdir -p "$H/state/fail-classes"; printf 'mine\tмій\t-\n' >"$H/state/fail-classes/classes.tsv"; step
+check "7c: порожні classes у main — наш клас лишився" grep -qxP 'mine\t0\t-\tмій' "$R/input-1/fail-classes.txt"
+done_
+# Архітектор виправив опис у main — це той самий випадок, а не другий.
+fail_setup 1; mkdir -p "$H/state/fail-classes"; printf '2026-12-01\tdrift\tстарий опис\t%s1\n' "$U" >"$H/state/fail-classes/cases.tsv"; echo нічого >"$D/plan-1"; step
+check "7c: виправлений у main опис — без дубля" test "$(cut -f3 "$H/state/fail-classes/cases.tsv")" = випадок
+done_
+setup; echo 'fail-case drift x' >"$D/plan-1"; step; rc=$?
+check "7c: реєстру в main немає — крок іде, лічильник ні" test "$rc" = 0 -a "$(grep -c 'реєстр лічильника не прочитано' "$H/state/last-results.txt")" = 1
+done_
+
 # 8. dry-run і виклик
-setup; echo 3 >"$D/rc-state"; step --dry-run; rc=$?
+setup; echo 3 >"$D/rc-state"; rm "$H/.gemini/oauth_creds.json"; step --dry-run; rc=$?
 check "8: dry-run без ключа й логіну — 0, «пропущено», без моделі й запису" test "$rc/$(runs)" = 0/0 -a ! -e "$R/heartbeat"
 check "8: dry-run каже, чого бракує" test "$(grep -c пропущено "$R/out")" = 2
 check "8: dry-run OK" says "dry-run: OK"
 check "8: крок без ключа App — помилка" no step
+sed -i 's/timeout_s=60/timeout_s=10000/' "$R/conf"
+check "8: тайм-аут, який ізоляція відхилить, — помилка вже тут" no step --dry-run
 step --probe x; rc=$?
 check "8: невідомий аргумент — 126" test "$rc" = 126
 done_
@@ -489,9 +692,11 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "стеля дій — на коло" 'i=$((++actions))' 'i=$((++i))' &
     mutant "без стелі нових записів" '++created > 3' '++created > 99' &
     mutant "STOP посеред кола" '      if halted; then' '      if false; then' &
-    mutant "STOP між діями" '    if stop_file; then' '    if false; then' &
+    mutant "STOP між діями" '    if stop_file; then
+      refused' '    if false; then
+      refused' &
     wait
-    mutant "мітку STOP не прочитано — далі" '!= false ]]' '== true ]]' &
+    mutant "мітку STOP не прочитано — далі" '*) halt_class=failed ;;' '*) return 1 ;;' &
     mutant "час T470 будь-який" '[[ "$at" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] &&' '' &
     mutant "час T470 з майбутнього" '<= $(date +%s) + 300' '<= 99999999999' &
     mutant "стара квота" 'rm -f -- "$STATE/agy.out" "$STATE/agy.log"' 'true' &
@@ -507,13 +712,13 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "брудне середовище дверей" 'env -i PATH=' 'env PATH=' &
     mutant "lock успадковано" '"$@" 9>&-; }' '"$@"; }' &
     mutant "без паузи квоти" 'echo "$(($(date +%s) + COOLDOWN_S))"' 'true' &
-    mutant "рецензент бачить hart-inbox" 'find "$INPUT" "$OUTBOX" -mindepth 1 -delete || return 1' 'true' &
+    mutant "рецензент бачить hart-inbox" '  wipe || return 1' '  true' &
     mutant "голову не звірено" '[[ "$(g rev-parse "refs/orch/pr-$1")" == "$2" ]]' 'true' &
     wait
     mutant "рецензія одразу в PR" 'comment hart-inbox "$sprint" review-comment.md' 'comment flatcraft "$review_n" review-comment.md' &
     wait
     mutant "застаріла без позначки" '|| stale=' '|| false=' &
-    mutant "будь-який файл — таблиця" "|| grep -q '<!--' <<<\"\$table\"; then" "&& false; then" &
+    mutant "будь-який файл — таблиця" "|| LC_ALL=C grep -q '[[:cntrl:]]' <<<\"\$table\" ||" "||" &
     mutant "згадка в таблиці" 'table="${table//@/＠}"' 'true' &
     mutant "огорожа коротша" 'longest + 1' '4' &
     wait
@@ -527,8 +732,67 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "посилання закритих PR лишаються" 'g update-ref -d "$ref"' 'true' &
     mutant "коміт без підпису ховає автора" "sed '/^[[:space:]]*\$/d' <<<\"\$t\"" 'cat <<<"$t"' &
     mutant "невдалий publish — дія" '"${BASH_REMATCH[3]}" && acted=1' '"${BASH_REMATCH[3]}"; acted=1' &
+    wait
+    mutant "чужі PR — як свої" 'mask_prs <"$INPUT/prs.json"' 'cat <"$INPUT/prs.json"' &
+    mutant "чужі відповіді — як свої" 'case "$verb" in pr-list) mask_prs ;; pr) mask_pr ;; *) mask_issue ;; esac' 'cat' &
+    mutant "коментарі бота — як свої" 'def mine: .author as $a | $own | index([$a]);' 'def mine: .author as $a | $own + ["github-actions[bot]"] | index([$a]);' &
+    mutant "логін — без STOP" '>"$STOP_FILE"' '>/dev/null' &
+    wait
+    mutant "логін не шукаємо" 'if [[ "$scan" != 0 ]]' 'if [[ "$scan" == 9 ]]' &
+    mutant "логін лише цілим" 'v[i : i + 24]' 'v' &
+    mutant "логін з пробілами" 'data = squash(raw)' 'data = raw' &
+    mutant "новий токен не впізнано" 'rb"ya29\.[\w-]{20}|' 'rb"' &
+    wait
+    wait
+    mutant "виняток — як витік" '[[ "$scan" == 9 ]]' '[[ "$scan" == 1 || "$scan" == 9 ]]' &
+    mutant "назва файлу не звіряється" 'os.fsencode(f) + ' '' &
+    mutant "розбитий новий токен" '>= 3 for m' '>= 99 for m' &
+    mutant "речення — як токен" '>= 3 for m' '>= 0 for m' &
+    wait
+    mutant "таблиця злипається" 'rb"[\s`*~]"' 'rb"[^\w./-]"' &
+    mutant "адреса — як секрет" ' and not x.startswith("https://")' '' &
+    mutant "усі PR бота — свої" 'startswith("ai/")' 'startswith("")' &
+    mutant "маска лише при коді 0" 'if [[ "$key" == gh:pr-list ||' 'if [[ "$rc" != 0 ]]; then :; elif [[ "$key" == gh:pr-list ||' &
+    mutant "тека без прав" 'chmod -R u+rwX -- "$INPUT" "$OUTBOX" 2>/dev/null
+  find' 'find' &
+    mutant "4 — збій" '"$rc" == 126 || "$rc" == 4 ]] || door_failed=1
+    [[ "$verb"' '"$rc" == 126 ]] || door_failed=1
+    [[ "$verb"' &
+    mutant "логін у теці без прав" 'chmod -R u+rwX -- "$OUTBOX" 2>/dev/null' ':' &
+    wait
+    mutant "STOP у плані — нове коло" '      if stop_file; then
+        class' '      if false; then
+        class' &
+    mutant "STOP у рецензії — коментар іде" '[[ "$class" == ok ]] || { refused "$note" "рецензія є' 'true || { refused "$note" "рецензія є' &
+    mutant "посилання в таблиці" 'table="${table//](/]（}"' '' &
+    mutant "зміна напряму в таблиці" '\xe2\x80[\x8b-\x8f\xaa-\xae]' '\xe2\x80[\x8b]' &
+    mutant "&#64; у таблиці" 'table="${table//&/＆}"' '' &
+    wait
+    mutant "найстаріший коміт без підпису" '"${t%.}" | grep' '"$(printf %s "${t%.}")" | grep' &
+    wait
+    mutant "випадок двічі" '$2 == c && $4 == l { f = 1 }' '0 { f = 1 }' &
+    mutant "номер задачі з main затирає наш" '$3 == "-" && issue[$1] ~' '0 && issue[$1] ~' &
+    mutant "рядки main дописано вдруге" '!(($2 FS $4) in main)' '1' &
+    mutant "кілька випадків класу за крок" '[[ "$fail_seen" != *" $class "* ]]' 'true' &
+    mutant "випадків на добу без межі" '| wc -l) < MAX_FAIL_DAY' '| wc -l) < 999' &
+    mutant "задач на добу без межі" '$1 == d && $2 == "issue" { f = 1 }' '0 { f = 1 }' &
+    wait
+    mutant "журнал не бачить задачі" "echo issue || echo case" "echo case || echo case" &
+    mutant "посилання не перевірено" '|| { refused "$note" "запису за посиланням не знайдено"; return 1; }' '|| true' &
+    mutant "опис без check-leak" '{ refused "$note" "опис не пройшов check-leak"; return 1; }' 'true' &
+    mutant "порожній реєстр наших випадків" "'FILENAME == ARGV[1] { n[" "'NR == FNR { n[" &
+    wait
+    mutant "порожній main — рядків не видно" "'FILENAME == ARGV[1] { main[\$0]" "'NR == FNR { main[\$0]" &
+    mutant "опис без межі довжини" '<= $2 + 1))' '<= 9999))' &
+    wait
+    mutant "опис — будь-які знаки" 'LC_ALL=C.UTF-8 grep -qP "^[A-Za-z' 'true "^[A-Za-z' &
+    mutant "www. в описі" "! grep -qi 'www" "! grep -qi 'nope" &
+    mutant "назву не звірено" '|| public_line "$name" 100; }' '|| true; }' &
+    mutant "посилання будь-куди" 'https://github\.com/stjurik/' 'https://' &
+    mutant "новий клас без назви" '[[ -n "$name" ]] || {' 'true || {' &
+    mutant "код 3 мовчить" '"$rc" == 3 ]] && echo' '"$rc" == 9 ]] && echo' &
     mutant "publish двічі" '[[ "$(cut -f5 <<<"$row")" == no ]]' 'true' &
-    mutant "зміст з номерами рядків" '/^(index |@@ )/d' '/^nope/d' &
+    mutant "зміст з номерами рядків" 's/^@@ [^@]* @@/@@/' 's/^nope//' &
     mutant "контрприклади повторно" '$2 ~ /^counter/ { f = 1 }' '0 { f = 1 }' &
     wait
     mutant "та сама рецензія двічі" '$2 == r && $4 == id { f = 1 }' '0 { f = 1 }' &
