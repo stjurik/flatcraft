@@ -476,6 +476,25 @@ printf '#!/bin/bash\nexit 3\n' >"$LX/gh-app-token.sh"
 run inbox-list
 ((rc == 1)) && [[ "$(calls)" == 0 ]] && grep -q 'токен App не викарбувано' "$ROOT/err" &&
   ok "gh-app-token.sh упав → 1, curl не викликано" || bad "збій токена: rc=$rc calls=$(calls)"
+# Код 0, але вивід — не токен: другий шар дверей, на випадок зміни скрипта токена (рецензія #434).
+tok_out() { # tok_out <назва> <вивід скрипта токена> <очікувано: 0 чи 1>
+  printf '#!/bin/bash\nprintf "%%b\\n" %q\n' "$2" >"$LX/gh-app-token.sh"
+  run inbox-list
+  if [[ "$3" == 0 ]]; then
+    ! grep -q 'токен App не викарбувано' "$ROOT/err" && [[ "$(calls)" != 0 ]] && ok "$1 → приймається" ||
+      bad "$1: rc=$rc calls=$(calls) $(head -c 200 "$ROOT/err")"
+  else
+    ((rc == 1)) && [[ "$(calls)" == 0 ]] && grep -q 'токен App не викарбувано' "$ROOT/err" &&
+      ! grep -q MARKTOKEN "$ROOT/out" "$ROOT/err" && ok "$1 → 1, curl не викликано" ||
+      bad "$1: rc=$rc calls=$(calls) $(head -c 200 "$ROOT/err")"
+  fi
+}
+tok_out "токен з пробілом" 'ghs_MARKTOKENabcdefghijk lm' 1
+tok_out "токен з \\n усередині" 'ghs_MARKTOKENabcdefghijk\nX-Evil: 1' 1
+tok_out "токен 19 знаків" "MARKTOKEN$(printf 'a%.0s' {1..10})" 1
+tok_out "токен 20 знаків" "MARKTOKEN$(printf 'a%.0s' {1..11})" 0
+tok_out "токен 4096 знаків" "MARKTOKEN$(printf 'a%.0s' {1..4087})" 0
+tok_out "токен 4097 знаків" "MARKTOKEN$(printf 'a%.0s' {1..4088})" 1
 cp "$ROOT/tok.bak" "$LX/gh-app-token.sh"
 
 # Поза /tmp/ швів немає: ORCH_CURL і ORCH_LIBEXEC ігноруються.
@@ -812,6 +831,11 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   }
   mutate "ai-*/STOP/спринт не вшито" 's/return low.startswith\("ai-"\) or low in \("stop", "спринт"\)/return False/'
   mutate "стара межа токена: 255 знаків" 's/\{20,4096\}/{20,255}/'
+  mutate "нижня межа токена 19" 's/\{20,4096\}/{19,4096}/'
+  mutate "нижня межа токена 21" 's/\{20,4096\}/{21,4096}/'
+  mutate "верхня межа токена 4095" 's/\{20,4096\}/{20,4095}/'
+  mutate "верхньої межі токена немає" 's/\{20,4096\}/{20,}/'
+  mutate "знаки токена не перевіряються" 's/not re\.fullmatch\(r"\[A-Za-z0-9_\.-\]\{20,4096\}", t\)/not 20 <= len(t) <= 4096/'
   mutate "стара межа токена: без крапки й дефіса" 's/_\.-\]\{20,4096\}/_]{20,4096}/'
   mutate "мітка в DELETE не кодується" "s/urllib.parse.quote\(name, safe=''\)/name/"
   mutate "пагінація — лише перша сторінка" 's/        url = next_link\(link\)\n/        url = None\n/'
