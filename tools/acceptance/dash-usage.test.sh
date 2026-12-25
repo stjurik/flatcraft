@@ -85,7 +85,7 @@ mkdir -p "$T/j/agy-stats"
   printf '%s\n%s\n' "$HEAD_ROW" "$SEP_ROW"
   row 2026-12-22 "PR #101 — КОНТРПРИКЛАДИ" "gamma (окрема сесія)"
   row 2026-12-22 "виклик без PR: чернетка hart-inbox #6 — роль Розвідник" "невідомо → Alpha (High)"
-  row 2026-12-22 "виклик без PR: $SECRET" "Omega (Low)"
+  row 2026-12-22 "виклик без PR: $SECRET" "Omega (Low)" "ok — $SECRET"
   row 2026-12-22 "PR #102 — рецензія основна" "невідомо"
   row 2026-12-21 "PR #105 — рецензія основна" "Beta (Medium)"
   row 2026-12-23 "PR #104 — рецензія основна" "Alpha (High)"
@@ -136,16 +136,45 @@ is "порядок рядків: ролі одна за одною, у ролі 
   '[["review",2],["review",1],["review",1],["counterexamples",2],["counterexamples",1],["security",1],["task_review",2],["scout",1],["other",1]]'
 is "пули — у порядку реєстру; виклики без відомого пулу — окремо, останніми" "$O" \
   '[.data.pools[] | [.pool, .calls]]' '[["Підписка",1],["agy «Gemini»",8],["agy «Claude»",1],[null,2]]'
-is "PR — перший номер у задачі, більше викликів вище, за рівності новіший; без PR — null" "$O" \
+is "PR — перший номер у задачі, більше викликів вище, за рівності новіший, null — після них" "$O" \
   '[.data.prs[] | [.pr, .calls]]' '[[101,5],[103,2],[102,2],[null,2],[105,1]]'
 is "сума рядків, пулів і PR дорівнює total" "$O" \
   '.data | [([.rows[].calls] | add), ([.pools[].calls] | add), ([.prs[].calls] | add)] | unique' '[12]'
 is "виконавець A8 — не виміряно, а не нуль" "$O" '.data.a8' '"not_measured"'
-if ! grep -qF -- "$SECRET" "$O" "$O.err"; then ok "тексту задачі з журналу в розділі немає"; else bad "текст задачі з журналу потрапив у розділ"; fi
+if ! grep -qF -- "$SECRET" "$O" "$O.err"; then ok "тексту клітинок «Задача» і «Результат» у розділі немає"; else bad "текст клітинки «Задача» чи «Результат» потрапив у розділ"; fi
+
+# Межа доби — за UTC, хоч який пояс у системі: на схід від UTC вже завтра, на захід ще вчора.
+O="$T/o1z.json"
+for z in "2026-12-22T23:30:00Z UTC-9" "2026-12-22T00:30:00Z UTC+9"; do
+  NOW="${z% *}"
+  run "$O" TZ="${z#* }"
+  is "вікно за UTC: $NOW у поясі ${z#* }" "$O" '[.data.window.from, .data.window.to, .data.total]' '["2026-12-16","2026-12-22",12]'
+done
+NOW=2026-12-22T12:00:00Z
+
+# Решта слів, за якими визначається роль, і пул agy без викликів у непорожньому тижні.
+mkdir -p "$T/k/agy-stats"
+{
+  printf '%s\n%s\n' "$HEAD_ROW" "$SEP_ROW"
+  row 2026-12-22 "PR #1 — контрприклади на постановку" "Beta (Medium)"
+  row 2026-12-22 "PR #1 — погляд безпеки, рецензія повна" "Beta (Medium)"
+  row 2026-12-22 "PR #1 — рецензія повна, розбір за контрприкладами" "Beta (Medium)"
+  row 2026-12-22 "PR #1 — рецензія дельти" "Beta (Medium)"
+  row 2026-12-22 "PR #1 — звірка правок, роль Рев'юер" "Beta (Medium)"
+} >"$T/k/agy-stats.md"
+O="$T/o1k.json"
+run "$O" DASH_USAGE_JOURNAL="$T/k/agy-stats.md"
+is "ролі: «на постановку», «погляд безпеки», «рецензія повна», інша «рецензія…», «Рев'юер»" "$O" \
+  '[.data.rows[] | [.role, .calls]]' '[["review",3],["security",1],["task_review",1]]'
+is "пул agy без викликів видно нулем і тоді, коли тиждень не порожній" "$O" \
+  '[.data.pools[] | [.pool, .calls]]' '[["agy «Gemini»",5],["agy «Claude»",0]]'
 
 NOW=2027-02-01T00:00:00Z
 O="$T/o2.json"
 run "$O"
+if [[ $rc -eq 0 ]] && valid "$O"; then ok "порожній тиждень: код 0, обгортка валідна"; else bad "порожній тиждень: rc=$rc або обгортка невалідна"; fi
+is "порожній тиждень: вікно, нуль збоїв, виконавець A8 не виміряно" "$O" \
+  '.data | [.window.from, .window.to, .failed, .a8]' '["2027-01-26","2027-02-01",0,"not_measured"]'
 is "порожній тиждень: нулі для пулів agy, підписки немає, дата останнього рядка лишається" "$O" \
   '[.status, .data.total, .data.rows, .data.prs, [.data.pools[] | [.pool, .calls]], .data.last_row]' \
   '["ok",0,[],[],[["agy «Gemini»",0],["agy «Claude»",0]],"2026-12-23"]'
@@ -154,7 +183,7 @@ NOW=2026-12-22T12:00:00Z
 # ─── 2. Чого не прочитано — error, без часткових чисел ──────────────────────
 broken() { # broken <назва> <файл>
   if [[ $rc -eq 0 ]] && valid "$2" && ! grep -qF -- "$SECRET" "$2" "$2.err" &&
-    [[ "$(jq -c '[.status, (.data | has("rows") or has("total") or has("pools")), (.data.error | type == "string" and length > 0)]' "$2" 2>/dev/null)" == '["error",false,true]' ]]; then
+    [[ "$(jq -c '[.status, (.data | keys), (.data.error | type == "string" and length > 0)]' "$2" 2>/dev/null)" == '["error",["error"],true]' ]]; then
     ok "$1 — error із причиною, код 0, чисел немає"
   else
     bad "$1 — rc=$rc, $(head -c 200 "$2" 2>/dev/null)"
@@ -177,17 +206,17 @@ broken "реєстру немає" "$O"
 S="$T/shallow"
 O="$T/o4.json"
 if git clone -q --depth 1 -- "file://$ROOT" "$S" 2>/dev/null && [[ "$(git -C "$S" rev-parse --is-shallow-repository)" == true ]]; then
-  cp "$SCRIPT" "$S/tools/scripts/dash-usage.sh"
-  cp "$ROOT/docs/promts/model-registry.json" "$S/docs/promts/model-registry.json" 2>/dev/null
+  cp "$SCRIPT" "$S/tools/scripts/dash-usage.sh" && cp "$ROOT/docs/promts/model-registry.json" "$S/docs/promts/model-registry.json" || exit 2
   start=$SECONDS
   (cd / && timeout 60 bash "$S/tools/scripts/dash-usage.sh" --now 2026-12-05T10:00:00Z >"$O" 2>"$O.err")
+  rc=$?
   took=$((SECONDS - start))
   # Тиждень 29.11–05.12 уже закритий: журнал лише дописується, а цих рядків щонайменше 50.
   got="$(jq -c '[.status, (.data.total >= 50), any(.data.rows[]; .role == "review" and .model == "Gemini 4 Hydrogen"), any(.data.prs[]; .pr == 338)]' "$O" 2>/dev/null)"
-  if valid "$O" && [[ "$got" == '["ok",true,true,true]' ]]; then
+  if [[ $rc -eq 0 ]] && valid "$O" && [[ "$got" == '["ok",true,true,true]' ]]; then
     ok "справжній журнал у мілкому клоні, запуск із чужої теки — тиждень до 05.12 пораховано"
   else
-    bad "справжній журнал у мілкому клоні — ${got:-нічого}: $(head -c 200 "$O.err" 2>/dev/null)"
+    bad "справжній журнал у мілкому клоні — rc=$rc, ${got:-нічого}: $(head -c 200 "$O.err" 2>/dev/null)"
   fi
   if ((took < 9)); then ok "справжній журнал — менше 9 с"; else bad "справжній журнал — $took с: dash-collect.sh обриває на 10-й"; fi
 else
