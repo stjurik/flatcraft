@@ -452,8 +452,9 @@ import json, os, re, stat, sys
 squash = lambda b: re.sub(rb"[^A-Za-z0-9]", b"", b)
 def looks_like_token(raw):
     if re.search(rb"ya29\.[\w-]{20}|1//0[\w-]{20}", raw): return True
-    # Розбитий пробілами чи переносами: злите речення про «ya29.» теж довге, але цифр не має.
-    joined = re.sub(rb"[^\w./-]", b"", raw)
+    # Розбитий пробілами чи розміткою. Інших знаків не пропускаємо: інакше згадка «1//0» у звіті
+    # злипається з датами й номерами PR наступного рядка таблиці.
+    joined = re.sub(rb"[\s`*~]", b"", raw)
     return any(len(re.findall(rb"\d", m)) >= 3 for m in re.findall(rb"(?:ya29\.|1//0)([\w-]{40})", joined))
 def leaves(x, key=""):
     if isinstance(x, dict):

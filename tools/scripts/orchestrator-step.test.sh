@@ -491,6 +491,11 @@ setup; echo "echo 'Префікс \`ya29.\` is the prefix of every access token 
 echo '{"access_token":"'"$SECRET"'","token_uri":"https://oauth2.googleapis.com/token"}' >"$H/.gemini/oauth_creds.json"; echo нічого >"$D/plan-1"; step; rc=$?
 check "7b: розмова про токени — не логін" test "$rc" = 0 -a ! -e "$H/STOP"
 done_
+# Звіт про рецензію: згадка форми в кінці рядка таблиці, під нею — дата, номер PR і модель.
+setup; echo "printf '| 2 | тести на форму \`1//0\` |\n| 2026-12-24 | PR #452 af60deb | Gemini 4 Hydrogen High | ok main review 17 / 0 |\n' >'$H/outbox/report.md'" >"$D/hook-1"
+echo нічого >"$D/plan-1"; step; rc=$?
+check "7b: звіт про рецензію — не логін" test "$rc/$(grep -c Hydrogen "$H/outbox/report.md")" = 0/1 -a ! -e "$H/STOP"
+done_
 setup; echo "mkdir '$H/outbox/lock'; : >'$H/outbox/lock/x'; chmod 000 '$H/outbox/lock'" >"$D/hook-1"; echo нічого >"$D/plan-1"; step
 echo '{"body":"нове","comments":[]}' >"$D/issue-80"; echo нічого >"$D/plan-2"; step; rc=$?
 check "7b: тека без прав в outbox крок не зупиняє" test "$rc/$(runs)" = 0/2
@@ -649,6 +654,7 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "розбитий новий токен" '>= 3 for m' '>= 99 for m' &
     mutant "речення — як токен" '>= 3 for m' '>= 0 for m' &
     wait
+    mutant "таблиця злипається" 'rb"[\s`*~]"' 'rb"[^\w./-]"' &
     mutant "адреса — як секрет" ' and not x.startswith("https://")' '' &
     mutant "усі PR бота — свої" 'startswith("ai/")' 'startswith("")' &
     mutant "маска лише при коді 0" 'if [[ "$key" == gh:pr-list ||' 'if [[ "$rc" != 0 ]]; then :; elif [[ "$key" == gh:pr-list ||' &
