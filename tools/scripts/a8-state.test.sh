@@ -53,7 +53,7 @@ for t in a8-guard a8-journal; do
 done
 cat >"$BIN/systemctl" <<'SH'
 #!/usr/bin/env bash
-[[ ! -e "$T/systemctl-hang" ]] || exec sleep 30
+[[ ! -e "$T/systemctl-hang" ]] || exec sleep 8
 [[ "$1" == show && " $* " == *" --timestamp=unix "* && " $* " == *" --value "* ]] || exit 1
 while read -r unit prop value; do
   [[ "$unit" == "$2" && " $* " == *" --property=$prop "* ]] && echo "$value"
@@ -68,12 +68,12 @@ SH
 chmod +x "$BIN"/*
 
 run() { # run → $out, $rc
-  out="$(A8_CONFIG="$T/a8.env" A8_GUARD="$BIN/a8-guard" A8_TICK_LOGIC="$HERE/a8-tick-logic.sh" \
-    A8_SYSTEMCTL="$BIN/systemctl" A8_DF="$BIN/df" bash "$SCRIPT" "$@" 2>"$T/err")"
+  out="$(A8_CONFIG="$T/a8.env" A8_GUARD="${A8_GUARD_TEST:-$BIN/a8-guard}" A8_TICK_LOGIC="${A8_LOGIC_TEST:-$HERE/a8-tick-logic.sh}" \
+    A8_SYSTEMCTL="$BIN/systemctl" A8_DF="${A8_DF_TEST:-$BIN/df}" bash "$SCRIPT" "$@" 2>"$T/err")"
   rc=$?
 }
 is() { # is <назва> <jq-вираз, що мусить бути true>
-  if [[ $rc == 0 && "$(jq -s 'length' <<<"$out" 2>/dev/null)" == 1 ]] && jq -e "$2" <<<"$out" >/dev/null 2>&1; then
+  if [[ $rc == 0 && "$out" != *$'\n'* && "$(jq -s 'length' <<<"$out" 2>/dev/null)" == 1 ]] && jq -e "$2" <<<"$out" >/dev/null 2>&1; then
     ok "$1"
   else
     bad "$1 — rc=$rc, вивід: $out $(cat "$T/err")"
@@ -120,9 +120,13 @@ if [[ "$out" != *"$SECRET"* ]]; then ok "тексту задач у виводі
 
 jq -nc --arg s "$SECRET x" '{id: $s, executor: $s}' >"$Q/20261222T110000Z-bad.json"
 echo 'не json' >"$Q/20261222T120000Z-bad.json"
+: >"$Q/20261222T130000Z-bad.json"
+printf '%s\n' '{"id":"two-1"}' '{"id":"two-2"}' >"$Q/20261222T140000Z-bad.json"
+echo '{}' >"$Q/20261222T150000Z-bad.json"
+jq -nc '{id: "nl\n", executor: "gemini\n"}' >"$Q/20261222T160000Z-bad.json"
 run
-is "негодящий id чи не JSON — null, задача порахована" \
-  '(.queue.planned | length) == 4 and .queue.planned[2].id == null and .queue.planned[2].executor == null and .queue.planned[3].id == null'
+is "негодящий id, не JSON, порожній файл, два документи, {} — null, задача порахована" \
+  '(.queue.planned | length) == 8 and ([.queue.planned[2:][] | [.id, .executor]] | unique) == [[null, null]]'
 if [[ "$out" != *"$SECRET"* ]]; then ok "негодящий id не друкується"; else bad "негодящий id у виводі"; fi
 rm "$Q"/2026122*bad.json
 for i in {100..170}; do task "$Q" "9$i.json" "t$i"; done
@@ -141,6 +145,8 @@ is "kill switch" '.stop == true and .guard == "kill_switch"'
 if [[ "$out" != *"$SECRET"* ]]; then ok "причина STOP не друкується"; else bad "причина STOP у виводі"; fi
 rm "$T/STOP"
 printf 'failed\nfailed\nfailed\n' >"$LOGS/last-results"
+run
+is "три падіння: запит стану сам паузи не ставить" '.guard == "paused" and .planned_paused == false'
 date -u >"$LOGS/planned-paused"
 run
 is "три падіння і пауза планового потоку" '.guard == "paused" and .planned_paused == true'
@@ -168,6 +174,35 @@ run
 is "guard не запустився — guard_error, а не ok" '.guard == "guard_error"'
 mv "$BIN/guard-off" "$BIN/a8-guard"
 
+printf '#!/usr/bin/env bash\nexec sleep 8\n' >"$T/hang"
+chmod +x "$T/hang"
+A8_GUARD_TEST="$T/hang" run
+is "guard не відповів вчасно — null, а не поломка" '.guard == null'
+A8_LOGIC_TEST="$T/немає" run
+is "немає скрипта логіки — null, а не зіпсована пауза" '.guard == null and .quota_invalid == null'
+mkfifo "$LOGS/counter-$(date -u +%Y-%m-%d)" "$LOGS/quota-until"
+start=$SECONDS
+run
+is "канали замість лічильника й паузи — null" '.today.used == null and .quota_invalid == null'
+if ((SECONDS - start < 6)); then ok "канали замість файлів — менше 6 с"; else bad "канали замість файлів — довго"; fi
+rm "$LOGS"/counter-* "$LOGS/quota-until"
+echo 08 >"$LOGS/counter-$(date -u +%Y-%m-%d)"
+run
+is "провідний нуль у лічильнику" '.today.used == 8'
+mv "$LOGS" "$T/logs-off"
+run
+is "теки журналів немає — null, а не «пауз і задач немає»" \
+  '.today.used == null and .planned_paused == null and .quota_invalid == null and .last_run == null'
+mv "$T/logs-off" "$LOGS"
+ln -s "$T/немає" "$T/STOP"
+run
+is "STOP — бите посилання теж STOP" '.stop == true'
+rm "$T/STOP"
+sed -i "s|^A8_KILL_SWITCH=.*|A8_KILL_SWITCH=$T/немає/STOP|" "$T/a8.env"
+run
+is "теки зі STOP не видно — null, а не «STOP немає»" '.stop == null'
+setup
+
 # ─── 4. Тік і диск ──────────────────────────────────────────────────────────
 units() { printf '%s\n' "$@" >"$T/units"; }
 units "a8-tick.timer ActiveState inactive" "a8-tick.timer LastTriggerUSec" "a8-tick.service ActiveState activating"
@@ -183,6 +218,13 @@ took=$((SECONDS - start))
 rm "$T/systemctl-hang"
 is "systemd завис — усе null" '.tick == {timer: null, last_start: null, running: null}'
 if ((took < 5)); then ok "systemd завис — менше 5 с"; else bad "systemd завис — $took с"; fi
+printf '%s\n' "Use% Avail" " 08% 0852400000000" >"$T/df"
+run
+is "провідний нуль у виводі df" '.disk == {used_pct: 8, avail_gb: 852}'
+start=$SECONDS
+A8_DF_TEST="$T/hang" run
+is "df завис — null" '.disk == null'
+if ((SECONDS - start < 5)); then ok "df завис — менше 5 с"; else bad "df завис — довго"; fi
 echo "df: помилка" >"$T/df"
 run
 is "df не відповів — null" '.disk == null'
@@ -197,6 +239,13 @@ run
 is "останній запис прогону; події й обірваний рядок минаються" \
   '.last_run | .task == "second" and .result == "failed" and .exit_class == "deps" and .executor == "gemini" and .duration_s == 754 and (.at | fromdate) > (now - 60)'
 if [[ "$out" != *"$SECRET"* ]]; then ok "note, detail, oracle не друкуються"; else bad "вільний текст журналу у виводі"; fi
+cp "$LOGS/runs.log" "$T/runs.keep"
+echo >>"$LOGS/runs.log" # після обірваного рядка
+jq -nc --arg s "$SECRET x" '{event: "run", ts: $s, task: $s, result: $s, exit_class: $s, executor: $s, duration_s: $s}' >>"$LOGS/runs.log"
+run
+is "негодящі поля прогону — null" '.last_run | length == 6 and all(. == null)'
+if [[ "$out" != *"$SECRET"* ]]; then ok "негодящі поля прогону не друкуються"; else bad "поле прогону у виводі"; fi
+mv "$T/runs.keep" "$LOGS/runs.log"
 mv "$LOGS/runs.log" "$LOGS/runs.log.1"
 : >"$LOGS/runs.log"
 run
@@ -229,13 +278,17 @@ if [[ -z "${A8_STATE_UNDER_TEST:-}" && $fail == 0 ]]; then
     printf '%s\n' "${src/"$2"/"$3"}" >"$m"
     if ! bash -n "$m" 2>/dev/null; then
       bad "мутант «$1» ламає синтаксис"
-    elif QUIET=1 A8_STATE_UNDER_TEST="$m" bash "$0" >/dev/null 2>&1; then
-      bad "мутант ВИЖИВ: $1"
-    else
-      ok "мутанта вбито: $1"
+      return
     fi
+    # По чотири разом: кожен прогін чекає на «завислі» виклики, а не рахує.
+    while (($(jobs -rp | wc -l) >= 4)); do wait -n; done
+    if QUIET=1 A8_STATE_UNDER_TEST="$m" bash "$0" >/dev/null 2>&1; then
+      echo "✗ мутант ВИЖИВ: $1"
+    else
+      echo "✓ мутанта вбито: $1"
+    fi >"$m.verdict" &
   }
-  mutate "id без перевірки" '{id: (.id | word)' '{id: .id'
+  mutate "id без перевірки" 'then .[0] | {id: (.id | word)' 'then .[0] | {id: .id'
   mutate "executor задачі без перевірки" '((.executor // "claude") | word), since' '(.executor // "claude"), since'
   mutate "порядок не тіку" 'LC_ALL=C sort | head' 'LC_ALL=C sort -r | head'
   mutate "список без межі" 'MAX_LIST=50' 'MAX_LIST=500'
@@ -245,10 +298,24 @@ if [[ -z "${A8_STATE_UNDER_TEST:-}" && $fail == 0 ]]; then
     return' '    echo "[]"
     return'
   mutate "guard завжди ok" 'check >/dev/null 2>&1 || grc=$?' 'check >/dev/null 2>&1 || true'
-  mutate "зіпсована пауза квоти мовчить" '*) quota_invalid=true ;;' '*) ;;'
-  mutate "минула пауза квоти — зіпсована" 'go | "go expired") ;;' 'go) ;;'
-  mutate "зіпсований лічильник — нуль" '{1,6}$ ]] || used=null' '{1,6}$ ]] || used=0'
-  mutate "systemd без межі часу" 'timeout "$STEP_S" "$SYSTEMCTL"' '"$SYSTEMCTL"'
+  mutate "guard без межі часу" 'lim "$GUARD"' '"$GUARD"'
+  mutate "guard не встиг — поломка" '124 | 137) guard="" ;;' '124 | 137) guard=guard_error ;;'
+  mutate "порожній файл задачі зникає" 'else error("не задача") end' 'else empty end'
+  mutate "два документи — перший за задачу" 'if length == 1 and' 'if length >= 1 and'
+  mutate "задача без id отримує виконавця" ' and .[0].id != null' ''
+  mutate "слово з переносом рядка в кінці" '{0,63}\\z")' '{0,63}$")'
+  mutate "кількість завжди нуль" 'echo "${#dots}"' 'echo 0'
+  mutate "нечитні журнали — нуль і «немає»" 'readable "$A8_LOGS_DIR" || logs=false' 'true'
+  mutate "провідний нуль" '$((10#$1))' '$1'
+  mutate "бите посилання STOP не видно" ' || -L "$A8_KILL_SWITCH"' ''
+  mutate "тека STOP нечитна — «немає»" 'stop=null' 'stop=false'
+  mutate "df без межі часу" 'lim "$DF"' '"$DF"'
+  mutate "поля прогону без перевірки" '{task: (.task | word)' '{task: .task'
+  mutate "кілька рядків замість одного" 'jq -nc "$DEFS"' 'jq -n "$DEFS"'
+  mutate "зіпсована пауза квоти мовчить" '"go invalid") quota_invalid=true ;;' '"go invalid") quota_invalid=false ;;'
+  mutate "минула пауза квоти — зіпсована" 'go | "go expired")' 'go)'
+  mutate "зіпсований лічильник — нуль" 'else echo null; fi' 'else echo 0; fi'
+  mutate "systemd без межі часу" 'lim "$SYSTEMCTL"' '"$SYSTEMCTL"'
   mutate "невідомий стан служби — не йде" '*) running=null ;;' '*) running=false ;;'
   mutate "тік, що йде, не видно" 'activating | active |' 'active |'
   mutate "лише живий журнал" 'for f in runs.log runs.log.1 runs.log.1.gz' 'for f in runs.log'
@@ -256,10 +323,13 @@ if [[ -z "${A8_STATE_UNDER_TEST:-}" && $fail == 0 ]]; then
   mutate "обірваний рядок журналу валить читання" 'inputs | fromjson? |' 'inputs | fromjson |'
   mutate "події журналу рахуються прогонами" 'and .event == "run")' ')'
   mutate "перший прогін замість останнього" '| last // empty' '| first // empty'
-  mutate "STOP не видно" '|| stop=true' '|| stop=false'
-  mutate "паузи не видно" '|| paused=true' '|| paused=false'
+  mutate "STOP не видно" 'stop=true' 'stop=false'
+  mutate "паузи не видно" 'paused=true' 'paused=false'
   mutate "аргументи приймаються" '(($# == 0)) || die' 'true || die'
   mutate "диск — вільне замість зайнятого" 'used_pct\":$pct' 'used_pct\":$((100 - pct))'
+  wait
+  cat "$T"/mut.*.verdict
+  ! grep -q '^✗' "$T"/mut.*.verdict || fail=1
 fi
 
 if ((fail)); then
