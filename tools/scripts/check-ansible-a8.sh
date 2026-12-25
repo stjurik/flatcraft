@@ -1908,6 +1908,10 @@ env = jinja2.Environment() if jinja2 else None
 for rel, k, x in found:
     if isinstance(x, bool) or x is None:
         continue
+    if isinstance(x, (dict, list)):
+        # `- a is search('b: c')` без лапок навколо всього рядка (V30d, 24.12).
+        print(f"{rel}: умова {k} — не рядок: YAML прочитав «: » як словник, а він завжди «істина»; візьміть умову в лапки: {str(x)[:90]}")
+        continue
     e = " ".join(str(x).split())
     if "{{" in e or "{%" in e:
         continue

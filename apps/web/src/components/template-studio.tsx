@@ -294,7 +294,7 @@ export function TemplateStudio<T extends Record<string, unknown>>({
         */}
         <div
           data-testid="studio-viewport-pane"
-          className="bg-bg sticky top-14 z-20 order-first -mx-4 px-4 py-2 md:mx-0 md:px-0 lg:top-20 lg:order-none lg:py-0"
+          className="bg-bg sticky top-14 z-20 order-first -mx-4 px-4 py-2 md:-mx-6 md:px-6 lg:top-20 lg:order-none lg:mx-0 lg:px-0 lg:py-0"
         >
           {renderViewport({
             parameters: debouncedParameters,
