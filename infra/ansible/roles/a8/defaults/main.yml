@@ -254,5 +254,6 @@ a8_orch_review_claude_model: claude-sonnet-5-5-high
 # Тайм-аут одного кола. Кіл до трьох, тож 480 с × 3 менше за інтервал таймера (30 хв).
 a8_orch_round_timeout_s: 480
 a8_orch_quota_cooldown_s: 3600
-# Вмикає yurii після проб S3f (логіни, справжній agy в ізоляції) — зміною тут чи в group_vars.
-a8_orch_timer_enabled: false
+# Увімкнено 2026-12-25 після проби справжнього agy в ізоляції (hart-inbox #30). Діє з моменту,
+# коли роль застосовано; доки серцебиття T470 молодше години, крок сам пропускається.
+a8_orch_timer_enabled: true

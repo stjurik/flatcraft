@@ -487,6 +487,8 @@
     - journal-rules.sh
     - agy-stats-summary.sh
     - agy-opus-budget.sh
+    - fail-classes.sh
+    - orch-fail-publish.sh
 
 - name: Install the agy permission template of the orchestrator
   # Чотири правила без жодної команди; orch-agy-jail.sh відмовляє на будь-який інший вміст.
