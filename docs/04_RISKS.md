@@ -49,7 +49,7 @@ ADR-013 уже зняв ризик 30-МБ WASM bundle (OpenCascade.js відк�
 | `useDebouncedValue` ms                      | 100      | 250                    | 400            |
 | `ExtrudeGeometry.curveSegments` (L-bracket) | 12       | 8                      | 6              |
 
-Застосовано до всіх 5 scenes + 5 studios. Тапи ≥ 44×44 — інваріант з Phase 2.11/2.12.a (перевіряється у Playwright). Mobile-first layout (editor→viewport стек на xs/sm/md, 2-кол на lg+) + anchor «↓ Подивитися 3D-прев'ю» (`apps/web/src/components/studio-preview-anchor.tsx`, `lg:hidden`) для швидкого скролу до canvas.
+Застосовано до всіх 5 scenes + 5 studios. Тапи ≥ 44×44 — інваріант з Phase 2.11/2.12.a (перевіряється у Playwright). Mobile-first layout: на xs/sm/md модель стоїть над формою й липне під шапкою (`apps/web/src/components/template-studio.tsx`), на lg+ — дві колонки.
 
 **Round-bend cross-section** на усіх scenes з гибами реалізовано у **Phase 2.14.b**:
 

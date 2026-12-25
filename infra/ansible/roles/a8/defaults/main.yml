@@ -240,3 +240,19 @@ a8_orch_repo_url: "https://github.com/stjurik/flatcraft.git"
 # оркестратор кличе `ssh -F <ця тека>/ssh_config a8-local …`, без ~/.ssh.
 a8_orch_ctl_dir: /etc/a8/orchestrator-ctl
 a8_orch_ctl_host_alias: a8-local
+
+# ─── Крок оркестратора за таймером (ADR-044 п.4, S3c) ──────────────────────
+# Модель — через agy, на квоті Google (рішення yurii 2026-12-22). Ідентифікатор —
+# orchestrator-autonomy.md §3.1; заміна моделі — лише цей рядок.
+a8_orch_model: gemini-4-hydrogen-high
+# Моделі рецензій — та сама таблиця §3.1. Id Sonnet 5.5 — з виводу `agy models` на T470
+# (2026-12-22); на A8 — НЕ ПЕРЕВІРЕНО. Порожнє значення вимикає ролі main-claude,
+# counter-claude і security: крок відмовляє, а не вгадує модель.
+a8_orch_review_main_model: gemini-4-hydrogen-high
+a8_orch_review_counter_model: gemini-4-neon-medium
+a8_orch_review_claude_model: claude-sonnet-5-5-high
+# Тайм-аут одного кола. Кіл до трьох, тож 480 с × 3 менше за інтервал таймера (30 хв).
+a8_orch_round_timeout_s: 480
+a8_orch_quota_cooldown_s: 3600
+# Вмикає yurii після проб S3f (логіни, справжній agy в ізоляції) — зміною тут чи в group_vars.
+a8_orch_timer_enabled: false
