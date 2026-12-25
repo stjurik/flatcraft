@@ -95,7 +95,8 @@ expect() {
   want="$(jq -nc '$ARGS.positional' --args "${@:2}")"
   if [[ $rc -eq 0 && "$got" == "$want" ]] && [[ "$(bash "$SCHEMA_SH" validate "$O" 2>&1)" == ok ]] &&
     ! grep -qF -- "$SECRET" "$O" "$O.err" &&
-    jq -e 'all(.data.checks[]; (.note | type == "string" and length > 0))' "$O" >/dev/null; then
+    jq -e 'all(.data.checks[]; (.note | type == "string" and length > 0)) and (.data | has("queue"))
+      and (.status == "ok" or .data.queue == null)' "$O" >/dev/null; then
     ok "$1"
   else
     bad "$1 — rc=$rc, очікував $want, маю ${got:-нічого}; валідність: $(bash "$SCHEMA_SH" validate "$O" 2>&1)$(grep -qF -- "$SECRET" "$O" "$O.err" && echo '; сирий вивід ssh у розділі чи stderr')"
@@ -124,8 +125,8 @@ note "черга: скільки задач узято сьогодні" work 7 
 note "останній прогін: яка задача" last_run prev-5
 note "диск: відсоток і вільне місце" disk "76%" "52 ГБ"
 is "час таймера й останнього прогону" '[.data.checks[1:3][] | .at]' '["2026-12-28T11:52:00Z","2026-12-28T11:40:00Z"]'
-is "чекають: термінові попереду, далі порядок A8, а не абетка" '[.data.queue.waiting[] | [.id, .urgent]]' \
-  '[["hot-1",true],["zeta-2",false],["alpha-3",false]]'
+is "чекають: термінові попереду, далі порядок A8, а не абетка" '[.data.queue.waiting[] | [.id, .urgent, .executor, .since]]' \
+  '[["hot-1",true,"gemini","2026-12-28T11:00:00Z"],["zeta-2",false,"gemini","2026-12-28T09:00:00Z"],["alpha-3",false,"claude","2026-12-28T10:00:00Z"]]'
 is "виконується і лічильники" '.data.queue | [.running, .failed, .rejected]' \
   '[[{"id":"now-4","executor":"gemini","since":"2026-12-28T11:52:00Z"}],2,1]'
 
@@ -135,6 +136,9 @@ expect "STOP — не працює" ok down ok ok ok
 note "названо STOP" work STOP
 run '.stop = true'
 expect "STOP видно, навіть коли запобіжник каже ok" ok down ok ok ok
+run '.guard = "kill_switch"'
+expect "STOP бачить лише запобіжник — не працює" ok down ok ok ok
+note "названо STOP і тут" work STOP
 run '.guard = "paused" | .stop = null'
 expect "пауза після падінь важить більше за невиміряний STOP" ok down ok ok ok
 note "названо паузу" work пауз
@@ -193,6 +197,8 @@ expect "диска не виміряно" ok ok ok ok $NM
 # ─── 5. Черга не читається ──────────────────────────────────────────────────
 run '.queue.planned = null'
 is "планової черги не прочитано — «чекають» невідомо, а не порожньо" '.data.queue | [.waiting, .failed]' '[null,2]'
+run '.queue.urgent = null'
+is "термінової черги не прочитано — теж невідомо, решту виміряно" '[.status, .data.queue.waiting, .data.queue.failed]' '["ok",null,2]'
 run '.queue.urgent = [] | .queue.planned = [{"id":null,"executor":null,"since":null}]'
 is "зіпсований файл задачі лишається в черзі" '[.data.queue.waiting[].id]' '[null]'
 
@@ -202,10 +208,12 @@ run ".extra = \"$SECRET\" | .queue.planned[0].prompt = \"$SECRET\""
 expect "невідомі поля в розділ не йдуть" ok ok ok ok ok
 run ".queue.planned[0].id = \"a b $SECRET\" | .last_run.result = \"failed\" | .last_run.task = \"<b>$SECRET\" | .last_run.exit_class = \"$SECRET\""
 if ! grep -qF -- "$SECRET" "$O" "$O.err" && [[ $rc -eq 0 ]]; then ok "id чи назва не за формою — текст не проходить"; else bad "текст замість id потрапив у розділ (rc=$rc)"; fi
+is "id не за формою стає null, задача лишається" '[.data.queue.waiting[].id]' '["hot-1",null,"alpha-3"]'
+run '.queue.running[0].since = "2026-12-28T11:52:00+02:00" | .last_run.at = "учора"'
+is "час не в UTC стає null" '[.data.queue.running[0].since, .data.checks[2].at]' '[null,null]'
 run '.schema = 2'
 # shellcheck disable=SC2086
 expect "інша версія відповіді — error" error $ALL
-is "error — черги немає, а не порожня" '.data.queue' null
 for at in 2026-12-28T11:44:59Z 2026-12-28T12:15:01Z; do
   run ".at = \"$at\""
   # shellcheck disable=SC2086
@@ -248,8 +256,12 @@ expect "A8 висить — error" error $ALL
 if ((SECONDS - start < 9)); then ok "A8 висить — менше 9 с"; else bad "A8 висить — $((SECONDS - start)) с"; fi
 start=$SECONDS
 run . DASH_A8_TIMEOUT_S=1
+# shellcheck disable=SC2086
+expect "коротка межа — теж error" error $ALL
 if ((SECONDS - start < 4)); then ok "DASH_A8_TIMEOUT_S=1 справді обриває"; else bad "DASH_A8_TIMEOUT_S=1 — $((SECONDS - start)) с"; fi
-rm -f "$T/hang"
+rm -f "$T/hang" "$T/ssh-calls"
+run .
+if [[ "$(grep -vc -- ' -G \|^-G ' "$T/ssh-calls")" == 1 ]]; then ok "за збір — один вхід на A8"; else bad "за збір — не один вхід на A8: $(cat "$T/ssh-calls")"; fi
 if [[ -s "$T/ssh-calls" && ! -e "$T/ssh-foreign" ]]; then
   ok "на A8 — лише «a8-ro a8-state», без запиту пароля"
 else
@@ -277,11 +289,14 @@ jq '.data.checks[0].title = "Черга <b>x</b>" | .data.checks[1].state = "war
   | .data.queue.waiting[1].id = "<u>z"' "$MAIN" >"$T/w1.json"
 H="$(body "$T/w1.json")"
 has "віджет: стани словами, текст екрановано" "$H" "Черга &lt;b&gt;x" "упав &lt;i&gt;раз" "&lt;u&gt;z" \
-  "працює" "увага" "не працює" "не виміряно" "hot-1" "alpha-3" "now-4" "терміново"
+  "працює" "увага" "не працює" "не виміряно" "hot-1" "alpha-3" "now-4" "терміново" \
+  "Виконується" "Чекають" "Упало"
 got="$(count "$H" st-good) $(count "$H" st-warn) $(count "$H" st-crit) $(count "$H" st-none)"
 if [[ "$got" == "1 1 1 1" ]]; then ok "віджет: кожен стан має свою позначку"; else bad "віджет: good/warn/crit/none = $got, очікував 1 1 1 1"; fi
 a="${H%%hot-1*}" b="${H%%alpha-3*}"
 if [[ -n "$H" && ${#a} -lt ${#b} && "$b" == *"&lt;u&gt;z"* ]]; then ok "віджет: порядок черги збережено"; else bad "віджет: порядок черги інший"; fi
+F="$(jq '.data.queue.failed = 47' "$MAIN" >"$T/w6.json" && body "$T/w6.json")"
+has "віджет: скільки задач упало" "$F" 47
 clean() { [[ -n "$1" ]] && ! grep -qE 'undefined|\bnull\b|NaN|\[object|not_measured|&quot;(id|state)&quot;' <<<"$1"; }
 if clean "$H"; then ok "віджет: немає сирого JSON, null, undefined"; else bad "віджет: сирий JSON, null або undefined"; fi
 jq '.data.queue = {running: [], waiting: [], failed: 0, rejected: 0}' "$MAIN" >"$T/w2.json"
