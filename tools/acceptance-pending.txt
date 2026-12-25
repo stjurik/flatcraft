@@ -1,6 +1,5 @@
 # Тести приймання задач смуги Gemini, які ще не злито: тут вони мусять бути червоними.
 # PR виконавця прибирає рядок своєї задачі. Формат: <файл> <#issue>. Див. tools/acceptance/README.md.
-dash-tabs.test.sh #431
 dash-roles.test.sh #432
 dash-ipv6-boundary.test.sh #248
 dash-quotas.test.sh #378
