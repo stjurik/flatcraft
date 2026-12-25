@@ -37,7 +37,7 @@ make_tree() {
   printf '%s\n' "$RUNNER_TASK_OK" >"$dir/infra/ansible/roles/a8/tasks/runner.yml"
   printf '%s\n' "$RUNNER_OK" >"$dir/infra/ansible/roles/a8/templates/a8-run-agent.sh.j2"
   printf '%s\n' 'a8_egress_bridge: docker0' 'a8_egress_probe_host: deb.debian.org' 'a8_egress_allowed_probe_host: github.com' 'a8_egress_domains:' \
-    '  - github.com # git' '  - oauth2.googleapis.com # agy' >"$dir/infra/ansible/roles/a8/defaults/main.yml"
+    '  - github.com # git' '  - oauth2.googleapis.com # agy' '  - lh3.googleusercontent.com # agy' >"$dir/infra/ansible/roles/a8/defaults/main.yml"
   # Мінімальний живий вимір фільтра для інваріанта 13: без нього він червоніє.
   printf '%s\n' "$VERIFY_OK" >"$dir/infra/ansible/roles/a8/tasks/verify.yml"
   printf '%s\n' "$DOCKER_TASK_OK" >"$dir/infra/ansible/roles/a8/tasks/docker.yml"
@@ -318,6 +318,11 @@ assert_exit "19д: смуга agy без oauth2.googleapis.com в allowlist → 
 runner_tree "$tmproot/x16k" "$RUNNER_OK"
 sed -i '/oauth2.googleapis.com/d' "$tmproot/x16k/infra/ansible/roles/a8/defaults/main.yml"
 assert_exit "19д: без смуги agy oauth2 не вимагається → 0" 0 "$tmproot/x16k"
+runner_tree "$tmproot/x16l" "$RUNNER_OK"
+sed -i '/lh3.googleusercontent.com/d' "$tmproot/x16l/infra/ansible/roles/a8/defaults/main.yml"
+assert_exit "19д: без смуги agy lh3 не вимагається → 0" 0 "$tmproot/x16l"
+printf '%s\n' 'a8_agy_config_dir: /home/agent/.gemini' >>"$tmproot/x16l/infra/ansible/roles/a8/defaults/main.yml"
+assert_exit "19д: смуга agy без lh3.googleusercontent.com в allowlist → 1" 1 "$tmproot/x16l" "lh3.googleusercontent.com немає в a8_egress_domains"
 
 # Тест 2 — include_tasks у рядковій формі (вада 1, реальна: ok=2 у verify).
 make_tree "$tmproot/inc" "$PLAY_OK" '---
@@ -1802,6 +1807,16 @@ open(p, "w").write(s2)
 PY2
 assert_exit "мутація 19e: oauth2.googleapis.com поза allowlist → 1" 1 "$mut" "oauth2.googleapis.com немає в a8_egress_domains"
 cp "$REPO/$DEF_M" "$mut/$DEF_M"
+# 19f: те саме з lh3 — agy виходить до виклику моделі (пілот #248, 2026-12-23).
+python3 - "$mut/$DEF_M" <<'PY2'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s2 = re.sub(r'^  - lh3\.googleusercontent\.com\b.*\n', '', s, count=1, flags=re.M)
+assert s2 != s, "фікстура застаріла: lh3.googleusercontent.com у a8_egress_domains виглядає інакше"
+open(p, "w").write(s2)
+PY2
+assert_exit "мутація 19f: lh3.googleusercontent.com поза allowlist → 1" 1 "$mut" "lh3.googleusercontent.com немає в a8_egress_domains"
+cp "$REPO/$DEF_M" "$mut/$DEF_M"
 
 # Мутації 35–37 — інваріант 14, prune docker не чіпає образ агента (issue #117).
 PRUNE_T="infra/ansible/roles/a8/templates/docker-prune.service.j2"
@@ -1881,7 +1896,12 @@ old = "  '^tools/agy(/|$)'\n"
 assert s.count(old) == 1, "фікстура застаріла: шаблон tools/agy у backstop'і виглядає інакше"
 open(p, "w").write(s.replace(old, "", 1))
 PY2
-assert_exit "мутація 37c/інв.18: backstop без tools/agy → 1" 1 "$mut" "роль ставить tools/agy/executor-permissions.json на хост"
+# Профілів два (виконавець і оркестратор), тож порушень два — назвати має обидва.
+assert_exit "мутація 37c/інв.18: backstop без tools/agy → 1" 1 "$mut"
+for profile in executor orchestrator; do
+  grep -qF "роль ставить tools/agy/$profile-permissions.json на хост" "$tmproot/out" ||
+    { echo "✗ мутація 37c/інв.18: порушення не називає профіль «$profile»"; sed 's/^/    /' "$tmproot/out"; fail=1; }
+done
 cp "$REPO/$FPS_T" "$mut/$FPS_T"
 # 37d–g (контрприклад Argon №5, PR #277): форми src, яких розбирач не знає, —
 # fail closed, а не «нічого не знайшов». Кожна — окремим блоком у кінці задач.
@@ -2570,6 +2590,8 @@ lab23 "if у дужках і в лапках" 0 0 '- name: Lab when ok' '  ansib
 lab23 "YAML-лапки '' усередині умови" 0 0 '- name: Lab quotes' '  ansible.builtin.debug:' '    msg: x' "  when: \"'x'' y' in z\""
 lab23 "блоковий скаляр - >- з if без дужок (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab folded' '  ansible.builtin.assert:' '    that:' '      - >-' '        a if b' '        else c'
 lab23 "інлайн-список [a if b else c] (без yaml — пропуск, з yaml — ловить)" 0 1 '- name: Lab inline' '  ansible.builtin.assert:' '    that: [a if b else c]'
+lab23 "умова з «: » без лапок — словник, завжди істина (V30d, 24.12)" 0 1 '- name: Lab dict' '  ansible.builtin.assert:' '    that:' "      - a.stdout is search('x: y')"
+lab23 "та сама умова в лапках" 0 0 '- name: Lab dict ok' '  ansible.builtin.assert:' '    that:' "      - \"a.stdout is search('x: y')\""
 lab23 "when: усередині чужого msg: | — не умова" 0 0 '- name: Lab msg' '  ansible.builtin.debug:' '    msg: |' '      when: a if b else c'
 lab23 "багаторядкова умова з дужками — не порушення" 0 0 '- name: Lab multi' '  ansible.builtin.assert:' '    that:' '      - >-' '        (a if b' '        else c)'
 if python3 -I -c 'import yaml, jinja2' 2>/dev/null; then
@@ -2840,6 +2862,103 @@ open(p, "w", encoding="utf-8").write(s.replace(a, b))
 PY24E
 assert_exit "інваріант 24: порожні рядки посеред flow-списку не рвуть пару -u PYTHONNOUSERSITE → 0" 0 "$mut"
 cp "$REPO/$VERIFY_Y" "$mut/$VERIFY_Y"
+
+# Мутації 26 (egress) — змінений скрипт egress оновлює набір одразу (V26g після #399, 21.12).
+M26F="$mut/infra/ansible/roles/a8/tasks/main.yml"
+mut26() { # mut26 <назва> <було> <стало> <очікуване порушення>
+  python3 - "$M26F" "$2" "$3" <<'PY26'
+import sys
+p, a, b = sys.argv[1:4]
+s = open(p, encoding="utf-8").read()
+assert s.count(a) == 1, "фікстура застаріла: " + a[:60]
+open(p, "w", encoding="utf-8").write(s.replace(a, b))
+PY26
+  assert_exit "мутація 26 (egress): $1 → 1" 1 "$mut" "$4"
+  cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+}
+mut26 "встановлення скрипта без register" "  register: a8_egress_refresh_script
+" "" "a8-egress-refresh.sh.j2 без register"
+mut26 "запускається таймер, а не сервіс оновлення" "    name: a8-egress-refresh.service
+    state: restarted
+" "    name: a8-egress-refresh.timer
+    state: restarted
+" "немає задачі, що запускає a8-egress-refresh.service"
+mut26 "умова запуску не про змінений скрипт" "    - a8_egress_refresh_script is changed
+" "    - a8_egress_enabled | bool
+" "немає задачі, що запускає a8-egress-refresh.service"
+mut26 "запуск лише enabled, без restarted" "    name: a8-egress-refresh.service
+    state: restarted
+" "    name: a8-egress-refresh.service
+    enabled: true
+" "немає задачі, що запускає a8-egress-refresh.service"
+# mut26m <назва> <очікуваний exit> <очікуване порушення або ""> <було> <стало> [<було> <стало> …]
+mut26m() {
+  local name="$1" want="$2" msg="$3"; shift 3
+  python3 - "$M26F" "$@" <<'PY26M'
+import sys
+p, pairs = sys.argv[1], sys.argv[2:]
+s = open(p, encoding="utf-8").read()
+it = iter(pairs)
+for a, b in zip(it, it):
+    assert s.count(a) == 1, "фікстура застаріла: " + a[:60]
+    s = s.replace(a, b)
+open(p, "w", encoding="utf-8").write(s)
+PY26M
+  assert_exit "мутація 26 (egress): $name → $want" "$want" "$mut" "$msg"
+  cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+}
+# Neon №3: юніт сервісу лише в назві задачі, а модуль запускає таймер.
+mut26m "сервіс лише в назві задачі, модуль — таймер" 1 "немає задачі, що запускає a8-egress-refresh.service" \
+  "- name: Refresh the egress set now when its script changed
+" "- name: Refresh via a8-egress-refresh.service timer
+" "    name: a8-egress-refresh.service
+    state: restarted
+" "    name: a8-egress-refresh.timer
+    state: restarted
+"
+# Neon №4: лапки навколо значень — не вимикають інваріант і не дають хибного падіння.
+mut26m "лапки в src/name/state — чиста роль" 0 "" \
+  "    src: a8-egress-refresh.sh.j2
+" "    src: 'a8-egress-refresh.sh.j2'
+" "    name: a8-egress-refresh.service
+    state: restarted
+" "    name: \"a8-egress-refresh.service\"
+    state: 'restarted'
+" "    src: a8-egress-rules.sh.j2
+" "    src: 'a8-egress-rules.sh.j2'
+"
+# Порядок: оновлення набору знову до встановлення a8-egress-rules (рецензія Hydrogen, #400).
+python3 - "$M26F" <<'PY26O'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+r = "- name: Install egress enforcement script\n"
+f = "- name: Refresh the egress set now when its script changed\n"
+a = "- name: Apply egress enforcement rules\n"
+assert s.count(r) == 1 and s.count(f) == 1 and s.count(a) == 1, "фікстура застаріла: задачі egress виглядають інакше"
+i, j, k = s.index(r), s.index(f), s.index(a)
+assert i < j < k, "фікстура застаріла: порядок задач egress інший"
+open(p, "w", encoding="utf-8").write(s[:i] + s[j:k] + s[i:j] + s[k:])
+PY26O
+assert_exit "мутація 26 (egress): оновлення набору до встановлення a8-egress-rules → 1" 1 "$mut" "запускається до встановлення a8-egress-rules"
+cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+# Те саме з одинарними лапками в src: правил — порядок однаково перевіряється (Neon №4).
+python3 - "$M26F" <<'PY26Q'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+r = "- name: Install egress enforcement script\n"
+f = "- name: Refresh the egress set now when its script changed\n"
+a = "- name: Apply egress enforcement rules\n"
+q = "    src: a8-egress-rules.sh.j2\n"
+assert s.count(q) == 1, "фікстура застаріла: src правил виглядає інакше"
+s = s.replace(q, "    src: 'a8-egress-rules.sh.j2'\n")
+i, j, k = s.index(r), s.index(f), s.index(a)
+open(p, "w", encoding="utf-8").write(s[:i] + s[j:k] + s[i:j] + s[k:])
+PY26Q
+assert_exit "мутація 26 (egress): порядок хибний, src правил в одинарних лапках → 1" 1 "$mut" "запускається до встановлення a8-egress-rules"
+cp "$REPO/infra/ansible/roles/a8/tasks/main.yml" "$M26F"
+assert_exit "інваріант 26 (egress): після мутацій роль знову чиста → 0" 0 "$mut"
 
 if [[ "$fail" -eq 0 ]]; then
   echo "check-ansible-a8: усі перевірки пройдено"

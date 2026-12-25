@@ -13,6 +13,7 @@ import { z } from "zod";
 
 import { CornerAngleParametersSchema } from "../templates/corner-angle.js";
 import { EnclosedShelfParametersSchema } from "../templates/enclosed-shelf.js";
+import { FurnitureLegParametersSchema } from "../templates/furniture-leg.js";
 import { LBracketParametersSchema } from "../templates/l-bracket.js";
 import { PerforatedPanelParametersSchema } from "../templates/perforated-panel.js";
 // Base (non-refined) — discriminatedUnion вимагає ZodObject, не ZodEffects.
@@ -69,6 +70,13 @@ export const ExportRequestSchema = z.discriminatedUnion("template_slug", [
   z.object({
     template_slug: z.literal("enclosed_shelf"),
     parameters: EnclosedShelfParametersSchema,
+    material_code: MaterialCodeSchema,
+    thickness_mm: ThicknessMmSchema,
+    export_id: ExportIdSchema,
+  }),
+  z.object({
+    template_slug: z.literal("furniture_leg"),
+    parameters: FurnitureLegParametersSchema,
     material_code: MaterialCodeSchema,
     thickness_mm: ThicknessMmSchema,
     export_id: ExportIdSchema,

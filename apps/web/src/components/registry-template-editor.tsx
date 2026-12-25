@@ -174,11 +174,8 @@ export function RegistryTemplateEditor<Params extends Record<string, unknown>>({
           ))}
         </ul>
       ) : (
-        <p
-          data-testid="validation-ok"
-          className="border-success/40 bg-success-surface text-success rounded-md border p-3 text-sm"
-        >
-          Параметри валідні. Натискайте «Експортувати».
+        <p data-testid="validation-ok" className="text-success text-sm">
+          ✓ Розміри в допустимих межах.
         </p>
       )}
 

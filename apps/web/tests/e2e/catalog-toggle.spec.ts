@@ -6,14 +6,20 @@ const VIEWPORTS = [
   { name: "desktop-1280", width: 1280, height: 800 },
 ] as const;
 
-test.describe("Каталог-toggle Вироби | Деталі (Phase 3.0 PR 3, ADR-027)", () => {
-  test("default /templates відкриває tab=products активним", async ({ page }) => {
+test.describe("Каталог-toggle Усе | Вироби | Деталі (Phase 3.0 PR 3, ADR-027)", () => {
+  test("default /templates показує і вироби, і деталі", async ({ page }) => {
     await page.goto("/templates");
     await expect(page.getByTestId("catalog-toggle")).toBeVisible();
     const productsBtn = page.getByTestId("catalog-toggle-item-products");
     const partsBtn = page.getByTestId("catalog-toggle-item-parts");
-    await expect(productsBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("catalog-toggle-item-all")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(productsBtn).toHaveAttribute("aria-pressed", "false");
     await expect(partsBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("products-grid")).toBeVisible();
+    await expect(page.getByTestId("templates-grid")).toBeVisible();
   });
 
   test("URL ?tab=parts активує partsBtn", async ({ page }) => {
@@ -43,15 +49,35 @@ test.describe("Каталог-toggle Вироби | Деталі (Phase 3.0 PR 3
     await expect(page.getByTestId("templates-grid")).toBeVisible();
   });
 
-  test("клік на Вироби з ?tab=parts — URL чистий, активний products", async ({ page }) => {
+  test("клік на Вироби — лише вироби; клік на Усе — URL чистий", async ({ page }) => {
     await page.goto("/templates?tab=parts");
     await page.getByTestId("catalog-toggle-item-products").click();
-    // Default — без query param у URL (PR 3 design: чистий /templates).
-    await expect(page).toHaveURL(/\/templates$/);
+    await expect(page).toHaveURL(/\?tab=products$/);
+    await expect(page.getByTestId("templates-grid")).toHaveCount(0);
     await expect(page.getByTestId("catalog-toggle-item-products")).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    await page.getByTestId("catalog-toggle-item-all").click();
+    await expect(page).toHaveURL(/\/templates$/);
+    await expect(page.getByTestId("templates-grid")).toBeVisible();
+  });
+
+  test("картка виробу має зображення і не показує технічних назв", async ({ page }) => {
+    await page.goto("/templates");
+    for (const [slug, image] of [
+      ["closed-shelf-standard", "enclosed_shelf"],
+      ["perforated-panel-decorative", "perforated_panel"],
+    ] as const) {
+      const card = page.locator(`[data-testid="product-card"][data-slug="${slug}"]`);
+      const img = card.locator("img");
+      await expect(img).toHaveAttribute("src", `/template-previews/${image}.png`);
+      await expect
+        .poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth))
+        .toBeGreaterThan(0);
+      await expect(card).not.toContainText(slug);
+      await expect(card).not.toContainText(image);
+    }
   });
 
   test("кліки на parts-картку ведуть на /templates/:slug (existing flow)", async ({ page }) => {
@@ -75,7 +101,7 @@ test.describe("Каталог-toggle Вироби | Деталі (Phase 3.0 PR 3
     ).toBeVisible();
   });
 
-  test("tap-targets обох tab-items ≥ 44×44px (WCAG 2.5.5)", async ({ page }) => {
+  test("tap-targets усіх tab-items ≥ 44×44px (WCAG 2.5.5)", async ({ page }) => {
     await page.goto("/templates");
     const items = page.locator('[data-testid^="catalog-toggle-item-"]');
     const dims = await items.evaluateAll((els) =>
@@ -84,7 +110,7 @@ test.describe("Каталог-toggle Вироби | Деталі (Phase 3.0 PR 3
         h: (el as HTMLElement).offsetHeight,
       })),
     );
-    expect(dims.length).toBe(2);
+    expect(dims.length).toBe(3);
     for (const { w, h } of dims) {
       expect(w).toBeGreaterThanOrEqual(44);
       expect(h).toBeGreaterThanOrEqual(44);

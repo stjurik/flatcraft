@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { dictionaries } from "../i18n/dictionaries";
 import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import { TemplateThumb } from "./template-thumb";
 
 interface ProductCardProps {
   readonly product: ProductSummary;
@@ -21,8 +22,7 @@ interface ProductCardProps {
  *
  * Аналог `<TemplateCard>` за структурою (article + thumb + title-link + CTA),
  * але дзеркалить product-аспекти: «На основі: <base_template>» замість slug'у,
- * `previewImageUrl` обов'язково — для published-продукту seed має згенерований
- * рендер (PR 8). Якщо відсутній — placeholder (для drafts).
+ * `previewImageUrl` дає seed; якщо його немає — контур базового шаблону.
  *
  * `locale` (ADR-037 §4) перекладає ЛИШЕ статичну обгортку — `product.name`/
  * `.description` немає `_en`-поля у схемі (на відміну від templates), тому
@@ -35,8 +35,9 @@ export function ProductCard({
 }: ProductCardProps) {
   const dict = dictionaries[locale].productCard;
   const href = locale === "en" ? `/en/products/${product.slug}` : `/products/${product.slug}`;
-  const baseTemplateName =
-    baseTemplateNameBySlug.get(product.baseTemplateSlug) ?? product.baseTemplateSlug;
+  // Базовий шаблон може бути неопублікованим (enclosed_shelf) — тоді рядок
+  // «На основі» не показуємо: технічний slug людині нічого не каже.
+  const baseTemplateName = baseTemplateNameBySlug.get(product.baseTemplateSlug);
 
   return (
     <article
@@ -59,12 +60,12 @@ export function ProductCard({
               className="h-full w-full object-cover"
             />
           ) : (
-            <ProductCardPlaceholder label={dict.placeholderSoon} />
+            <TemplateThumb slug={product.baseTemplateSlug} />
           )}
         </div>
       </Link>
 
-      <div className="flex flex-col gap-2 p-5">
+      <div className="flex flex-1 flex-col gap-3 p-5">
         <h3 className="font-display text-fg text-xl font-semibold">
           <Link
             href={href}
@@ -80,41 +81,18 @@ export function ProductCard({
           <p className="text-fg-muted text-sm">{product.description}</p>
         ) : null}
 
-        <p className="text-fg-subtle font-mono text-xs" data-testid="product-card-base-template">
-          {dict.basedOnLabel} <span className="text-fg-muted">{baseTemplateName}</span>
-        </p>
+        {baseTemplateName ? (
+          <p className="text-fg-subtle text-xs" data-testid="product-card-base-template">
+            {dict.basedOnLabel} <span className="text-fg-muted">{baseTemplateName}</span>
+          </p>
+        ) : null}
 
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <Button asChild variant="default" size="md">
-            <Link href={href} prefetch data-testid="product-card-cta">
-              {dict.cta}
-            </Link>
-          </Button>
-          <span className="text-fg-subtle font-mono text-xs" data-testid="product-card-slug">
-            {product.slug}
-          </span>
-        </div>
+        <Button asChild variant="default" size="md" className="mt-auto self-start">
+          <Link href={href} prefetch data-testid="product-card-cta">
+            {dict.cta}
+          </Link>
+        </Button>
       </div>
     </article>
-  );
-}
-
-function ProductCardPlaceholder({ label }: { label: string }) {
-  return (
-    <div className="text-fg-subtle/40 flex flex-col items-center gap-1">
-      <svg
-        width="64"
-        height="64"
-        viewBox="0 0 64 64"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        aria-hidden
-      >
-        <rect x="8" y="8" width="48" height="48" rx="2" />
-        <line x1="8" y1="20" x2="56" y2="20" />
-      </svg>
-      <span className="font-mono text-xs">{label}</span>
-    </div>
   );
 }

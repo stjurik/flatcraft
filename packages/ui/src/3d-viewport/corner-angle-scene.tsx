@@ -126,18 +126,18 @@ function CornerAngle({ parameters, thicknessMm }: SceneProps) {
   return (
     <group position={[cx, cy, cz]}>
       <mesh geometry={profileGeom}>
-        <meshStandardMaterial color="#94a3b8" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial color="#94a3b8" metalness={0.15} roughness={0.55} />
       </mesh>
       {holesB.map((h, i) => (
         <mesh key={`b${i}`} geometry={cylGeom} position={h.pos}>
           {/* CylinderGeometry default axis = Y → flange B (axis ‖ Y) — без rotation. */}
-          <meshStandardMaterial color="#fb923c" />
+          <meshStandardMaterial color="#3b3a37" />
         </mesh>
       ))}
       {holesA.map((h, i) => (
         <mesh key={`a${i}`} geometry={cylGeom} position={h.pos} rotation={[0, 0, Math.PI / 2]}>
           {/* Поворот на 90° навколо Z → axis ‖ X (flange A). */}
-          <meshStandardMaterial color="#fb923c" />
+          <meshStandardMaterial color="#3b3a37" />
         </mesh>
       ))}
     </group>

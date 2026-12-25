@@ -6,17 +6,19 @@
 # tools/, infra/, .github/ і .claude/, тож зміна сайту чи документа їхнього результату
 # не міняє.
 #
-# ПРАВИЛО. Важкі тести пропускаємо, лише якщо КОЖЕН змінений файл лежить у SAFE.
+# ПРАВИЛО. Важкі тести пропускаємо, лише якщо КОЖЕН змінений файл лежить у SAFE_DIRS
+# або є *.md у корені.
 # Невідомий шлях, порожній або нечитаний перелік — запускаємо все. Легкі тести йдуть
 # завжди. Новий *.test.sh сам потрапляє в легкі: важким його робить рядок у HEAVY.
 #
-# ЩО ТРИМАЄ ПРАВИЛО ЧЕСНИМ. У CI важкі тести йдуть на checkout БЕЗ тек із SAFE
+# ЩО ТРИМАЄ ПРАВИЛО ЧЕСНИМ. У CI важкі тести йдуть на checkout БЕЗ цих файлів
 # (sparse-checkout у ci.yml). Якщо важкий тест почне читати щось звідти, він
 # почервоніє, а не пропуститься мовчки.
 #
 # Використання:
 #   git diff --name-only --no-renames A...B | guards-plan.sh needs-heavy   → true|false
 #   guards-plan.sh heavy-json                                             → JSON-масив імен
+#   guards-plan.sh sparse                                                 → шаблони sparse-checkout
 #   guards-plan.sh light <частина 1..N> <N>                               → імена, по рядку
 set -euo pipefail
 
@@ -33,10 +35,13 @@ HEAVY=(
   install-orchestrator-profile
   orch-gh
   orch-step-gh
+  orchestrator-step
 )
 
-# Ті самі теки прибирає sparse-checkout важких тестів у ci.yml (звіряє guards-plan.test.sh).
-SAFE='^(apps|packages|workers|docs)/|^[^/]+\.md$'
+# Єдиний перелік: з нього і правило, і шаблони sparse-checkout для важких тестів у
+# ci.yml та guards-nightly.yml (guards-plan.test.sh звіряє їх із `sparse`).
+SAFE_DIRS=(apps packages workers docs)
+SAFE="^($(IFS='|'; echo "${SAFE_DIRS[*]}"))/|^[^/]+\.md\$"
 
 is_heavy() {
   local h
@@ -65,6 +70,11 @@ case "${1:-}" in
     done
     printf ']\n'
     ;;
+  sparse)
+    echo '/*'
+    printf '!/%s/\n' "${SAFE_DIRS[@]}"
+    echo '!/*.md'
+    ;;
   light)
     part="${2:?частина}"
     total="${3:?скільки частин}"
@@ -80,7 +90,7 @@ case "${1:-}" in
     done
     ;;
   *)
-    echo "guards-plan: needs-heavy | heavy-json | light <частина> <N>" >&2
+    echo "guards-plan: needs-heavy | heavy-json | sparse | light <частина> <N>" >&2
     exit 2
     ;;
 esac

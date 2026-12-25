@@ -23,7 +23,6 @@ import { firstIssueCode, track } from "../lib/analytics";
 import { bendMatrixIssues } from "../lib/bend-matrix";
 
 import { ExportButton } from "./export-button";
-import { StudioPreviewAnchor } from "./studio-preview-anchor";
 
 /** Slug'и, проти яких ми ведемо validateProfile / bendMatrixIssues. */
 export type TemplateStudioSlug =
@@ -32,7 +31,8 @@ export type TemplateStudioSlug =
   | "corner_angle"
   | "wall_shelf"
   | "perforated_panel"
-  | "enclosed_shelf";
+  | "enclosed_shelf"
+  | "furniture_leg";
 
 export interface EditorRenderProps<T> {
   readonly value: T;
@@ -104,6 +104,7 @@ const SLUGS_WITH_BENDS: ReadonlySet<TemplateStudioSlug> = new Set([
   "corner_angle",
   "wall_shelf",
   "enclosed_shelf",
+  "furniture_leg",
   // ADR-030/031: перфо-монтажна панель — 4 гиби (ребра) → matrix-валідація.
   "perforated_panel",
 ]);
@@ -125,7 +126,7 @@ const SLUGS_WITH_PERFORATION: ReadonlySet<TemplateStudioSlug> = new Set(["perfor
  * mode='part' (default flow): рендериться повна форма; user стартує з
  * initialParameters і змінює всі поля. Збереження поведінки Phase 2.10.
  *
- * mode='product' (PR 6+): рендериться header з product.name + AutoForm з
+ * mode='product' (PR 6+): назву й опис показує сторінка, студія — AutoForm з
  * `visibleFields={product.userEditableFields}`. User'ський вхід мерджиться
  * з product.fixedParameters перед передачею у viewport/export. (Тут не
  * викликаємо `resolveProductParams` явно — merge відбувається при setParameters,
@@ -257,20 +258,10 @@ export function TemplateStudio<T extends Record<string, unknown>>({
     defIssues.length > 0;
 
   return (
-    <div data-testid={testId} className="flex flex-col gap-4">
-      {mode === "product" && product ? (
-        <header data-testid="product-studio-header" className="border-border border-b pb-3">
-          <h2 className="font-display text-fg text-2xl font-semibold">{product.name}</h2>
-          {product.description ? (
-            <p className="text-fg-muted mt-1 text-sm">{product.description}</p>
-          ) : null}
-        </header>
-      ) : null}
-
-      <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
-        <div className="flex flex-col gap-4">
+    <div data-testid={testId}>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(22rem,5fr)_8fr] lg:items-start">
+        <div className="flex min-w-0 flex-col gap-4">
           <MaterialSection materials={materials} value={material} onChange={setMaterial} />
-          <StudioPreviewAnchor />
           {renderEditor({
             value: parameters,
             onChange: setParameters,
@@ -296,7 +287,20 @@ export function TemplateStudio<T extends Record<string, unknown>>({
           />
         </div>
 
-        {renderViewport({ parameters: debouncedParameters, thicknessMm: material.thicknessMm })}
+        {/*
+          Модель завжди перед очима: на телефоні вона перша й липне під шапкою
+          (top-14 = висота шапки), на lg+ — липка права колонка. DOM-порядок
+          лишається «форма → модель», щоб Tab одразу вів у поля.
+        */}
+        <div
+          data-testid="studio-viewport-pane"
+          className="bg-bg sticky top-14 z-20 order-first -mx-4 px-4 py-2 md:-mx-6 md:px-6 lg:top-20 lg:order-none lg:mx-0 lg:px-0 lg:py-0"
+        >
+          {renderViewport({
+            parameters: debouncedParameters,
+            thicknessMm: material.thicknessMm,
+          })}
+        </div>
       </div>
     </div>
   );
