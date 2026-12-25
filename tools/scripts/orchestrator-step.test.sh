@@ -64,7 +64,7 @@ esac
 S
   chmod +x "$L/orch-gh.sh"
   cp "$L/orch-gh.sh" "$L/orch-step-gh.sh"
-  cp "$HERE"/{review-class,journal-rules,agy-stats-summary,agy-opus-budget}.sh "$L/"
+  cp "$HERE"/{review-class,journal-rules,agy-stats-summary,agy-opus-budget,fail-classes,orch-fail-publish}.sh "$L/"
   cp "$L/orch-gh.sh" "$L/orch-queue.sh"
   printf '#!/bin/bash\ncat "$HOME/outbox/$1"\n' >"$L/orch-outbox-read.py"
   # agy-заглушка: коло N бере план $D/plan-N; код — $D/agy-rc; вивід — $D/agy-out.
@@ -543,6 +543,55 @@ echo "{\"number\":5,\"author\":\"stjurik\",\"head\":\"$(git -C "$R/seed" rev-par
 check "7b: найстаріший коміт без підпису теж пораховано" test "$(grep -cx 'Автор коду: Claude\|Комітів без підпису моделі: 1' "$R/input-1/pr-5-change.txt")" = 2
 done_
 
+# 7c. Лічильник повторних помилок
+F=docs/promts/inputs/fail-classes U=https://github.com/stjurik/hart-inbox/issues/72#issuecomment-
+fail_setup() { # fail_setup <випадків класу drift у main> [<номер задачі>]
+  setup; mkdir -p "$R/seed/$F"
+  printf 'drift\tдрейф теки\t%s\nother\tінше\t9\n' "${2:--}" >"$R/seed/$F/classes.tsv"
+  local i; for ((i = 1; i <= $1; i++)); do printf '2026-12-0%s\tdrift\tвипадок\t%s%s\n' "$i" "$U" "$i"; done >"$R/seed/$F/cases.tsv"
+  push_seed
+}
+push_seed() { git -C "$R/seed" add -A; git -C "$R/seed" -c user.email=t@t -c user.name=t commit -qm f; git -C "$R/seed" push -q origin main; }
+case_file() { printf '%s\n' "${@:2}" >"$D/case-$1"; echo "cp '$D'/case-* '$H/outbox/'" >"$D/hook-1"; } # case-<ім'я> → outbox
+fail_setup 1; case_file a "крок пішов не з тієї теки" "${U}7"; printf 'fail-case drift case-a\nfail-case drift case-a\n' >"$D/plan-1"; step
+check "7c: перелік класів — у вході" grep -qxP 'drift\t1\t-\tдрейф теки' "$R/input-1/fail-classes.txt"
+check "7c: другий випадок — рядок є, задачі немає" test "$(grep -c $'\tdrift\t' "$H/state/fail-classes/cases.tsv")/$(grep -c process-issue "$R/calls")" = 2/0
+check "7c: той самий випадок удруге — відмова" grep -q 'fail-case drift case-a — цей випадок уже внесено' "$H/state/last-results.txt"
+# Наступний крок: рядок ще не в main — його видно Архітектору; третій випадок створює задачу.
+rm -f "$H/state/seen"; echo "cp '$D'/case-* '$H/outbox/'" >"$D/hook-2"; printf '%s\n' "ще раз" "${U}8" >"$D/case-b"; echo 'fail-case drift case-b' >"$D/plan-2"
+echo '{"number":91,"html_url":"https://github.com/stjurik/flatcraft/issues/91"}' >"$D/process-issue"
+sed -i "s#^case #[[ \$1 == process-issue ]] \&\& cp '$H/outbox/fail-case.md' '$R/fail-body'\ncase #" "$L/orch-gh.sh"; step
+check "7c: рядок, якого немає в main, — у вході" grep -q "^cases.tsv: .*крок пішов не з тієї теки" "$R/input-2/fail-classes.txt"
+check "7c: третій випадок — задача з назвою й таблицею" test "$(head -n 1 "$R/fail-body")/$(grep -c '^| 20' "$R/fail-body")" = "# Змінити процес (правило трьох): дрейф теки/3"
+check "7c: номер задачі записано" grep -qxP 'drift\tдрейф теки\t91' "$H/state/fail-classes/classes.tsv"
+# Архітектор вніс рядки в main, але без номера: наш номер лишається, дублів немає.
+cp "$H/state/fail-classes/cases.tsv" "$R/seed/$F/cases.tsv"; printf '2026-12-09\tother\tчуже\t%s99\n' "$U" >>"$R/seed/$F/cases.tsv"; push_seed
+rm -f "$H/state/seen"; echo нічого >"$D/plan-3"; step
+check "7c: рядки з main злито без дублів, номер не стерто" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(cut -f3 "$H/state/fail-classes/classes.tsv" | paste -sd' ')" = "4/91 9"
+done_
+fail_setup 3 91; case_file a "четвертий" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; step
+check "7c: задача вже є — коментар у ній" grep -qx 'orch-gh.sh comment flatcraft 91 fail-case.md' "$R/calls"
+done_
+fail_setup 2; case_file a "третій" "${U}7"; echo 'fail-case drift case-a' >"$D/plan-1"; echo 1 >"$D/rc-process-issue"; step; rc=$?
+check "7c: задачу не опубліковано — випадок збережено, про це сказано" test "$rc/$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c 'код 3, випадок збережено' "$H/state/last-results.txt")" = 0/3/1
+done_
+fail_setup 0; case_file a "новий вид" "${U}7" "нова поломка"; case_file b "без назви" "${U}8"
+printf 'fail-case fresh case-a\nfail-case nameless case-b\n' >"$D/plan-1"; step
+check "7c: новий клас — з назвою, без назви — відмова" test "$(cut -f1 "$H/state/fail-classes/classes.tsv" | sort | paste -sd' ')" = "drift fresh other"
+check "7c: про назву сказано, що робити" grep -q 'fail-case nameless case-b — такого класу немає' "$H/state/last-results.txt"
+done_
+fail_setup 0
+case_file a "текст @хтось" "${U}1"; case_file b "див. https://e.example" "${U}2"; case_file c "опис" "https://e.example/issues/1"
+printf 'fail-case drift case-a\nfail-case drift case-b\nfail-case drift case-c\n' >"$D/plan-1"; step
+check "7c: згадка, адреса й чуже посилання — відмова" test "$(wc -l <"$H/state/fail-classes/cases.tsv")/$(grep -c 'ВІДХИЛЕНО кроком: fail-case' "$H/state/last-results.txt")" = 0/3
+done_
+fail_setup 0; for i in 1 2 3 4; do case_file "$i" "опис $i" "$U$i"; done; printf 'fail-case drift case-%s\n' 1 2 3 4 >"$D/plan-1"; step
+check "7c: за крок — до трьох випадків" test "$(wc -l <"$H/state/fail-classes/cases.tsv")" = 3
+done_
+setup; echo 'fail-case drift x' >"$D/plan-1"; step; rc=$?
+check "7c: реєстру в main немає — крок іде, лічильник ні" test "$rc" = 0 -a "$(grep -c 'реєстр лічильника не прочитано' "$H/state/last-results.txt")" = 1
+done_
+
 # 8. dry-run і виклик
 setup; echo 3 >"$D/rc-state"; rm "$H/.gemini/oauth_creds.json"; step --dry-run; rc=$?
 check "8: dry-run без ключа й логіну — 0, «пропущено», без моделі й запису" test "$rc/$(runs)" = 0/0 -a ! -e "$R/heartbeat"
@@ -674,6 +723,16 @@ if [[ -z "${STEP_UNDER_TEST:-}" ]]; then
     mutant "&#64; у таблиці" 'table="${table//&/＆}"' '' &
     wait
     mutant "найстаріший коміт без підпису" '"${t%.}" | grep' '"$(printf %s "${t%.}")" | grep' &
+    wait
+    mutant "випадок двічі" '$2 == c && $4 == l { f = 1 }' '0 { f = 1 }' &
+    mutant "номер задачі з main затирає наш" '$3 == "-" && issue[$1] ~' '0 && issue[$1] ~' &
+    mutant "рядки main дописано вдруге" '!($0 in main)'"' \"\$src/cases.tsv\"" "1' \"\$src/cases.tsv\"" &
+    mutant "випадків без межі" '((++fail_cases <= MAX_FAIL_CASES))' 'true' &
+    wait
+    mutant "опис з розміткою" '|| "$desc$name" == *://* ]]' '|| 1 == 2 ]]' &
+    mutant "посилання будь-куди" 'https://github\.com/stjurik/' 'https://' &
+    mutant "новий клас без назви" '[[ -n "$name" ]] || {' 'true || {' &
+    mutant "код 3 мовчить" '"$rc" == 3 ]] && echo' '"$rc" == 9 ]] && echo' &
     mutant "publish двічі" '[[ "$(cut -f5 <<<"$row")" == no ]]' 'true' &
     mutant "зміст з номерами рядків" 's/^@@ [^@]* @@/@@/' 's/^nope//' &
     mutant "контрприклади повторно" '$2 ~ /^counter/ { f = 1 }' '0 { f = 1 }' &

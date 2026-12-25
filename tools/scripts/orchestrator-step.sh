@@ -55,6 +55,7 @@ MAX_DIFF=600000 # байт; більший PR одна сесія чесно н�
 MAX_ANSWER=49152 # байт рецензії: разом із таблицею мусить пройти межу дверей 64 КіБ
 MAX_ROUNDS=3
 MAX_ACTIONS=15 # на крок, у всіх колах разом
+MAX_FAIL_CASES=3 # випадків лічильника за крок
 MAX_CREATED_DAY=10 # нових записів hart-inbox на добу (CLAUDE.md §0 п.4)
 QUIET_MAX_S=21600 # без змін модель усе одно кличемо раз на 6 год: доводить, що логін живий
 
@@ -289,6 +290,61 @@ index() {
     find "$INPUT" -type f ! -name index.txt -printf '%f %s Б\n' | sort; } >"$INPUT/index.txt"
 }
 
+# Лічильник повторних помилок (правило трьох, CLAUDE.md §0 п.6). Реєстр живе в стані кроку, бо в
+# git його рядки вносить Архітектор. Щокроку: усе з main і наші рядки, яких там ще немає;
+# номер задачі, який ми вже записали, порожній «-» з main не стирає.
+FAILS="$STATE/fail-classes"
+sync_fails() {
+  local src="$CLONE/docs/promts/inputs/fail-classes" f
+  mkdir -p "$FAILS" || return 1
+  for f in classes.tsv cases.tsv; do
+    [[ -f "$src/$f" && ! -L "$src/$f" ]] && touch "$FAILS/$f" || return 1
+  done
+  awk -F'\t' -v OFS='\t' 'NR == FNR { mine[$1] = $0; issue[$1] = $3; next }
+    { if ($3 == "-" && issue[$1] ~ /^[0-9]+$/) $3 = issue[$1]; print; delete mine[$1] }
+    END { for (c in mine) print mine[c] }' "$FAILS/classes.tsv" "$src/classes.tsv" >"$FAILS/new" &&
+    mv -f -- "$FAILS/new" "$FAILS/classes.tsv" || return 1
+  awk 'NR == FNR { main[$0] = 1; print; next } !($0 in main)' "$src/cases.tsv" "$FAILS/cases.tsv" >"$FAILS/new" &&
+    mv -f -- "$FAILS/new" "$FAILS/cases.tsv" || return 1
+  { echo "Класи: клас, випадків, задача «Змінити процес», назва"
+    awk -F'\t' -v OFS='\t' 'NR == FNR { n[$2]++; next } { print $1, n[$1] + 0, $3, $2 }' "$FAILS/cases.tsv" "$FAILS/classes.tsv"
+    echo "Рядки, яких ще немає в main:"
+    for f in classes.tsv cases.tsv; do
+      awk -v f="$f" 'NR == FNR { main[$0] = 1; next } !($0 in main) { print f ": " $0 }' "$src/$f" "$FAILS/$f"
+    done; } >"$INPUT/fail-classes.txt"
+}
+sync_fails || { fails_broken=1; echo "ПОМИЛКА: реєстр лічильника не прочитано" >"$INPUT/fail-classes.txt"; }
+
+fail_case() { # fail_case <клас> <файл outbox> — рядки файла: опис, посилання, для нового класу ще назва
+  local class="$1" note="fail-case $1 $2" text desc link name rc=0
+  [[ -z "${fails_broken:-}" ]] || { refused "$note" "реєстр лічильника не прочитано"; return 1; }
+  ((++fail_cases <= MAX_FAIL_CASES)) || { refused "$note" "за крок — до $MAX_FAIL_CASES випадків"; return 1; }
+  text="$(door orch-outbox-read.py "$2" 2>/dev/null)" || { refused "$note" "файла немає"; return 1; }
+  { read -r desc; read -r link; read -r name; } <<<"$text"
+  # Опис іде в таблицю публічної задачі: один рядок без розмітки, згадок і керівних знаків.
+  if ! [[ "$desc" && "$(wc -c <<<"$desc")" -le 600 && "$(wc -c <<<"$name")" -le 200 ]] || LC_ALL=C grep -q '[[:cntrl:]]' <<<"$desc$name" || [[ "$desc$name" == *[\<\>\@\|\`\[\]\#\&]* || "$desc$name" == *://* ]]; then
+    refused "$note" "опис — один рядок до 300 знаків (назва — до 100), без розмітки, адрес і згадок"
+    return 1
+  fi
+  [[ "$link" =~ ^https://github\.com/stjurik/(flatcraft|hart-inbox)/(issues|pull|commit|actions/runs)/[0-9a-f]+(#issuecomment-[0-9]+)?$ ]] ||
+    { refused "$note" "другий рядок — посилання на запис, PR чи коментар проєкту"; return 1; }
+  if awk -F'\t' -v c="$class" -v l="$link" '$2 == c && $4 == l { f = 1 } END { exit !f }' "$FAILS/cases.tsv"; then
+    refused "$note" "цей випадок уже внесено"
+    return 1
+  fi
+  fails() { clean FAIL_CLASSES_DIR="$FAILS" SAFE_PUBLISH="$LIBEXEC/orch-fail-publish.sh" timeout --kill-after=10 300 "$LIBEXEC/fail-classes.sh" "$@" </dev/null; }
+  if ! awk -F'\t' -v c="$class" '$1 == c { f = 1 } END { exit !f }' "$FAILS/classes.tsv"; then
+    [[ -n "$name" ]] || { refused "$note" "такого класу немає; новий — третім рядком файла назва"; return 1; }
+    fails register "$class" "$name" >"$STATE/door.out" 2>"$STATE/door.err" || { refused "$note" "$(head -n 1 "$STATE/door.err")"; return 1; }
+  fi
+  fails add "$class" "$desc" "$link" >"$STATE/door.out" 2>"$STATE/door.err" || rc=$?
+  # 3 — рядок збережено, не вийшла лише публікація: повторювати випадок не можна.
+  { echo "$note → код $rc$([[ "$rc" == 3 ]] && echo ', випадок збережено, задачі не опубліковано: скажіть Архітектору')"
+    short 400 <"$STATE/door.out"
+    short 400 <"$STATE/door.err"; } >>"$STATE/last-results.txt"
+  [[ "$rc" == 0 || "$rc" == 3 ]]
+}
+
 # Відбиток даних: без власного серцебиття (його коментар рухає й час запису спринту) і без
 # часу в першому рядку стану черги, інакше кожен крок виглядав би новим.
 fingerprint() {
@@ -311,7 +367,7 @@ seen="" seen_at=0
 # ─── 6. Кола: agy → план → двері ────────────────────────────────────────────
 WRITES=' gh:comment gh:ready gh:draft gh:update-branch gh:label gh:inbox-new gh:inbox-close gh:review-status queue:enqueue queue:requeue '
 READS=' gh:inbox-list gh:pr-list gh:issue gh:pr queue:status '
-actions=0 enqueued=0 created=0 acted=0 door_failed=0
+actions=0 enqueued=0 created=0 acted=0 door_failed=0 fail_cases=0
 review_n="" review_role=""
 refused() { echo "ВІДХИЛЕНО кроком: $(short 300 <<<"$1") — $2" >>"$STATE/last-results.txt"; }
 
@@ -387,6 +443,10 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
     fi
     if [[ "$line" =~ ^publish\ ([1-9][0-9]{0,5})\ (main|counter|main-claude|counter-claude|security)\ ([A-Za-z0-9][A-Za-z0-9._-]{0,60})$ ]]; then
       publish "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" && acted=1
+      continue
+    fi
+    if [[ "$line" =~ ^fail-case\ ([a-z0-9][a-z0-9-]{1,40})\ ([A-Za-z0-9][A-Za-z0-9._-]{0,60})$ ]]; then
+      fail_case "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" && acted=1
       continue
     fi
     # Рядок — слова через один пробіл. Shell його не бачить: read ділить, масив іде дверям.
