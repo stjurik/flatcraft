@@ -51,11 +51,35 @@ test.describe("Phase 2.14.a — mobile studio (360×640)", () => {
     await page.goto("/templates/l_bracket");
     await page.getByTestId("export-button").scrollIntoViewIfNeeded();
     await page.evaluate(() => window.scrollBy(0, 200));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     const header = await page.getByTestId("site-header").boundingBox();
     const viewport = await page.getByTestId("l-bracket-viewport").boundingBox();
     // Липне під шапкою: не заїжджає під неї і не виїжджає за екран.
     expect(viewport!.y).toBeGreaterThanOrEqual(header!.y + header!.height);
     expect(viewport!.y + viewport!.height).toBeLessThan(MOBILE.height / 2);
+  });
+
+  test("wall_shelf: поради замість моделі читаються цілком, а не обрізані вікном", async ({
+    page,
+  }) => {
+    await page.goto("/templates/wall_shelf");
+    await page.getByTestId("param-back_height_mm").fill("1");
+    const pane = page.getByTestId("wall-shelf-viewport");
+    const fallback = pane.getByTestId("invalid-parameters-fallback");
+    await expect(fallback).toBeVisible();
+    // Кілька довгих порад — найгірший випадок для низького вікна.
+    await fallback.locator("ul").evaluate((ul) => {
+      const li = ul.querySelector("li")!;
+      for (let i = 0; i < 8; i++) ul.append(li.cloneNode(true));
+    });
+    // Вікно не росте разом із переліком: інакше решта перевірок нічого не доводила б.
+    expect(await fallback.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    const box = (await pane.boundingBox())!;
+    const icon = (await fallback.locator("span").boundingBox())!;
+    expect(icon.y).toBeGreaterThanOrEqual(box.y);
+    await fallback.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const last = (await fallback.locator("li").last().boundingBox())!;
+    expect(last.y + last.height).toBeLessThanOrEqual(box.y + box.height);
   });
 
   test("l_bracket: tap-targets material+thickness selects ≥ 44×44px", async ({ page }) => {
