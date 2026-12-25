@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# Постачається ВИМКНЕНИМ (a8_orch_timer_enabled: false). Вмикає yurii після проб S3f —
+# зміною змінної в git, а не `systemctl enable` руками.
+[Unit]
+Description=orchestrator step every 30 minutes
+
+[Timer]
+OnBootSec=10min
+OnCalendar=*:05/30
+
+[Install]
+WantedBy=timers.target

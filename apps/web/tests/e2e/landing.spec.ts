@@ -41,7 +41,7 @@ test.describe("Landing (Phase 2.12.b — hero + how-it-works + trust)", () => {
 
   test("3 step-cards присутні з очікуваними заголовками", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByTestId("step-card-0")).toContainText("Оберіть шаблон");
+    await expect(page.getByTestId("step-card-0")).toContainText("Оберіть модель");
     await expect(page.getByTestId("step-card-1")).toContainText("Налаштуйте розміри");
     await expect(page.getByTestId("step-card-2")).toContainText("Скачайте креслення");
   });

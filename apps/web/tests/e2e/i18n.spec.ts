@@ -47,7 +47,7 @@ test.describe("i18n Etap A — EN дзеркала (ADR-037)", () => {
     page,
   }) => {
     await page.goto("/en/templates/l_bracket");
-    await expect(page.getByRole("link", { name: "← All templates" })).toHaveAttribute(
+    await expect(page.getByRole("link", { name: "← Back to catalog" })).toHaveAttribute(
       "href",
       "/en/templates",
     );
@@ -59,7 +59,7 @@ test.describe("i18n Etap A — EN дзеркала (ADR-037)", () => {
   test("uk /templates/l_bracket лишається українською (регресія не внесена)", async ({ page }) => {
     await page.goto("/templates/l_bracket");
     await expect(page.getByTestId("template-detail-title")).toHaveText("L-кронштейн");
-    await expect(page.getByRole("link", { name: "← Усі шаблони" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "← До каталогу" })).toBeVisible();
   });
 
   test("/en/opengraph-image — PNG 1200×630 (окремий EN-варіант)", async ({ request }) => {

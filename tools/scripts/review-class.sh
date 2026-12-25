@@ -98,6 +98,10 @@ RULES=(
   # Межа «приватні вхідні yurii → публічний репозиторій» і запис у hart-inbox (рішення
   # yurii 2026-10-04, orchestrator-autonomy.md §7).
   'дозволи й безпека|tools/scripts/inbox-*'
+  # Токен GitHub App і двері оркестратора на A8 (ADR-044): хто їх змінює, змінює те, що
+  # модель може прочитати й опублікувати. #434 за шляхом був «звичайний».
+  'дозволи й безпека|tools/scripts/gh-app-token*'
+  'дозволи й безпека|tools/scripts/orch-*'
   # Сам механізм рецензії: PR, що його послаблює, не має проходити з однією рецензією.
   'дозволи й безпека|tools/scripts/review-class*'
   'дозволи й безпека|tools/scripts/journal-rules*'
@@ -132,6 +136,9 @@ RULES=(
   'роль і демон A8|tools/scripts/check-ansible-a8*'
   'роль і демон A8|tools/scripts/a8-manual-state*'
   'роль і демон A8|tools/scripts/a8-git-lib*'
+  # Крок оркестратора A8 за таймером (ADR-044); двері `orch-*` і токен — вище, у безпеці.
+  # Розділ 1b тесту його не бачить: роль копіює ці скрипти через `{{ item }}` без `.sh`.
+  'роль і демон A8|tools/scripts/orchestrator-step*'
   # CI: робочі процеси GitHub і локальні хуки, що стоять перед ними.
   'CI|.github/*'
   'CI|lefthook.yml'

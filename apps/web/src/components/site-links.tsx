@@ -2,7 +2,6 @@ import Link from "next/link";
 
 import { dictionaries } from "../i18n/dictionaries";
 import type { Locale } from "../i18n/locale";
-import { LocaleSwitcher } from "./locale-switcher";
 
 interface LinkItem {
   readonly label: string;
@@ -15,7 +14,7 @@ interface ColumnDef {
   readonly items: ReadonlyArray<LinkItem>;
 }
 
-const DISCORD_URL = "https://discord.gg/Zx88FAFtkS";
+export const DISCORD_URL = "https://discord.gg/Zx88FAFtkS";
 
 interface SiteLinksProps {
   readonly locale: Locale;
@@ -26,9 +25,7 @@ interface SiteLinksProps {
  * а не reusable UI primitive). Споживається у layout.tsx як `linksSlot`
  * футера. Tap-target ≥44px — через мінімальний padding по вертикалі.
  *
- * `locale` перемикає лейбли/маршрути на EN-дзеркала (ADR-037 §2); лінки на
- * "Discord"/"Privacy"/"Terms"/"Cookies" лишаються тими самими англомовними
- * словами в обох локалях (уже нейтральні на uk-сайті).
+ * `locale` перемикає лейбли/маршрути на EN-дзеркала (ADR-037 §2).
  */
 export function SiteLinks({ locale }: SiteLinksProps) {
   const dict = dictionaries[locale];
@@ -63,12 +60,12 @@ export function SiteLinks({ locale }: SiteLinksProps) {
       <nav
         data-testid="site-links"
         aria-label={sl.sitemapAria}
-        className="grid grid-cols-1 gap-6 sm:grid-cols-3 sm:gap-8"
+        className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 sm:gap-8"
       >
         {columns.map((col) => (
-          <div key={col.title} className="flex flex-col gap-2">
+          <div key={col.title} className="flex flex-col">
             <h2 className="text-fg text-sm font-semibold uppercase tracking-wide">{col.title}</h2>
-            <ul className="flex flex-col gap-1">
+            <ul className="flex flex-col">
               {col.items.map((item) => (
                 <li key={`${col.title}-${item.label}`}>
                   {item.external ? (
@@ -94,13 +91,10 @@ export function SiteLinks({ locale }: SiteLinksProps) {
           </div>
         ))}
       </nav>
-      <div className="flex items-center justify-between gap-4">
-        {/* Cookie-нотис (WP3 legal-мінімум): Umami cookie-less → banner непотрібен. */}
-        <p data-testid="site-cookie-note" className="text-fg-subtle text-xs">
-          {dict.common.cookieNote}
-        </p>
-        <LocaleSwitcher />
-      </div>
+      {/* Cookie-нотис (WP3 legal-мінімум): Umami cookie-less → banner непотрібен. */}
+      <p data-testid="site-cookie-note" className="text-fg-subtle text-xs">
+        {dict.common.cookieNote}
+      </p>
     </div>
   );
 }
