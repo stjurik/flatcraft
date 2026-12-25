@@ -18,6 +18,7 @@
   orch-gh.sh inbox-list
   orch-gh.sh inbox-new <файл з outbox> <мітка>…                 # новий запис hart-inbox
   orch-gh.sh inbox-close <n>
+  orch-gh.sh process-issue <файл з outbox>                     # задача «правило трьох» у flatcraft
   orch-gh.sh issue <repo> <n> [--since <ISO-час>]
   orch-gh.sh pr-list
   orch-gh.sh pr <n>
@@ -30,6 +31,11 @@
 запис з таким самим заголовком уже є — код 4, другого не буде: крок іде щопівгодини у свіжій
 сесії й інакше плодив би однакові записи. `inbox-close` не закриває запис з міткою `спринт`,
 `STOP` чи `клас-A` (код 4): їх веде людина.
+
+`process-issue` — єдине, що двері створюють у публічному flatcraft: перший рядок файла мусить
+починатися з «# Змінити процес (правило трьох): » (CLAUDE.md §0 п.6). Кличе його fail-classes.sh
+через orch-fail-publish.sh, у плані моделі такого дієслова немає. Відкрита задача App з такою самою
+назвою вже є — повертає її номер, другої не створює.
 
 `review-status` ставить статус `review` = success на голові PR `n` (ADR-044 п.6, Hydrogen
 п.7). Це СИГНАЛ оркестратора, не шлюз безпеки: без `--after-update` двері не знають, чи
@@ -556,6 +562,35 @@ def v_inbox_new(args: list[str]) -> object:
     return {"number": doc["number"], "html_url": doc.get("html_url")}
 
 
+PROCESS_TITLE = "Змінити процес (правило трьох): "
+
+
+def v_process_issue(args: list[str]) -> object:
+    if len(args) != 1:
+        refuse("process-issue <файл з outbox>")
+    text = read_outbox(args[0])
+    head, _, body = text.partition("\n")
+    title = head[2:].strip() if head.startswith("# ") else ""
+    if not title.startswith(PROCESS_TITLE) or len(title) > MAX_TITLE or not title.isprintable():
+        refuse(f"перший рядок файла — «# {PROCESS_TITLE}<клас>», до {MAX_TITLE} друкованих символів")
+    if not body.strip():
+        refuse("у файлі немає тіла задачі")
+    if not all(line.isprintable() for line in body.split("\n")):
+        refuse("у тілі задачі є керівні чи невидимі знаки")
+    leak_check(text)
+    # Крок, убитий після створення, не записав номера: наступний мусить знайти ту саму задачу.
+    # Лише власну: назву чужої задачі в публічному репозиторії може вибрати будь-хто.
+    path = f"{repo_path('flatcraft')}/issues"
+    for i in paginate(f"{path}?state=open&per_page=100", "flatcraft"):
+        i = obj(i)
+        if "pull_request" not in i and i.get("title") == title and login(i.get("user")) == APP_LOGIN:
+            return {"number": i.get("number"), "html_url": i.get("html_url"), "created": False}
+    doc = obj(expect("POST", path, "flatcraft", (201,), {"title": title, "body": body.strip() + "\n"}))
+    if not isinstance(doc.get("number"), int):
+        raise ApiError("GitHub не назвав номера нової задачі")
+    return {"number": doc["number"], "html_url": doc.get("html_url"), "created": True}
+
+
 def v_inbox_close(args: list[str]) -> object:
     if len(args) != 1:
         refuse("inbox-close <n>")
@@ -822,6 +857,7 @@ VERBS = {
     "inbox-list": v_inbox_list,
     "inbox-new": v_inbox_new,
     "inbox-close": v_inbox_close,
+    "process-issue": v_process_issue,
     "issue": v_issue,
     "pr-list": v_pr_list,
     "pr": v_pr,

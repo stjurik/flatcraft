@@ -21,7 +21,9 @@
 #   4. перед записом — резервна копія ПОЗА репозиторієм (у git ігнорується лише
 #      сам settings.local.json, а не копії поруч із ним);
 #   5. небезпечні дозволи, які ВЖЕ є в локальному файлі, друкуються як
-#      попередження — але не видаляються: це рішення yurii.
+#      попередження — але не видаляються: це рішення yurii;
+#   6. `env` профілю — рівно PROFILE_ENV нижче, інакше відмова. Власні змінні yurii в
+#      локальному файлі лишаються, але ключ із профілю завжди має значення профілю.
 #
 # Використання:
 #   tools/scripts/install-orchestrator-profile.sh             # злити
@@ -111,6 +113,12 @@ HOOKS_DIR="${FLATCRAFT_HOOKS_DIR:-$HOME/.flatcraft/hooks}"
 # Подія → файл хука в tools/scripts/ (той самий індекс).
 HOOK_EVENTS=(PermissionRequest PreToolUse)
 HOOK_FILES=(log-permission-request.sh guard-destructive.sh)
+# Змінні середовища сесії (#440). Після `cd` в одній команді основна тека сесії зсувалась, і
+# наступні команди йшли не з кореня репо; заборона словами не допомогла (понад десять
+# випадків). Із цією змінною Claude Code вертає основну сесію в початкову теку після кожної
+# команди Bash (https://code.claude.com/docs/en/env-vars.md). Перелік закритий: `env` діє на
+# кожну команду без кліку, а PATH, BASH_ENV чи GIT_SSH_COMMAND запускали б чужий код.
+PROFILE_ENV='{"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}'
 hook_cmd() { # hook_cmd <файл> — єдина дозволена команда хука для цього файла
   # shellcheck disable=SC2016 # $HOME має розгорнути shell хука, а не цей скрипт
   printf 'bash "$HOME/.flatcraft/hooks/%s"' "$1"
@@ -380,6 +388,10 @@ if ! jq -e --arg c "$(hook_cmd guard-destructive.sh)" '
   echo "відмова: у профілі немає хука PreToolUse (matcher Bash) guard-destructive.sh — локальний файл не змінено" >&2
   exit 1
 fi
+if ! jq -e --argjson e "$PROFILE_ENV" '.env == $e' "$PROFILE" >/dev/null; then
+  echo "відмова: env профілю має бути рівно $PROFILE_ENV — локальний файл не змінено" >&2
+  exit 1
+fi
 # Профіль A8 для root-файла --settings. additionalDirectories на A8 немає (рецензія #355,
 # п.6), тож ~/ розгортати нічого — друкується сам профіль.
 A8_SETTINGS="${FLATCRAFT_A8_SETTINGS:-/usr/local/libexec/a8-orch/settings.a8.json}" # шов — лише для тестів
@@ -434,6 +446,7 @@ merged="$(jq -s --arg mode "$MODE" --arg home "$HOME" '
           | if $v == [] then . else .[$k] = $v end)))
   | if $mode == "--replace" then .permissions |= with_entries(select(.key as $k | (grants | index($k)) == null or ($p.permissions[$k] // null) != null)) else . end
   | if ($p | has("sandbox")) then .sandbox = $p.sandbox else . end
+  | .env = (($l.env // {}) + $p.env)
   | if ($p.hooks // {}) == {} then .
     elif $mode == "--replace" then .hooks = $p.hooks
     else .hooks = reduce ($p.hooks | keys[]) as $e (($l.hooks // {});
