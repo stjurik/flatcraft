@@ -57,7 +57,13 @@
 # яку дали свіжі падіння A, B, C. Наслідок, який треба знати: повернеш лише C —
 # знято один рядок, лишилось два, `a8-guard check` дає OK (2 < 3), але ще одне
 # падіння знову ставить паузу. Немає runs.log чи рядок, на якому лік упирається,
-# не розібрано — не знімається нічого, причина друкується. Копія —
+# не розібрано — не знімається нічого, причина друкується.
+#   Архіви (#453). logrotate ріже runs.log щодня, а last-results — ніколи, тож учорашні
+# падіння лежать уже в runs.log.1.gz. Лік іде далі в runs.log.1 (чи .1.gz), .2, … за
+# НОМЕРОМ, доки не зупиниться; старіші за точку зупинки архіви не читаються. Архів не
+# прочитано до зупинки, той самий номер і стиснутий, і ні, або ротація йде саме зараз —
+# не знімається нічого. Бракує номера посередині — лік зупиняється на розриві, про це
+# сказано у виводі: знімається лише те, що пораховано до нього. Копія —
 # last-results.bak-<UTC-час>. Далі друкується результат `a8-guard check`. Без
 # прапорця last-results не чіпається. Пауза лікується прибраним ОБЛІКОМ, не
 # причиною: якщо задача впаде знову, лічильник порахує її знову.
@@ -73,8 +79,9 @@
 #
 # ЧОГО НЕ ДОВОДИТЬ. Перевірка комітів — відносно origin/main на момент fetch.
 # --reset-pause спирається на припущення, що тік пише last-results і runs.log парою
-# (fail_task: record failed + finish failed); ротований runs.log.*.gz не читається —
-# тоді знімається менше, ніколи не більше.
+# (fail_task: record failed + finish failed). Архіви, які logrotate вже видалив (понад 14),
+# не прочитати — тоді знімається менше. Рядок, що загубився під час самого копіювання
+# (copytruncate), не видно нікому.
 # Роботу, яку агент не закомітив і не лишив у worktree (нічого в статусі), не
 # побачить ніхто. Лише текст id: скрипт не знає, ЧОМУ задача впала.
 #
@@ -197,7 +204,7 @@ source "$CONFIG" || die "не вдалося прочитати $CONFIG"
 for v in A8_QUEUE_DIR A8_LOGS_DIR A8_REPO_DIR A8_WORKTREES_DIR; do
   [[ -n "${!v:-}" ]] || die "у $CONFIG немає $v"
 done
-for t in jq flock git realpath timeout awk; do
+for t in jq flock git realpath timeout awk zcat; do
   command -v "$t" >/dev/null || die "немає команди $t"
 done
 Q="$A8_QUEUE_DIR"
@@ -570,15 +577,58 @@ process_id() {
 }
 
 # ─── --reset-pause ──────────────────────────────────────────────────────────
-# attributed_failures <id>... → ATTR: скільки останніх запусків поспіль (за runs.log, з
-# кінця, лише event=run) — result=failed повернених id; ATTR_WHY — чому порахувати не
-# вдалося (тоді ATTR=0 і нічого не знімається). Лік зупиняє перший інший запуск.
+# attributed_failures <id>... → ATTR: скільки останніх запусків поспіль (за runs.log і його
+# архівами, з кінця, лише event=run) — result=failed повернених id; ATTR_WHY — чому порахувати
+# не вдалося (тоді ATTR=0 і нічого не знімається); ATTR_NOTE — лік неповний, але чинний
+# (розрив у номерах). Лік зупиняє перший інший запуск.
 ATTR=0
 ATTR_WHY=""
+ATTR_NOTE=""
+
+# archives_state <runs.log> — відбиток архівів. Змінився, поки ми рахували, — logrotate
+# пересунув номери, і той самий рядок міг порахуватися двічі (у runs.log і в .1).
+archives_state() { stat -c '%n %i %s' -- "$1".* 2>/dev/null || true; }
+
+# count_source <файл> <json-список id> → SRC_C (падінь поспіль з кінця), SRC_DONE (лік
+# зупинився в цьому файлі), SRC_FIRST (перший рядок файла). Код 1 — не прочитано чи не
+# розібрано, причина в ATTR_WHY.
+SRC_C=0
+SRC_DONE=false
+SRC_FIRST=""
+count_source() {
+  local src="$1" ids_json="$2" res reader=(cat)
+  if [[ "$src" == *.gz ]]; then reader=(zcat); fi
+  # pipefail: обрізаний архів zcat віддає частково і падає — частковий лік не беремо.
+  res="$("${reader[@]}" -- "$src" 2>/dev/null | jq -R -s --argjson ids "$ids_json" '
+    (split("\n") | map(select(length > 0))) as $all
+    | reduce ($all | reverse)[] as $l ({c: 0, done: false, bad: false};
+        if .done then .
+        else ($l | try fromjson catch null) as $o
+          | if ($o | type) != "object" then .done = true | .bad = true
+            elif ($o.event // "") != "run" then .
+            elif ($o.result // "") == "failed" and (($o.task // "") as $t | $ids | any(. == $t)) then .c += 1
+            else .done = true
+            end
+        end)
+    | .first = ($all[0] // "")' 2>/dev/null)" || {
+    ATTR_WHY="не прочитано $src — не знаю, чиї це падіння"
+    return 1
+  }
+  if [[ "$(jq -r .bad <<<"$res")" == true ]]; then
+    ATTR_WHY="у кінці $src є рядок, який не розібрано як JSON — не знаю, чиї це падіння"
+    return 1
+  fi
+  SRC_C="$(jq -r .c <<<"$res")"
+  SRC_DONE="$(jq -r .done <<<"$res")"
+  SRC_FIRST="$(jq -r .first <<<"$res")"
+  return 0
+}
+
 attributed_failures() {
   ATTR=0
   ATTR_WHY=""
-  local runs="$A8_LOGS_DIR/runs.log" ids_json res bad
+  ATTR_NOTE=""
+  local runs="$A8_LOGS_DIR/runs.log" ids_json before f num max=0 n total live_first
   if [[ ! -r "$runs" ]]; then
     ATTR_WHY="немає $runs — не знаю, чиї це падіння"
     return 0
@@ -587,26 +637,42 @@ attributed_failures() {
     ATTR_WHY="jq не склав список id"
     return 0
   }
-  res="$(jq -R -s --argjson ids "$ids_json" '
-    (split("\n") | map(select(length > 0)) | reverse) as $lines
-    | reduce $lines[] as $l ({c: 0, done: false, bad: false};
-        if .done then .
-        else ($l | try fromjson catch null) as $o
-          | if ($o | type) != "object" then .done = true | .bad = true
-            elif ($o.event // "") != "run" then .
-            elif ($o.result // "") == "failed" and (($o.task // "") as $t | $ids | any(. == $t)) then .c += 1
-            else .done = true
-            end
-        end)' "$runs" 2>/dev/null)" || {
-    ATTR_WHY="jq не розібрав $runs"
-    return 0
-  }
-  bad="$(jq -r .bad <<<"$res")"
-  if [[ "$bad" == true ]]; then
-    ATTR_WHY="у кінці $runs є рядок, який не розібрано як JSON — не знаю, чиї це падіння"
+  before="$(archives_state "$runs")"
+  for f in "$runs".*; do
+    num="${f#"$runs".}"
+    num="${num%.gz}"
+    if [[ "$num" =~ ^[1-9][0-9]{0,3}$ ]] && ((num > max)); then max="$num"; fi
+  done
+
+  count_source "$runs" "$ids_json" || return 0
+  total="$SRC_C"
+  live_first="$SRC_FIRST"
+  for ((n = 1; n <= max; n++)); do
+    if [[ "$SRC_DONE" == true ]]; then break; fi
+    f="$runs.$n"
+    if [[ -e "$f" && -e "$f.gz" ]]; then
+      ATTR_WHY="є і $f, і $f.gz — ротація не завершена, не знаю, чиї це падіння"
+      return 0
+    fi
+    if [[ -e "$f.gz" ]]; then
+      f="$f.gz"
+    elif [[ ! -e "$f" ]]; then
+      ATTR_NOTE="немає архіву $f, хоч старіші є — лік зупинено на розриві"
+      break
+    fi
+    count_source "$f" "$ids_json" || return 0
+    # copytruncate: між копією і обрізанням ті самі рядки лежать і в runs.log, і в .1.
+    if ((n == 1)) && [[ -n "$live_first" && "$SRC_FIRST" == "$live_first" ]]; then
+      ATTR_WHY="$f повторює $runs — ротація не завершена, не знаю, чиї це падіння"
+      return 0
+    fi
+    total=$((total + SRC_C))
+  done
+  if [[ "$(archives_state "$runs")" != "$before" ]]; then
+    ATTR_WHY="архіви $runs змінилися під час ліку (ротація) — повтори команду"
     return 0
   fi
-  ATTR="$(jq -r .c <<<"$res")"
+  ATTR="$total"
   return 0
 }
 
@@ -622,6 +688,7 @@ reset_pause() {
     echo "reset-pause: немає $STATE — прибирати нічого"
   else
     attributed_failures "$@"
+    if [[ -n "$ATTR_NOTE" ]]; then echo "reset-pause: $ATTR_NOTE"; fi
     if [[ -n "$ATTR_WHY" ]]; then
       echo "reset-pause: $ATTR_WHY — last-results не чіпаю"
     elif ((ATTR == 0)); then
