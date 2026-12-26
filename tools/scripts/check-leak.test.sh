@@ -152,6 +152,68 @@ out="$(LEAK_ORIGIN_FILE="$KNOWN" bash "$SCRIPT" "$T/bad-utf8.md" 2>&1)"
 rc=$?
 if [[ $rc == 1 && "$out" != *Traceback* ]]; then ok "невалідний UTF-8 у тексті — блок без краху"; else bad "невалідний UTF-8 — rc=$rc: $out"; fi
 
+# ─── 4б. Те саме, але «як побачить читач»: невидимі символи, сутності, розмітка ──
+# Адреси — з частин під час запуску, щоб цей файл сам проходив check-leak.
+zw=$'\xe2\x80\x8b' # U+200B; байтами, бо $'\u…' у локалі C не працює
+d() { printf '%s' "10$1""20${2:-$1}""30${3:-$1}""40"; } # d <роздільник> [другий] [третій]
+v6="2a01"; g="4f8" # перші дві групи IPv6
+expect "невидимий символ між цифрами" 1 "сервер $(d ".$zw")" "блок"
+expect "невидимий символ замість пробілу не ховає IPv6" 1 "адреса$zw$v6:$g:c0c:1:2:3:4:5" "блок"
+expect "м'який перенос і BOM усередині" 1 "сервер $(d $'\xc2\xad.\xef\xbb\xbf')" "блок"
+expect "повноширинні цифри й крапки" 1 "１０．２０""．３０．４０" "блок"
+expect "цифри-емодзі" 1 "сервер $(d $'\xef\xb8\x8f\xe2\x83\xa3.')" "блок"
+expect "ідеографічна крапка" 1 "сервер $(d '。')" "блок"
+expect "HTML-сутність крапки: десяткова, шістнадцяткова, з назвою" 1 "$(d '&#46;' '&#x2E;' '&period;')" "блок"
+expect "HTML-теги й коментар усередині" 1 "$(d '.<b>' '</b>.' '<!-- x -->.')" "блок"
+expect "жирний і код навколо октетів" 1 "$(d '.**' '**.`' '`.')" "блок"
+expect "пробіли з обох боків крапки" 1 "сервер $(d ' . ')" "блок"
+expect "дефанг круглими дужками і словом" 1 "$(d '(.)' '[dot]')" "блок"
+expect "відсоткове кодування" 1 "$(d '%2E' '%2e')" "блок"
+expect "IPv6 з екранованими двокрапками — блок, не loopback" 1 "$v6\\:$g\\:\\:1" "блок"
+expect "IPv6 зі схожим знаком замість двокрапки" 1 "$v6∶$g∶c0c∶1∶2∶3∶4∶5" "блок"
+expect "IPv6 з розміткою" 1 "$v6:**$g**:$g::1" "блок"
+expect "відома адреса з невидимим символом — блок і не друкується" 1 "203.0.${zw}113.77" "файлом відомої адреси" "!203.0.113.77"
+expect "відомий хост з невидимим символом" 1 "https://secret-${zw}origin.invalid/" "файлом відомої адреси" "!origin.invalid"
+printf '%s\n' "$zw" 'secret-origin.invalid' >"$T/k-invisible"
+KNOWN_OVERRIDE="$T/k-invisible" expect "невидимий рядок файла відомої адреси не блокує все" 0 "Будь-який рядок." "чисто"
+expect "переліки, добутки, версії й час у розмітці — не адреси" 0 \
+  'пп. 1. 2. 3. 4; 1.5*2.5*3.5*4.5; **2.1.272**, `0.12.17`; **14:31:15**; `std`::`vector`; a &amp; b' "чисто"
+# Кутові дужки навколо самої адреси: автопосилання й коментар теж схожі на тег (#446).
+expect "екранована адреса в автопосиланні" 1 "<http://$(d '\.')/>" "блок"
+expect "дефангнута адреса в автопосиланні" 1 "<http://$(d '[.]')/>" "блок"
+expect "екранована адреса в коментарі" 1 "<!-- $(d '\.') -->" "блок"
+expect "адреса з невидимим символом в автопосиланні" 1 "<http://$(d ".$zw")/>" "блок"
+expect "екранована адреса після літери з невидимим символом" 1 "a${zw}$(d '\.')" "блок"
+expect "відомий хост з екрануванням у кутових дужках" 1 '<https://secret\-origin.invalid>' "файлом відомої адреси" "!origin.invalid"
+expect "відомий хост з виділенням усередині" 1 'secret-**origin**.invalid' "файлом відомої адреси" "!invalid"
+printf '%s\n' '<secret\-origin.invalid>' "Власник <host $(d '\.')>" >"$T/k-angle"
+KNOWN_OVERRIDE="$T/k-angle" expect "відомий рядок у кутових дужках" 1 "<secret-origin.invalid>" "файлом відомої адреси"
+KNOWN_OVERRIDE="$T/k-angle" expect "адреса з кутових дужок відомого рядка" 1 "сервер $(d .)" "файлом відомої адреси" "!$(d .)"
+KNOWN_OVERRIDE="$T/k-angle" expect "слово поруч із кутовими дужками відомого рядка не блокує все" 0 "Власник будинку." "чисто"
+printf '%s\n' '<b>tagged</b>-host.invalid' >"$T/k-tags"
+KNOWN_OVERRIDE="$T/k-tags" expect "відомий рядок з тегами знаходить хост без них" 1 "https://tagged-host.invalid/" "файлом відомої адреси" "!tagged"
+expect "екранована адреса зі степенем упритул" 1 "$(d '\.')²" "блок"
+expect "сутність із цифрою в назві" 1 "10.20.&sup3;0""$(printf .40)" "блок"
+expect "розриви рядка й клітинки таблиці не склеюють чисел" 0 "1.2<br>0.12.17; <td>1.2</td><td>0.12</td>; <p>1.2</p>3.4" "чисто"
+expect "підкреслення біля двокрапок у коді — не адреса" 0 "ab::_cd, ab::__add" "чисто"
+long6="$v6:04f8:0c0c:0001:0002:0003:198.151"; long6+=".100.200" # найдовший запис — 45 знаків
+expect "найдовший запис IPv6 — друкується цілим" 1 "адреса $long6" "IPv6 $long6"
+expect "документаційна з розміткою — попередження" 0 '192.0.**2**.10' "RFC 5737" "чисто"
+
+# Довгий рядок (дамп, лог) не з'їдає тайм-ауту дверей: 64 КіБ менше ніж за 2 с.
+# `long_line` — ще й без traceback: збій python теж дає код 1.
+long_line() { # long_line <секунди> <початок> <повтор>
+  local out rc
+  python3 -c 'import sys; print((sys.argv[1] + sys.argv[2] * 65536)[:65536])' "$2" "$3" >"$T/long.md"
+  out="$(LEAK_ORIGIN_FILE="$KNOWN" timeout "$1" bash "$SCRIPT" "$T/long.md" 2>&1)"
+  rc=$?
+  if [[ $rc == [01] && "$out" != *Traceback* ]]; then ok "64 КіБ «$2$3» — менше ніж за $1 с"; else bad "64 КіБ «$2$3»: rc=$rc"; fi
+}
+for pat in '10000:' '1:' '::1' '\.a:.:' '1.' '0`' '<!--' '&#46;'; do long_line 2 '' "$pat"; done
+# Початок робить усі форми рядка різними, тож він перевіряється чотири рази.
+a20="$(printf 'a:%.0s' {1..20})"
+for pat in "a:"":$a20" ':'':a'; do long_line 5 '\.<b>1**.**x ' "$pat"; done
+
 # Файл відомої адреси в незвичному вигляді: BOM, прикраси, CRLF, UTF-16, порожній.
 printf '\xef\xbb\xbfbom-host.invalid\n' >"$T/k-bom"
 KNOWN_OVERRIDE="$T/k-bom" expect "BOM на початку файла відомої адреси" 1 "https://bom-host.invalid/" "файлом відомої адреси" "!bom-host"
@@ -228,11 +290,10 @@ if [[ -z "${CHECK_LEAK_UNDER_TEST:-}" && $fail == 0 ]]; then
     sys.exit(3)' \
     '    print("check-leak: не перевірено — без файла відомої адреси публікувати не можна")
     sys.exit(0)'
-  mutate "файл відомої адреси не перевіряється" 'hit = any(p in scan.casefold() for p in known_fold)' 'hit = False'
-  mutate "регістр відомого рядка враховується" 'hit = any(p in scan.casefold() for p in known_fold)' 'hit = any(p in scan for p in known)'
+  mutate "файл відомої адреси не перевіряється" 'hit = hit or any(p in t for p in known_fold for t in texts)' 'hit = False'
+  mutate "регістр відомого рядка враховується" 'hit = hit or any(p in t for p in known_fold for t in texts)' 'hit = hit or any(p in scan for p in known)'
   mutate "відомі адреси не порівнюються як адреси" 'if hit or any(forms(addr) & known_ips for _, addr in found):' 'if hit:'
   mutate "адреси з прикрашених рядків відомого файла не беруться" '        for _, a in find_ipv4(nk) + find_ipv6(nk):' '        for _, a in []:'
-  mutate "BOM з'їдає перший рядок відомого файла" 'encoding="utf-8-sig"' 'encoding="utf-8"'
   mutate "LEAK_ORIGIN_FILE=none не вимикає правило" 'if known_path == "none":' 'if False:'
   mutate "IPv4-mapped і 6to4 не розпізнаються" '        for v4 in (addr.ipv4_mapped, addr.sixtofour):' '        for v4 in ():'
   mutate "NAT64 не розпізнається" 'if addr in NAT64 or (addr in V4_COMPAT and int(addr) > 1):' 'if False:'
@@ -246,8 +307,8 @@ if [[ -z "${CHECK_LEAK_UNDER_TEST:-}" && $fail == 0 ]]; then
   mutate "IPv6 loopback — не loopback" 'IPv6Network((1, 128))' 'IPv6Network((2, 128))'
   mutate "loopback — увесь IPv6" 'elif any(addr in n for n in LOOPBACK_NETS)' 'elif (addr.version == 6 or any(addr in n for n in LOOPBACK_NETS))'
   mutate "loopback після двокрапки — попередження" 'and text not in v6_tails:' ':'
-  mutate "IPv6 не шукається" '            found = find_ipv4(scan) + find_ipv6(scan)' '            found = find_ipv4(scan)'
-  mutate "IPv4 не шукається" '            found = find_ipv4(scan) + find_ipv6(scan)' '            found = find_ipv6(scan)'
+  mutate "IPv6 не шукається" 'find_ipv4(scan) + find_ipv6(scan)' 'find_ipv4(scan)'
+  mutate "IPv4 не шукається" 'find_ipv4(scan) + find_ipv6(scan)' 'find_ipv6(scan)'
   mutate "IPv4 — лише перше вікно з чотирьох частин" '        for k in range(len(parts) - 3):' '        for k in range(min(1, len(parts) - 3)):'
   mutate "IPv6 лише з початку кандидата" 'starts = [0] + [k + 1 for k, c in enumerate(text) if c == ":"]' 'starts = [0]'
   mutate "IPv6 може починатися після ::" '            if s >= 2 and text[s - 2 : s] == "::":' '            if False:'
@@ -256,8 +317,6 @@ if [[ -z "${CHECK_LEAK_UNDER_TEST:-}" && $fail == 0 ]]; then
   mutate "_ — не частина слова" '    return c.isalnum() or c == "_"' '    return c.isalnum()'
   mutate "кандидат без hex-цифри — адреса" 'if not re.search(r"[0-9A-Fa-f]", cand):' 'if False:'
   mutate "провідні нулі — не адреса" 'return ipaddress.ip_address(".".join(str(int(x)) for x in parts))' 'return None'
-  mutate "екранування й дефанг не знімаються" \
-    'return line.replace("\\.", ".").replace("\\-", "-").replace("\\_", "_").replace("[.]", ".")' 'return line'
   mutate "порожні рядки файла відомої адреси лишаються" 'known = [ln.strip() for ln in fh if ln.strip()]' 'known = [ln.strip() for ln in fh]'
   mutate "вміст відомого рядка друкується" \
     'report(blocked, f, i, "збіг з файлом відомої адреси (вміст не друкується)")' \
@@ -267,6 +326,35 @@ if [[ -z "${CHECK_LEAK_UNDER_TEST:-}" && $fail == 0 ]]; then
     'print(f"check-leak: файл відомої адреси недоступний ({known_path}) — правило 1 не перевірено", file=sys.stderr)'
   mutate "невалідний UTF-8 у тексті — крах" 'encoding="utf-8", errors="replace"' 'encoding="utf-8"'
   mutate "python без ізоляції" 'exec python3 -I -' 'exec python3 -'
+  mutate "рядок лише як написано" 'dict.fromkeys((line, unescaped(line), rendered(line, True), rendered(line, False)))' '(line,)'
+  mutate "без форми «як написано»" 'dict.fromkeys((line, unescaped(line), ' 'dict.fromkeys(('
+  mutate "без форми з тегами" 'rendered(line, True), ' ''
+  mutate "без форми без тегів" ', rendered(line, False)))' '))'
+  mutate "теги-розриви склеюють" 'HTML_BREAK.sub(" ", s)' 's'
+  mutate "підкреслення біля двокрапки — розмітка" '|[*`~]{0,6}(::?)[*`~]{0,6})' '|[*_`~]{0,6}(::?)[*_`~]{0,6})'
+  mutate "сутність із цифрою в назві лишається" '[A-Za-z][A-Za-z0-9]{1,31});' '[A-Za-z]{2,31});'
+  mutate "виділення ховає відомий хост" 'EMPHASIS.sub("", scan).casefold()' 'scan.casefold()'
+  mutate "відомі адреси лише з рядка, як написано" 'for nk in views(k):' 'for nk in (k,):'
+  mutate "невидимі символи лишаються" 'not in ("Cc", "Cf", "Mn", "Me")' 'not in ("Mn", "Me")'
+  mutate "рамки емодзі лишаються" 'not in ("Cc", "Cf", "Mn", "Me")' 'not in ("Cc", "Cf")'
+  mutate "без NFKC" 'unicodedata.normalize("NFKC", s)' 's'
+  mutate "схожі знаки не зводяться" '.translate(LOOKALIKE)' ''
+  mutate "HTML-сутності лишаються" 'ENTITY.sub(lambda m: html.unescape(m.group(0)), line)' 'line'
+  mutate "HTML-теги лишаються" 's = HTML_TAG.sub("", HTML_BREAK.sub(" ", s))' 'pass'
+  mutate "екранована двокрапка лишається" 's = MD_ESCAPE.sub("", s)' 'pass'
+  mutate "дефанг дужками лишається" 's = DEFANG.sub(' 's = re.compile("(?!)()").sub('
+  mutate "відсоткове кодування лишається" 's = PERCENT.sub(' 's = re.compile("(?!)()").sub('
+  mutate "розмітка лишається" 's = MARKUP.sub(lambda m: m.group(1) or m.group(2), s)' 'pass'
+  mutate "розмітка знімається всюди" 's = MARKUP.sub(lambda m: m.group(1) or m.group(2), s)' 's = re.sub("[*_`~]", "", s)'
+  mutate "пробіли навколо крапки лишаються" 'return SPACED_DOT.sub(".", s)' 'return s'
+  mutate "пробіл лише з одного боку крапки — теж адреса" '(?<=[0-9]) {1,3}\. {1,3}(?=[0-9])' '(?<=[0-9]) {0,3}\. {1,3}(?=[0-9])'
+  mutate "будь-який залишок відомого рядка збігається з усім" 'if HOST_LIKE.search(f := rendered(k, t))' 'if (f := rendered(k, t)) is not None'
+  mutate "показана форма відомого рядка не враховується" 'if HOST_LIKE.search(f := rendered(k, t))' 'if (f := "") and t'
+  mutate "без старої нормалізації" 'unescaped(line), ' ''
+  mutate "пошук IPv6 без межі довжини" 'range(min(len(text), s + V6_MAX), s + 1, -1)' 'range(len(text), s + 1, -1)'
+  mutate "без відсіву за двокрапками" 'if colons > 8 or cand.count("::") > 1 or ("::" not in cand and colons not in (6, 7)):' 'if False:'
+  mutate "IPv6 без :: — не адреса" 'not in (6, 7))' 'not in (6,))'
+  mutate "межа довжини IPv6 замала" 'V6_MAX = 45' 'V6_MAX = 44'
   mutate "неіснуючий файл — не помилка" '[[ -f "$f" ]] || {' '[[ -e / ]] || {'
 fi
 
