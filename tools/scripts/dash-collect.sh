@@ -48,6 +48,7 @@ NOW_ARG=""
 COLLECTORS=(
   "t5|dash-t5.sh|Трек T5|tools/scripts/dash-t5.sh|3600"
   "trend|dash-trend.sh|Продукт і процес|tools/scripts/dash-trend.sh|3600"
+  "roles|dash-roles.sh|Довідка: ролі й моделі|tools/scripts/dash-roles.sh|3600"
 )
 
 # ─── шаблони витоку (ADR-042 §5) ────────────────────────────────────────────
