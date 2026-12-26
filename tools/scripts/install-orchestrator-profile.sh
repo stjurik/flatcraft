@@ -23,7 +23,9 @@
 #   5. небезпечні дозволи, які ВЖЕ є в локальному файлі, друкуються як
 #      попередження — але не видаляються: це рішення yurii;
 #   6. `env` профілю — рівно PROFILE_ENV нижче, інакше відмова. Власні змінні yurii в
-#      локальному файлі лишаються, але ключ із профілю завжди має значення профілю.
+#      локальному файлі лишаються, але ключ із профілю завжди має значення профілю;
+#      про власні змінні друкується попередження (лише назви, без значень), а якщо
+#      `env` у локальному файлі — не об'єкт, інсталятор відмовляє й нічого не змінює.
 #
 # Використання:
 #   tools/scripts/install-orchestrator-profile.sh             # злити
@@ -176,6 +178,8 @@ REQUIRED_DENY=(
   'Edit(workers/cad/tests/snapshots/**)'
   'Edit(packages/cad-engine/data/bend-machine-esi.yaml)'
   'Edit(~/.flatcraft/**)'
+  # Налаштування сесії змінює лише цей інсталятор (запускає yurii); на A8 — уся .claude/.
+  'Edit(.claude/settings*.json)'
   'Bash(agy *--dangerously-skip-permissions*)'
   # Push у main найчастішою формою: `git push -u origin main` збігається з allow
   # `git push -u origin *`, а захист гілки на GitHub адмінський токен обходить
@@ -281,6 +285,10 @@ danger_in() { # danger_in <файл> — друкує небезпечні до�
       echo "$rule"
     fi
   done
+}
+
+env_extra() { # env_extra <файл> — назви змінних env поза профілем. Без значень: там бувають секрети
+  jq -r --argjson e "$PROFILE_ENV" '((.env // {}) | keys) - ($e | keys) | .[]' "$1"
 }
 
 [[ -f "$PROFILE" ]] || { echo "відмова: немає $PROFILE" >&2; exit 2; }
@@ -432,6 +440,12 @@ current='{}'
 # у локальному файлі інакше лишались би й --check казав би OK. Тому для a8 режим —
 # завжди «замінити», а --check вимагає точної рівності.
 if [[ "$HOST" == a8 ]]; then current_for_merge='{}'; else current_for_merge="$current"; fi
+# Без цього злиття падало б помилкою типів jq, з якої не видно, що виправляти (рецензії #454).
+env_type="$(jq -r '(.env // {}) | type' <<<"$current_for_merge")"
+if [[ "$env_type" != object ]]; then
+  echo "відмова: env у $LOCAL — $env_type, а має бути об'єкт {\"НАЗВА\": \"значення\"}; виправте або приберіть env — нічого не змінено" >&2
+  exit 1
+fi
 merged="$(jq -s --arg mode "$MODE" --arg home "$HOME" '
   .[0] as $l | .[1] as $p
   | def grants: ["allow", "additionalDirectories"];
@@ -517,10 +531,17 @@ if [[ "$MODE" == --check ]]; then
   # встановлено повністю (рецензія #141).
   risky=""
   [[ -f "$LOCAL" ]] && risky="$(danger_in "$LOCAL")"
+  extra_env=""
+  [[ -f "$LOCAL" ]] && extra_env="$(env_extra "$LOCAL")"
   warn_risky() {
-    [[ -n "$risky" ]] || return 0
-    echo "  ⚠ у локальному файлі дозволи, що пропускають довільні дії — прибирає --replace:"
-    sed 's/^/    • /' <<<"$risky"
+    if [[ -n "$risky" ]]; then
+      echo "  ⚠ у локальному файлі дозволи, що пропускають довільні дії — прибирає --replace:"
+      sed 's/^/    • /' <<<"$risky"
+    fi
+    if [[ -n "$extra_env" ]]; then
+      echo "  ⚠ у локальному файлі змінні env поза профілем (діють на кожну команду; прибираються лише руками):"
+      sed 's/^/    • /' <<<"$extra_env"
+    fi
   }
   if same_as_sets "$merged" "$current" && [[ "$hs" == ok || "$hs" == none ]] && ((root_ok)); then
     echo "OK: профіль оркестратора вже в $LOCAL"
@@ -600,4 +621,11 @@ if [[ -n "$old" ]]; then
   # По рядку на запис: printf з одним багаторядковим аргументом ставив маркер
   # лише перед першим рядком (помічено 2026-09-23).
   sed 's/^/  • /' <<<"$old"
+fi
+extra_env="$(env_extra "$LOCAL")"
+if [[ -n "$extra_env" ]]; then
+  echo
+  echo "⚠ У локальному файлі є змінні env поза профілем: вони діють на кожну команду сесії."
+  echo "  Інсталятор їх не чіпає, навіть із --replace. Якщо якусь ви не додавали — приберіть руками:"
+  sed 's/^/  • /' <<<"$extra_env"
 fi
