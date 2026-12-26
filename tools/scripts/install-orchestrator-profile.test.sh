@@ -1004,7 +1004,8 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant '--check: число 1 = рядок "1"' '  [[ "$(jq -S "$norm" <<<"$1")" == "$(jq -S "$norm" <<<"$2")" ]]' '  [[ "$(jq -S "$norm | .env |= map_values(tostring)" <<<"$1")" == "$(jq -S "$norm | .env |= (. // {} | map_values(tostring))" <<<"$2")" ]]'
   mutant 'env не об'"'"'єкт — без ясної відмови' 'if [[ "$env_type" != object ]]; then' 'if false; then'
   mutant 'env поза профілем: --check мовчить' 'extra_env="$(env_extra "$LOCAL")"
-  warn_risky() {' 'warn_risky() {'
+  warn_risky() {' 'true
+  warn_risky() {'
   mutant 'env поза профілем: встановлення мовчить' $'extra_env="$(env_extra "$LOCAL")"\nif' $'extra_env=""\nif'
   mutant 'env поза профілем: друкує й значення' "((.env // {}) | keys) - (\$e | keys) | .[]" "(.env // {}) | to_entries[] | select(\$e[.key] == null) | \"\(.key) \(.value)\""
   mutant 'env поза профілем: і ключ профілю' "((.env // {}) | keys) - (\$e | keys) | .[]" "(.env // {}) | keys[]"
