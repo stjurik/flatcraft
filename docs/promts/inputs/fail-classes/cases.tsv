@@ -36,3 +36,34 @@
 2026-12-23	cwd-drift	cd у складеній команді до дерева tmp-fail-classes зсунув основну теку сесії; повернуто cd на корінь репо, профіль OK	https://github.com/stjurik/hart-inbox/issues/72
 2026-12-23	orch-off-schedule	перерва між кроками 02:48 і 10:20 за Києвом 23.12 — близько семи з половиною годин без серцебиття	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-7983105494
 2026-12-23	cwd-drift	cd до теки журналів agy у команді читання виводу зсунув основну теку сесії; повернуто, профіль OK	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	cwd-drift	Перед читанням шаблонів контексту рецензії я зробив cd у теку scratchpad складеною командою; основну теку сесії зсунуто, повернуто cd і повторною перевіркою профілю	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	orch-off-schedule	Перерва між кроками оркестратора 08:41 — 19:57 UTC 23.12, близько 11 годин	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	hook-blocks-safe	Хук відхилив складену команду з printf і екранованими символами (No escaped character); безпечну форму виконано через інструмент Write для тексту й просту команду	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	hook-blocks-safe	Хук відхилив rm файла в тек-worktree через незрозкриту змінну в шляху; rm було зайве, команду не повторював, зібрав контекст без видалення	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	cwd-drift	Знову cd у теку worktree складеною командою при читанні фікстур рецензії; основну теку зсунуто, повернуто cd і повторною перевіркою профілю	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	cwd-drift	Знову cd у теку worktree при читанні тестів, головну теку сесії зсунуто; повернуто cd і повторною перевіркою профілю, шостий випадок	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	hook-blocks-safe	Хук відхилив мою перевірку поведінки bash у тимчасовій теці scratchpad: rm і запуск скрипта через змінну в шляху; перевірку не повторював, твердження рецензента позначено НЕ ПЕРЕВІРЕНО	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	cwd-drift	Знову cd у теку worktree складеною командою після обіцянки використовувати лише абсолютні шляхи; повернуто cd і перевіркою профілю, сьомий випадок	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	cwd-drift	bare cd у теку tmp-agy-logs у складеній команді змістив основну теку сесії; повернув cd /home/yurii/hart, профіль OK	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8013377368
+2026-12-23	agy-call-false-quota	agy-call.sh рядок 255 шукає RESOURCE_EXHAUSTED у тексті відповіді; рецензії 422 цитують слово — row.md позначили успішні виклики збоєм	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8013377368
+2026-12-24	cwd-drift	bare cd у теку scratchpad у складеній команді змістив основну теку; повернув cd /home/yurii/hart	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8024514879
+2026-12-24	cwd-drift	bare cd у теку worktree tmp-r449 змістив основну теку; повернув cd /home/yurii/hart	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8024514879
+2026-12-24	hook-blocks-safe	хук не розібрав лапки у gh pr view з -q і вкладеними рядками; не повторював, взяв @tsv	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8024514879
+2026-12-24	hook-blocks-safe	те саме: gh api з -q і вкладеними лапками; взяв @tsv	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8024514879
+2026-12-24	orch-off-schedule	перерва в кроках 23.12 23:46 до 24.12 06:47 UTC, близько 7 год	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8024514879
+2026-12-24	cwd-drift	bare cd у теку tmp-agy-logs (grep по логах); повернув cd /home/yurii/hart, профіль OK	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8024514879
+2026-12-24	orch-off-schedule	перерва між кроками 08:14–14:25 UTC (≈6 год), причину сесія не знає	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8036348827
+2026-12-24	cwd-drift	bare cd у worktree tmp-r438 під час читання перевірок (крок 16:4x Київ 24.12); повернув cd /home/yurii/hart, профіль OK	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-24	cwd-drift	bare cd у worktree у складеній команді (крок 25.12, випадок 1 з 3)	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-24	cwd-drift	bare cd у worktree у складеній команді (крок 25.12, випадок 2 з 3)	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-24	cwd-drift	bare cd у worktree у складеній команді (крок 25.12, випадок 3 з 3)	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-24	orch-off-schedule	перерва між кроками 14:51–20:41 UTC (≈5,8 год), причину сесія не знає	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-25	hook-door-path	крок 25.12 02:00 Київ: двері orch-gh викликано як bash відносний-шлях з другою командою через крапку з комою; блок, далі читав gh api	https://github.com/stjurik/flatcraft/issues/435
+2026-12-25	cwd-drift	Крок 07:35 Київ: голий cd у worktree tmp-r446 в одній команді з gh (основна тека зсунулась); повернув cd на ~/hart, далі лише абсолютні шляхи і git -C	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-25	cwd-drift	Крок 08:46 Київ: голий cd /tmp у циклі експерименту з bash; основна тека зсунулась, повернув cd на ~/hart	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-25	hook-blocks-safe	Крок 09:35 Київ: хук guard-destructive відмовив команді з heredoc, у якому були зворотні лапки й $(…) у тексті; не повторював форму, текст записав через Write	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-25	hook-blocks-safe	Крок 09:35 Київ: хук відмовив команді з вкладеним $(gh -q ...) і лапками у echo; перейшов на прості окремі виклики без вкладення	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-25	agy-quota-exhausted	Sonnet через agy, погляд на безпеку #445: 429 Third-party quota reached, скидання за ~120 год; запасний шлях — окрема сесія	https://github.com/stjurik/flatcraft/pull/445
+2026-12-25	cwd-drift	bare cd у теку scratchpad у складеній команді (перегляд шаблонів публікації); повернувся cd /home/yurii/hart	https://github.com/stjurik/flatcraft/pull/454
+2026-12-25	hook-blocks-safe	хук відхилив команду з ${#1} у функції num() (експеримент у scratchpad); іншої форми не пробував	https://github.com/stjurik/flatcraft/pull/445
+2026-12-25	orch-off-schedule	перерва між кроками 13:37–15:38 UTC 25.12, 2 год 1 хв, причину сесія не знає	https://github.com/stjurik/hart-inbox/issues/72
