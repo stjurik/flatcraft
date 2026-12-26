@@ -657,6 +657,7 @@
   loop: &a8_queue_scripts
     - { src: a8-queue.sh, dest: /usr/local/bin/a8-queue }
     - { src: a8-ctl.sh, dest: /usr/local/bin/a8-ctl }
+    - { src: a8-state.sh, dest: /usr/local/bin/a8-state }
     - { src: a8-requeue.sh, dest: /usr/local/lib/a8/a8-requeue.sh }
     - { src: a8-ssh-doors.sh, dest: /usr/local/lib/a8/a8-ssh-doors.sh }
   register: a8_v_qs
@@ -1955,6 +1956,32 @@
       - "'ВІДХИЛЕНО' in a8_v_roshell.stderr"
       - not a8_v_roshell_probe.stat.exists
     fail_msg: "a8-ro-shell: rc={{ a8_v_roshell.rc }}, stderr={{ a8_v_roshell.stderr }}"
+    quiet: true
+
+# Стан для пульта (П-6): тим самим входом, що й ssh. У повідомленні — лише назви полів,
+# яких не вистачає: сам JSON називає задачі.
+- name: V16d — read the A8 state through a8-ro-shell
+  ansible.builtin.command: /usr/local/bin/a8-ro-shell
+  environment:
+    SSH_ORIGINAL_COMMAND: "a8-state"
+  register: a8_v_state
+  changed_when: false
+  failed_when: false
+  become: true
+  become_user: "{{ a8_agent_user }}"
+
+- name: V16e — the state is one JSON document and nothing essential is unmeasured
+  ansible.builtin.assert:
+    that:
+      - a8_v_state.rc == 0
+      - (a8_v_state.stdout | from_json).schema == 1
+      - (a8_v_state.stdout | from_json).guard not in [none, 'guard_error']
+      - (a8_v_state.stdout | from_json).tick.timer is not none
+      - (a8_v_state.stdout | from_json).tick.running is not none
+      - (a8_v_state.stdout | from_json).queue.planned is not none
+      - (a8_v_state.stdout | from_json).disk is not none
+    fail_msg: "a8-state через a8-ro-shell: rc={{ a8_v_state.rc }}, stderr={{ a8_v_state.stderr }}"
+    success_msg: "стан A8 читається через a8-ro-shell: запобіжники, таймер, черга, диск виміряно"
     quiet: true
 
 # ─── V17. Drop-in egress — рівно тоді, коли увімкнено примус ───────────────
