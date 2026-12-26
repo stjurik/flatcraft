@@ -27,3 +27,12 @@
 2026-12-18	orch-off-schedule	жодного кроку між 18.12 ≈20:20 і 20.12 ≈00:50 за Києвом	https://github.com/stjurik/hart-inbox/issues/69
 2026-12-20	agy-sonnet-command	PR #397: погляд на безпеку — перший виклик: запит команди, відповіді немає	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-7887578460
 2026-12-20	hook-blocks-safe	heredoc з лапками — файл записано інструментом Write	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-7892979443
+2026-12-22	cwd-drift	ansible-playbook запущено з cd infra/ansible — основна тека сесії змістилась; повернуто cd /home/yurii/hart, профіль OK	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-7887581430
+2026-12-22	read-truncated-by-head	hart-inbox #30: gh issue view … | head -80 обрізав вивід до коментарів; заявив «коментарів немає», коментарі були (App ID і інструкція аудиту)	https://github.com/stjurik/hart-inbox/issues/30
+2026-12-22	hook-door-path	перевірка A8 через ssh і sudo sh -c з шляхом скрипта токена GitHub App у тексті — хук заблокував; STOP, іншої форми не пробував	https://github.com/stjurik/hart-inbox/issues/30
+2026-12-22	hook-blocks-safe	sed -i зі зворотними слешами в одній команді з gh issue comment — хук не розібрав; нічого не виконано, текст виправлено Edit-ом, публікацію зроблено простою командою	https://github.com/stjurik/hart-inbox/issues/88
+2026-12-22	hook-door-path	розвідка налаштувань з'єднання до дверей черги складеною командою з grep і пайпом — хук дозволяє двері лише цілим рядком; нічого не виконано, іншої форми не пробувалось	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	hook-door-path	виклик дверей черги склеєно в одну команду з читанням API через крапку з комою — хук дозволяє двері лише цілим рядком; нічого не виконано, двері викликано окремою командою у дозволеній формі	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	cwd-drift	cd у складеній команді до дерева tmp-fail-classes зсунув основну теку сесії; повернуто cd на корінь репо, профіль OK	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-23	orch-off-schedule	перерва між кроками 02:48 і 10:20 за Києвом 23.12 — близько семи з половиною годин без серцебиття	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-7983105494
+2026-12-23	cwd-drift	cd до теки журналів agy у команді читання виводу зсунув основну теку сесії; повернуто, профіль OK	https://github.com/stjurik/hart-inbox/issues/72
