@@ -179,6 +179,18 @@ printf 'Чисто: приклад 198.51.100.5.\n' >"$ROOT/outbox/pub.md"
 run comment flatcraft 12 pub.md
 ((rc == 0)) && [[ "$(calls)" == 1 ]] && ok "comment flatcraft: текст без адреси → один POST" ||
   bad "comment flatcraft: rc=$rc $(cat "$ROOT/err")"
+# Умова 2(б2) і для check-leak: стороння змінна викликача до нього не доходить (рецензія #429, п. 2).
+cp "$LX/check-leak.sh" "$ROOT/check-leak.orig"
+printf '#!/bin/bash\nenv >"$STUB_LOG/leak.env"\nexec /bin/bash %q "$@"\n' "$ROOT/check-leak.orig" >"$LX/check-leak.sh"
+EXTRA=(FROM_MODEL=x)
+run comment flatcraft 12 pub.md
+EXTRA=()
+cp "$ROOT/check-leak.orig" "$LX/check-leak.sh"
+if ((rc == 0)) && [[ -s "$ROOT/log/leak.env" ]] && ! grep -qE '^(FROM_MODEL|ORCH_LIBEXEC|ORCH_CURL)=' "$ROOT/log/leak.env"; then
+  ok "умова 2(б2): FROM_MODEL не доходить до check-leak"
+else
+  bad "умова 2(б2), check-leak: rc=$rc $(grep -E '^(FROM_MODEL|ORCH_)' "$ROOT/log/leak.env" 2>/dev/null) $(head -c 200 "$ROOT/err")"
+fi
 LEAK_FILE=$ROOT/no-such refused "comment flatcraft: немає файла відомої адреси" comment flatcraft 12 pub.md
 mv "$LX/check-leak.sh" "$ROOT/check-leak.real"
 refused "comment flatcraft: check-leak немає в libexec" comment flatcraft 12 pub.md
@@ -907,6 +919,7 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "check-leak: результат не звіряється" 's/(refuse\("check-leak не.*?)    if r.returncode != 0:/$1    if False:/s'
   mutate "check-leak: блок — відмова, «не перевірено» — ні" 's/(refuse\("check-leak не.*?)    if r.returncode != 0:/$1    if r.returncode == 1:/s'
   mutate "check-leak: лише збій запуску не відмова" 's/        refuse\("check-leak не відпрацював[^\n]*\n/        return\n/'
+  mutate "середовище викликача в check-leak" 's/env=\{\*\*CLEAN_ENV, "LEAK_ORIGIN_FILE": LEAK_FILE\}/env={**os.environ, **CLEAN_ENV, "LEAK_ORIGIN_FILE": LEAK_FILE}/'
   mutate "check-leak без файла відомої адреси" 's/"LEAK_ORIGIN_FILE": LEAK_FILE/"LEAK_ORIGIN_FILE": "none"/'
   mutate "check-leak і для приватного hart-inbox" 's/    if repo == "flatcraft":\n        leak_check/    if True:\n        leak_check/'
   mutate "review: git із середовищем викликача" 's/cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n            env=env,/cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n            env=dict(os.environ, **env),/'

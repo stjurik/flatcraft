@@ -136,13 +136,13 @@ fi
 # Тихо вважати таке чистим деревом означало б guard, який мовчки не працює.
 out=0
 "$SCRIPT" "$TMP/neisnuye.txt" <<<$' M CLAUDE.md\n' >"$TMP/out.txt" 2>&1 || out=$?
-if [[ "$out" -eq 2 ]]; then echo "✓ відсутній baseline-файл → 2 (помилка виклику)"; else
+if [[ "$out" -eq 2 ]] && grep -q 'не читається' "$TMP/out.txt"; then echo "✓ відсутній baseline-файл → 2 «не читається» (помилка виклику)"; else
   echo "✗ відсутній baseline-файл — очікував 2, отримав $out"
   cat "$TMP/out.txt"
   fail=1
 fi
 
-# Тест 16–18: baseline — не звичайний файл → 2, а не «OK» і не зависання (рецензія #377, п. 7).
+# Тест 16–19: baseline — не звичайний файл → 2, а не «OK» і не зависання (рецензія #377, п. 7).
 # /dev/stdin з'їв би потік git status, і стороння зміна в ньому пройшла б як «чисто».
 not_regular() { # not_regular <назва> <baseline>
   local out=0
@@ -172,9 +172,11 @@ if [[ -z "${CHECK_AGY_SCOPE_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
     CHECK_AGY_SCOPE_UNDER_TEST="$m" bash "$HERE/$(basename "$0")" >/dev/null 2>&1 || rc=$?
     if ((rc != 0)); then echo "✓ мутанта вбито: $1"; else echo "✗ мутант ВИЖИВ: $1"; fail=1; fi
   }
-  mutant "baseline: не перевіряється, що звичайний файл" '(! -f "$BASELINE" || -L "$BASELINE")' 'false'
+  # Хибна умова всередині [[ ]] — `1 -eq 0`, не `false`: там `false` — непорожній рядок, тобто
+  # істина, і мутант валив би всі тести замість вимкнути перевірку (рецензія #429, п. 1).
+  mutant "baseline: не перевіряється, що звичайний файл" '(! -f "$BASELINE" || -L "$BASELINE")' '1 -eq 0'
   mutant "baseline: симлінк дозволено" '(! -f "$BASELINE" || -L "$BASELINE")' '! -f "$BASELINE"'
-  mutant "baseline: відсутній — не помилка" '"$BASELINE" && ! -r "$BASELINE"' '"$BASELINE" && false'
+  mutant "baseline: відсутній — не помилка" '"$BASELINE" && ! -r "$BASELINE"' '"$BASELINE" && 1 -eq 0'
 fi
 
 if [[ "$fail" -eq 1 ]]; then
