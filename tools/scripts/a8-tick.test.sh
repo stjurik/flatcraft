@@ -709,6 +709,8 @@ run_executor_scenarios() {
   tick
   grep -q "^run-agent claude -p" "$LOGS/runner-calls" && ! grep -q "^args agy" "$LOGS/runner-calls" &&
     ok "executor не задано → запущено claude, agy — ні" || bad "без executor: $(grep run-agent "$LOGS/runner-calls" | tail -1)"
+  ! grep -q "КОМАНДИ: дозволено лише" "$LOGS/runner-calls" && ok "промпт claude: правил команд agy немає" ||
+    bad "промпт claude має правила команд agy"
   [[ "$(agent_env claude)" == "env claude executor=none token=set agy_home=" ]] &&
     ok "контейнер claude: токен Claude є, теки agy немає" || bad "середовище claude: $(agent_env claude)"
   [[ "$(jl .executor)" == claude && "$(jl .model)" == sonnet && "$(jl .result)" == no-credential ]] &&
@@ -724,6 +726,13 @@ run_executor_scenarios() {
     ! grep -q "^args claude" "$LOGS/runner-calls" &&
     ok "executor gemini → запущено agy з моделлю Flash за замовчуванням, claude — ні" ||
     bad "gemini: $(grep '^args' "$LOGS/runner-calls")"
+  # Назви в промпті звіряємо з профілем: розширять чи звузять профіль — рядок мусить змінитись.
+  local cmds
+  cmds="$(jq -r '[.allow[] | capture("^command\\((?<c>.+)\\)$").c] | "\(.[:-1] | join(", ")) і \(.[-1])"' "$HERE/../agy/executor-permissions.json")"
+  grep -q "^КОМАНДИ: дозволено лише $cmds\. " "$LOGS/runner-calls" &&
+    grep -q "pnpm exec bash tools/scripts/" "$LOGS/runner-calls" &&
+    ok "промпт agy називає команди профілю ($cmds) і як запускати скрипти" ||
+    bad "промпт agy без правил команд (профіль: $cmds)"
   grep -qx "agy-path /usr/local/bin/agy" "$LOGS/runner-calls" &&
     ok "agy — за абсолютним шляхом, не через PATH контейнера (node_modules/.bin)" ||
     bad "шлях agy: $(grep '^agy-path' "$LOGS/runner-calls")"
@@ -2504,6 +2513,8 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   # що не розрізняє правильне і зламане, гірша за відсутню: вона додає рядок
   # «убита» і забирає увагу. Замість неї нижче — інваріант, який досі правда.
   mutate "задача не рахується після запуску" 's/\n"\$GUARD" count >\/dev\/null\n\n# ─── 5′\./\n\n# ─── 5′./'
+  mutate "промпт agy без правил команд" 's/  lane_rules="\n(.*?\n)*?"\n/  lane_rules=""\n/'
+  mutate "правила команд agy і в промпті claude" 's/lane_rules=""\nif \[\[ "\$executor" == gemini \]\]; then/lane_rules=""\nif true; then/'
   mutate "контейнер не вбивається при таймауті" 's/if \[\[ "\$rc" == 124 \]\] && ! ensure_container_gone "\$A8_CONTAINER_NAME"; then\n  container_stuck "\$A8_CONTAINER_NAME" "агент" count\nfi/:/'
   mutate "таймаут не переконується, що контейнер зник" 's/if \[\[ "\$rc" == 124 \]\] && ! ensure_container_gone "\$A8_CONTAINER_NAME"; then\n  container_stuck "\$A8_CONTAINER_NAME" "агент" count\nfi/[[ "\$rc" == 124 ]] \&\& "\$DOCKER" kill "\$A8_CONTAINER_NAME" >\/dev\/null 2>\&1/'
   mutate "ensure_container_gone завжди каже «зник»" 's/    "\$DOCKER" inspect "\$c" >\/dev\/null 2>&1 \|\| return 0\n    sleep "\$\{A8_KILL_WAIT_S:-1\}"\n  done\n  return 1/    return 0\n  done\n  return 1/'
