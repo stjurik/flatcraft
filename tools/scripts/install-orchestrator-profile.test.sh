@@ -875,6 +875,71 @@ for change in "del(.env.$CWD_VAR)" 'del(.env)' ".env.$CWD_VAR = \"0\""; do
     bad "53: --check не помітив env ($change): $out"
   teardown
 done
+# Число 1 замість рядка "1" — теж не профіль, а власна змінна поруч --check не псує.
+setup
+run >/dev/null
+jq ".env.$CWD_VAR = 1" "$LOCAL" >"$LOCAL.x" && mv "$LOCAL.x" "$LOCAL"
+out="$(run --check)"
+[[ $? == 1 && "$out" == *"НЕ ВСТАНОВЛЕНО"* ]] && ok "53: --check бачить число 1 замість рядка" ||
+  bad "53: --check прийняв число 1: $out"
+teardown
+
+# ─── 56–57. env локального файла: чужі змінні названо, зламаний env — ясна відмова (#454) ──
+for mode in "" --replace; do
+  setup
+  echo '{"env":{"MY_OWN":"таємне-значення"}}' >"$LOCAL"
+  # shellcheck disable=SC2086 # порожній режим — без аргументу
+  out="$(run $mode)"
+  [[ $? == 0 && "$out" == *"env поза профілем"*"• MY_OWN"* && "$out" != *"таємне-значення"* && "$out" != *"• $CWD_VAR"* ]] &&
+    ok "56: ${mode:-злиття} називає змінну поза профілем, без значення" ||
+    bad "56: ${mode:-злиття} — попередження про env не те: $out"
+  out="$(run --check)"
+  [[ $? == 0 && "$out" == *"OK:"*"env поза профілем"*"• MY_OWN"* && "$out" != *"таємне-значення"* ]] &&
+    ok "56: --check після «${mode:-злиття}» — OK і називає змінну" || bad "56: --check із власною змінною: $out"
+  teardown
+done
+setup
+echo '{"env":{"MY_OWN":"x"}}' >"$LOCAL"
+out="$(run --check)"
+[[ $? == 1 && "$out" == *"• MY_OWN"* ]] && ok "56: --check без профілю теж називає змінну" ||
+  bad "56: --check без профілю мовчить про env: $out"
+teardown
+setup
+run >/dev/null
+[[ "$(run)$(run --check)" != *"env поза профілем"* ]] && ok "56: без власних змінних попередження немає" ||
+  bad "56: зайве попередження про env"
+teardown
+for value in '[]' '"x"' '5' 'true'; do
+  for mode in "" --replace --check; do
+    setup
+    echo "{\"env\":$value}" >"$LOCAL"
+    before="$(sha256sum "$LOCAL")"
+    # shellcheck disable=SC2086 # порожній режим — без аргументу
+    out="$(run $mode)"
+    [[ $? == 1 && "$out" == *"відмова: env у "*"має бути об'єкт"* && "$(sha256sum "$LOCAL")" == "$before" &&
+      -z "$(ls -A "$T/backups")" && ! -e "$T/hooks" ]] ||
+      bad "57: env = $value (${mode:-злиття}) — не ясна відмова або щось змінено: $out"
+    teardown
+  done
+done
+[[ "$fail" -ne 0 ]] || ok "57: env не об'єкт — ясна відмова в кожному режимі, нічого не змінено"
+setup
+echo '{"env":[]}' >"$LOCAL"
+run --host a8 >/dev/null
+[[ $? == 0 ]] && jq -e --arg k "$CWD_VAR" '.env == {($k): "1"}' "$LOCAL" >/dev/null &&
+  ok "57: на A8 зламаний env замінено профілем" || bad "57: A8 не замінив зламаний env"
+teardown
+
+# ─── 58. Налаштування сесії оркестратор сам не править ─────────────────────
+p="$(mktemp)"
+jq '.permissions.deny -= ["Edit(.claude/settings*.json)"]' "$REAL_PROFILE" >"$p"
+setup "$p"
+out="$(run)"
+[[ $? == 1 && "$out" == *"Edit(.claude/settings*.json)"* && ! -f "$LOCAL" ]] &&
+  ok "58: без заборони правити .claude/settings*.json — відмова" || bad "58: профіль без заборони пройшов: $out"
+teardown
+rm -f "$p"
+
 setup
 run --host a8 >/dev/null
 root_settings
@@ -935,6 +1000,16 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'env: власні змінні yurii зникають' '(($l.env // {}) + $p.env)' '$p.env'
   mutant 'env профілю будь-який' "jq -e --argjson e \"\$PROFILE_ENV\" '.env == \$e'" "jq -e --argjson e \"\$PROFILE_ENV\" 'true'"
   mutant 'env профілю може мати зайве' "'.env == \$e'" "'(.env // {}) | contains(\$e)'"
+  mutant '--check не звіряє env' '  [[ "$(jq -S "$norm" <<<"$1")" == "$(jq -S "$norm" <<<"$2")" ]]' '  [[ "$(jq -S "$norm | del(.env)" <<<"$1")" == "$(jq -S "$norm | del(.env)" <<<"$2")" ]]'
+  mutant '--check: число 1 = рядок "1"' '  [[ "$(jq -S "$norm" <<<"$1")" == "$(jq -S "$norm" <<<"$2")" ]]' '  [[ "$(jq -S "$norm | .env |= map_values(tostring)" <<<"$1")" == "$(jq -S "$norm | .env |= (. // {} | map_values(tostring))" <<<"$2")" ]]'
+  mutant 'env не об'"'"'єкт — без ясної відмови' 'if [[ "$env_type" != object ]]; then' 'if false; then'
+  mutant 'env поза профілем: --check мовчить' 'extra_env="$(env_extra "$LOCAL")"
+  warn_risky() {' 'true
+  warn_risky() {'
+  mutant 'env поза профілем: встановлення мовчить' $'extra_env="$(env_extra "$LOCAL")"\nif' $'extra_env=""\nif'
+  mutant 'env поза профілем: друкує й значення' "((.env // {}) | keys) - (\$e | keys) | .[]" "(.env // {}) | to_entries[] | select(\$e[.key] == null) | \"\(.key) \(.value)\""
+  mutant 'env поза профілем: і ключ профілю' "((.env // {}) | keys) - (\$e | keys) | .[]" "(.env // {}) | keys[]"
+  mutant 'налаштування сесії записувані' "  'Edit(.claude/settings*.json)'" ''
   mutant 'A8: накладка не застосована' '  PROFILE="$WORK_DIR/profile.a8.json"' ''
   mutant 'A8: заборони A8 не обов'"'"'язкові' '[[ "$HOST" == a8 ]] && required+=("${REQUIRED_DENY_A8[@]}")' ':'
   mutant 'A8: /proc не обов'"'"'язковий' "REQUIRED_DENY_A8=('Read(//proc/**)' " 'REQUIRED_DENY_A8=('
