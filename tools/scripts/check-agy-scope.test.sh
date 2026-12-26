@@ -3,7 +3,9 @@
 # Запуск: tools/scripts/check-agy-scope.test.sh
 set -euo pipefail
 
-SCRIPT="$(dirname "$0")/check-agy-scope.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# Мутації: CHECK_AGY_SCOPE_UNDER_TEST=<копія> — набір ганяє зламані копії й мусить упасти.
+SCRIPT="${CHECK_AGY_SCOPE_UNDER_TEST:-$HERE/check-agy-scope.sh}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 fail=0
@@ -134,10 +136,47 @@ fi
 # Тихо вважати таке чистим деревом означало б guard, який мовчки не працює.
 out=0
 "$SCRIPT" "$TMP/neisnuye.txt" <<<$' M CLAUDE.md\n' >"$TMP/out.txt" 2>&1 || out=$?
-if [[ "$out" -eq 2 ]]; then echo "✓ відсутній baseline-файл → 2 (помилка виклику)"; else
+if [[ "$out" -eq 2 ]] && grep -q 'не читається' "$TMP/out.txt"; then echo "✓ відсутній baseline-файл → 2 «не читається» (помилка виклику)"; else
   echo "✗ відсутній baseline-файл — очікував 2, отримав $out"
   cat "$TMP/out.txt"
   fail=1
+fi
+
+# Тест 16–19: baseline — не звичайний файл → 2, а не «OK» і не зависання (рецензія #377, п. 7).
+# /dev/stdin з'їв би потік git status, і стороння зміна в ньому пройшла б як «чисто».
+not_regular() { # not_regular <назва> <baseline>
+  local out=0
+  timeout 10 "$SCRIPT" "$2" <<<$'?? CLAUDE.md\n' >"$TMP/out.txt" 2>&1 || out=$?
+  if [[ "$out" -eq 2 ]] && grep -q 'не звичайний файл' "$TMP/out.txt"; then echo "✓ $1 → 2"; else
+    echo "✗ $1 — очікував 2 «не звичайний файл», отримав $out"
+    cat "$TMP/out.txt"
+    fail=1
+  fi
+}
+not_regular "baseline /dev/stdin" /dev/stdin
+printf '' >"$TMP/real-baseline.txt"
+ln -s "$TMP/real-baseline.txt" "$TMP/link-baseline.txt"
+not_regular "baseline — симлінк на звичайний файл" "$TMP/link-baseline.txt"
+mkfifo "$TMP/fifo-baseline"
+not_regular "baseline — FIFO" "$TMP/fifo-baseline"
+not_regular "baseline — тека" "$TMP"
+
+if [[ -z "${CHECK_AGY_SCOPE_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
+  # Мутації: кожна мусить уронити набір.
+  src="$(<"$HERE/check-agy-scope.sh")"
+  mutant() { # mutant <назва> <з> <на>
+    local m="$TMP/mutant.sh" rc=0
+    [[ "$src" == *"$2"* ]] || { echo "✗ мутант «$1»: текст не знайдено — мутація застаріла"; fail=1; return; }
+    printf '%s\n' "${src/"$2"/"$3"}" >"$m"
+    chmod +x "$m"
+    CHECK_AGY_SCOPE_UNDER_TEST="$m" bash "$HERE/$(basename "$0")" >/dev/null 2>&1 || rc=$?
+    if ((rc != 0)); then echo "✓ мутанта вбито: $1"; else echo "✗ мутант ВИЖИВ: $1"; fail=1; fi
+  }
+  # Хибна умова всередині [[ ]] — `1 -eq 0`, не `false`: там `false` — непорожній рядок, тобто
+  # істина, і мутант валив би всі тести замість вимкнути перевірку (рецензія #429, п. 1).
+  mutant "baseline: не перевіряється, що звичайний файл" '(! -f "$BASELINE" || -L "$BASELINE")' '1 -eq 0'
+  mutant "baseline: симлінк дозволено" '(! -f "$BASELINE" || -L "$BASELINE")' '! -f "$BASELINE"'
+  mutant "baseline: відсутній — не помилка" '"$BASELINE" && ! -r "$BASELINE"' '"$BASELINE" && 1 -eq 0'
 fi
 
 if [[ "$fail" -eq 1 ]]; then

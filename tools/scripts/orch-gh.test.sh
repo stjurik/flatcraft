@@ -42,6 +42,7 @@ echo 203.0.113.77 >"$ROOT/origin-host"
 cat >"$LX/gh-app-token.sh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$1" >>"\$STUB_LOG/tokens"
+env >"\$STUB_LOG/token.env"
 printf '%s\n' "$TOKEN"
 EOF
 chmod 755 "$LX/gh-app-token.sh"
@@ -178,6 +179,18 @@ printf 'Чисто: приклад 198.51.100.5.\n' >"$ROOT/outbox/pub.md"
 run comment flatcraft 12 pub.md
 ((rc == 0)) && [[ "$(calls)" == 1 ]] && ok "comment flatcraft: текст без адреси → один POST" ||
   bad "comment flatcraft: rc=$rc $(cat "$ROOT/err")"
+# Умова 2(б2) і для check-leak: стороння змінна викликача до нього не доходить (рецензія #429, п. 2).
+cp "$LX/check-leak.sh" "$ROOT/check-leak.orig"
+printf '#!/bin/bash\nenv >"$STUB_LOG/leak.env"\nexec /bin/bash %q "$@"\n' "$ROOT/check-leak.orig" >"$LX/check-leak.sh"
+EXTRA=(FROM_MODEL=x)
+run comment flatcraft 12 pub.md
+EXTRA=()
+cp "$ROOT/check-leak.orig" "$LX/check-leak.sh"
+if ((rc == 0)) && [[ -s "$ROOT/log/leak.env" ]] && ! grep -qE '^(FROM_MODEL|ORCH_LIBEXEC|ORCH_CURL)=' "$ROOT/log/leak.env"; then
+  ok "умова 2(б2): FROM_MODEL не доходить до check-leak"
+else
+  bad "умова 2(б2), check-leak: rc=$rc $(grep -E '^(FROM_MODEL|ORCH_)' "$ROOT/log/leak.env" 2>/dev/null) $(head -c 200 "$ROOT/err")"
+fi
 LEAK_FILE=$ROOT/no-such refused "comment flatcraft: немає файла відомої адреси" comment flatcraft 12 pub.md
 mv "$LX/check-leak.sh" "$ROOT/check-leak.real"
 refused "comment flatcraft: check-leak немає в libexec" comment flatcraft 12 pub.md
@@ -211,6 +224,24 @@ refused "comment: не UTF-8" comment hart-inbox 35 bin.md
 refused "comment: репозиторій поза переліком" comment other 35 note.md
 refused "comment: n з ;" comment hart-inbox '35;id' note.md
 refused "comment: n з \$(…)" comment hart-inbox '$(id)' note.md
+# Умова 2(б2), ADR-044 п.5: стороння змінна викликача (FROM_MODEL) не доходить до жодного
+# дочірнього процесу — ні до карбування токена, ні до читача outbox, ні до curl.
+cp "$LX/orch-outbox-read.py" "$ROOT/reader.real"
+printf '#!/bin/bash\nenv >"$STUB_LOG/reader.env"\nexec /usr/bin/python3 -I %q "$@"\n' "$ROOT/reader.real" >"$LX/orch-outbox-read.py"
+EXTRA=(FROM_MODEL=x)
+run comment hart-inbox 35 note.md
+EXTRA=()
+cp "$ROOT/reader.real" "$LX/orch-outbox-read.py"
+leak=$(grep -lE '^(FROM_MODEL|ORCH_LIBEXEC|ORCH_CURL)=' "$ROOT/log/token.env" "$ROOT/log/reader.env" 2>&1 || true)
+if ((rc == 0)) && [[ -s "$ROOT/log/token.env" && -s "$ROOT/log/reader.env" && -z "$leak" ]] && q '
+import json,sys
+c=json.loads(open(sys.argv[1]).readline())
+assert not {"FROM_MODEL","ORCH_LIBEXEC","ORCH_CURL"} & set(c["env"]), c["env"]
+'; then
+  ok "умова 2(б2): FROM_MODEL не доходить до токена, читача outbox і curl"
+else
+  bad "умова 2(б2): rc=$rc, витік у: ${leak:-curl?} $(head -c 200 "$ROOT/err")"
+fi
 refused "comment: n — шлях" comment hart-inbox '../1' note.md
 refused "comment: зайвий аргумент" comment hart-inbox 35 note.md x
 
@@ -908,6 +939,7 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "check-leak: результат не звіряється" 's/(refuse\("check-leak не.*?)    if r.returncode != 0:/$1    if False:/s'
   mutate "check-leak: блок — відмова, «не перевірено» — ні" 's/(refuse\("check-leak не.*?)    if r.returncode != 0:/$1    if r.returncode == 1:/s'
   mutate "check-leak: лише збій запуску не відмова" 's/        refuse\("check-leak не відпрацював[^\n]*\n/        return\n/'
+  mutate "середовище викликача в check-leak" 's/env=\{\*\*CLEAN_ENV, "LEAK_ORIGIN_FILE": LEAK_FILE\}/env={**os.environ, **CLEAN_ENV, "LEAK_ORIGIN_FILE": LEAK_FILE}/'
   mutate "check-leak без файла відомої адреси" 's/"LEAK_ORIGIN_FILE": LEAK_FILE/"LEAK_ORIGIN_FILE": "none"/'
   mutate "check-leak і для приватного hart-inbox" 's/    if repo == "flatcraft":\n        leak_check/    if True:\n        leak_check/'
   mutate "review: git із середовищем викликача" 's/cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n            env=env,/cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,\n            env=dict(os.environ, **env),/'
@@ -951,6 +983,8 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "n — будь-що" 's/NUM = re.compile\(r"\[1-9\]\[0-9\]\{0,6\}\\Z"\)/NUM = re.compile(r".+\\Z")/'
   mutate "--since без перевірки" 's/        if not ISO.match\(args\[3\]\):\n            refuse\([^\n]*\n//'
   mutate "update-branch без expected_head_sha" 's/\{"expected_head_sha": head\}/{}/'
+  mutate "середовище викликача в карбування токена" 's/\n {16}env=CLEAN_ENV,\n {16}check=False,/\n                env=dict(os.environ, **CLEAN_ENV),\n                check=False,/'
+  mutate "середовище викликача в читач outbox" 's/\n {12}env=CLEAN_ENV,\n {12}check=False,/\n            env=dict(os.environ, **CLEAN_ENV),\n            check=False,/'
   mutate "середовище викликача в curl" 's/stderr=subprocess.PIPE, env=CLEAN_ENV,\n/stderr=subprocess.PIPE, env=dict(os.environ, **CLEAN_ENV),\n/'
   mutate "токен на все встановлення" 's/\[os.path.join\(LIBEXEC, "gh-app-token.sh"\), repo\]/[os.path.join(LIBEXEC, "gh-app-token.sh"), "flatcraft"]/'
   mutate "ready без перевірки стану" 's/    if bool\(pr.get\("draft"\)\) == want_draft:\n        return[^\n]*\n//'
