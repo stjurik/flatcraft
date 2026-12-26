@@ -592,6 +592,35 @@ printf '# pr\nтіло\n' >"$ROOT/outbox/like-pr.md" # «pr» у фікстур�
 run inbox-new like-pr.md справа
 ((rc == 0)) && ok "inbox-new: така сама назва в PR — не дубль" || bad "inbox-new like-pr: rc=$rc $(cat "$ROOT/err")"
 refused "inbox-new з файлом поза outbox" inbox-new ../new.md справа
+# process-issue: публічна задача «правило трьох», лише з фіксованим початком назви
+PI=$R/flatcraft/issues
+printf '# Змінити процес (правило трьох): дрейф теки\n\n## Випадки\nрядок\n' >"$ROOT/outbox/pi.md"
+PT='"title":"Змінити процес (правило трьох): дрейф теки"'
+fix GET "$PI?state=open&per_page=100" 200 "" '[{"number":3,'"$PT"',"user":{"login":"stranger"},"html_url":"u3"},{"number":4,'"$PT"',"user":{"login":"hart-orchestrator[bot]"},"pull_request":{},"html_url":"u4"}]'
+fix POST "$PI" 201 "" '{"number":91,"html_url":"https://github.com/stjurik/flatcraft/issues/91"}'
+run process-issue pi.md
+((rc == 0)) && q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+assert [c["method"] for c in cs]==["GET","POST"], cs
+assert cs[1]["url"].endswith("/repos/stjurik/flatcraft/issues")
+assert json.loads(cs[1]["body"])=={"title":"Змінити процес (правило трьох): дрейф теки","body":"## Випадки\nрядок\n"}
+assert json.load(open(sys.argv[2]))["number"]==91
+' && no_secret && ok "process-issue: задача у flatcraft; чужа з такою назвою і PR — не наші" || bad "process-issue: rc=$rc $(cat "$ROOT/err")"
+fix GET "$PI?state=open&per_page=100" 200 "" '[{"number":5,'"$PT"',"user":{"login":"hart-orchestrator[bot]"},"html_url":"u5"}]'
+run process-issue pi.md
+((rc == 0)) && [[ "$(calls)" == 1 ]] && q '
+import json,sys
+assert json.load(open(sys.argv[2]))=={"number":5,"html_url":"u5","created":False}
+' && ok "process-issue: своя відкрита задача — той самий номер, без POST" || bad "process-issue повтор: rc=$rc calls=$(calls)"
+printf '# Реклама\nтіло\n' >"$ROOT/outbox/pi2.md"
+refused "process-issue з іншою назвою" process-issue pi2.md
+printf '# Змінити процес (правило трьох): x\n' >"$ROOT/outbox/pi3.md"
+refused "process-issue без тіла" process-issue pi3.md
+printf '# Змінити процес (правило трьох): x\nсервер 203.0.113.77\n' >"$ROOT/outbox/pi4.md"
+refused "process-issue з адресою" process-issue pi4.md
+printf '# Змінити процес (правило трьох): x\nнапрям\u202eтексту\n' >"$ROOT/outbox/pi5.md"
+refused "process-issue з невидимим знаком у тілі" process-issue pi5.md
 new_bad() { # new_bad <назва> <вміст через printf>
   # shellcheck disable=SC2059 # формат — і є вміст
   printf "$2" >"$ROOT/outbox/nb.md"
@@ -906,6 +935,11 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "токен на все встановлення" 's/\[os.path.join\(LIBEXEC, "gh-app-token.sh"\), repo\]/[os.path.join(LIBEXEC, "gh-app-token.sh"), "flatcraft"]/'
   mutate "ready без перевірки стану" 's/    if bool\(pr.get\("draft"\)\) == want_draft:\n        return[^\n]*\n//'
   mutate "файл не з outbox-читача" 's/\[os.path.join\(LIBEXEC, "orch-outbox-read.py"\), name\]/["\/bin\/cat", name]/'
+  mutate "process-issue: будь-яка назва" 's/not title.startswith\(PROCESS_TITLE\) or //'
+  mutate "process-issue: без перевірки адрес" 's/(def v_process_issue.*?)    leak_check\(text\)\n/$1/s'
+  mutate "process-issue: невидимі знаки в тілі" 's/if not all\(line.isprintable\(\) for line in body.split\("\\n"\)\)/if False/'
+  mutate "process-issue: чужа задача — своя" 's/ and login\(i.get\("user"\)\) == APP_LOGIN//'
+  mutate "process-issue: PR — задача" 's/"pull_request" not in i and i.get\("title"\)/i.get("title")/'
   mutate "inbox-new: дубль заголовка дозволено" 's/            raise Unmet\(f"відкритий запис[^\n]*\n/            pass\n/'
   mutate "inbox-new: мітка поза списком" 's/(def v_inbox_new.*?)        if name not in allowed:\n            refuse\([^\n]*\n/$1/s'
   mutate "inbox-new: вшиту заборону знято" 's/(def v_inbox_new.*?)        if hard_denied\(name\):\n            refuse\([^\n]*\n/$1/s'
