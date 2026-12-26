@@ -307,9 +307,10 @@ jobs:
           python-version: "3.12"
       - name: Install ansible + ansible-lint
         # Pinned версії — щоб lint-результат не плив між run'ами.
-        run: pip install "ansible-core>=2.16,<2.17" "ansible-lint>=24"
-      - name: Install required Ansible collections
-        run: ansible-galaxy collection install community.general community.docker ansible.posix
+        # Пакет `ansible` 9.x несе колекції community.general, community.docker і ansible.posix
+        # для ansible-core 2.16. Беремо їх з PyPI, а не через ansible-galaxy: 26.12.2026
+        # galaxy.ansible.com віддавав 503 і CI був червоний у main та в кожному PR.
+        run: pip install "ansible>=9,<10" "ansible-core>=2.16,<2.17" "ansible-lint>=24"
       - name: Render example files (щоб vars-resolution не падав)
         run: |
           cp inventory.ini.example inventory.ini
