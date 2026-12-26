@@ -241,9 +241,10 @@ jq --arg e "$(printf '%b' "$EVIL")" '.sections |= map(.title += $e
   | if .data.checks then .data.checks[0].note = $e | .data.checks[0].title = $e else . end
   | if .data.queue then .data.queue.running[0].id = $e | .data.queue.waiting[0].id = $e else . end
   | if .data.pools then .data.pools[0].pool = $e else . end
-  | if .section == "trend" then .data.error = $e else . end)' "$B" >"$T/m.json"
+  | if .section == "trend" then .status = "error" | .data.error = $e else . end)' "$B" >"$T/m.json"
 run "$T/m.json"
 hasnt "решта полів: розмітку знешкоджено" "$OUT" "<b>" "[a](b)" "#9" "@u"
+has "причина збою теж показана й екранована" "$(grep '^Причина: ' <<<"$OUT")" "Причина: &lt;b&gt;x"
 if [[ $RC -eq 0 && "$(grep -c '^## ' <<<"$OUT")" == 5 ]] && ! grep -q '^## Z' <<<"$OUT"; then
   ok "решта полів: заголовків рівно п'ять"
 else
