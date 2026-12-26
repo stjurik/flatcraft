@@ -5,3 +5,4 @@ dash-state.test.sh #436
 dash-ipv6-boundary.test.sh #248
 dash-quotas.test.sh #378
 dash-inbox.test.sh #166
+dash-defects.test.sh #402
