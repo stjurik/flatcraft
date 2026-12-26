@@ -2,7 +2,8 @@
 # PR виконавця прибирає рядок своєї задачі. Формат: <файл> <#issue>. Див. tools/acceptance/README.md.
 dash-roles.test.sh #432
 dash-state.test.sh #436
+dash-usage.test.sh #443
 dash-ipv6-boundary.test.sh #248
 dash-quotas.test.sh #378
 dash-inbox.test.sh #166
-dash-usage.test.sh #443
+dash-defects.test.sh #402
