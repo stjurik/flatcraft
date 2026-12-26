@@ -58,9 +58,9 @@ merge-коміт з батьками (R, M); M — предок `main`; `git mer
   ресурсу не доходять).
 - Токен — у заголовку, який curl читає з memfd (`--header @/dev/fd/N`), тіло — зі stdin:
   ні токена, ні тексту моделі в argv (`ps`). `curl -q`: ~/.curlrc не читається.
-- Пагінація: усі сторінки за `Link: rel="next"` (лише https://api.github.com/repos/stjurik/<той
-  самий репозиторій>/ — токен на інший хост не піде); понад 1000 елементів, понад 11 сторінок
-  чи повтор адреси — помилка, а не обрізання й не вічний цикл.
+- Пагінація: усі сторінки за `Link: rel="next"`, але з посилання береться лише запит, шлях — свій
+  (посилання на інший хост чи ресурс — помилка, токен туди не піде); понад 1000 елементів,
+  понад 11 сторінок чи повтор адреси — помилка, а не обрізання й не вічний цикл.
 - ready/draft — у REST їх немає, лише GraphQL: два ФІКСОВАНІ запити, модель дає тільки n.
 - Усі дочірні процеси — з чистим середовищем (PATH, LANG, HOME з passwd).
 
@@ -273,22 +273,25 @@ def next_link(link: str) -> str | None:
     return None
 
 
-def safe_next(url: str, repo: str) -> bool:
-    """Наступна сторінка — https://api.github.com/repos/stjurik/<repo>/… з «простим» шляхом.
+def next_page(url: str, path: str, repo: str) -> str | None:
+    """Адреса наступної сторінки: НАШ шлях і лише запит із посилання GitHub; None — відмова.
 
-    curl без --path-as-is згортає `..`, а закодоване (`%2e`, `%2f`, `%5c`, `%252e`) GitHub
-    міг би розкодувати — тож рядковий префікс сам по собі не тримає межі репозиторію. Шлях
-    справжніх посилань GitHub (`/repos/<власник>/<репо>/issues/35/comments`) не має ні `%`,
-    ні `//`, ні `\\`, ні сегментів `.`/`..`; усе таке — відмова. Запит (`?after=…%3D`) не
-    обмежуємо: курсор GitHub у ньому закодований.
+    GitHub називає сторінку або тим самим шляхом, або через номер репозиторію:
+    `https://api.github.com/repositories/<id>/issues/72/comments?…&page=2`. Другу форму двері
+    колись відкидали, і крок на A8 падав, щойно коментарів спринту за вікно ставало понад 100
+    (26.12.2026). Номер ми не звіряємо й шлях із посилання не беремо: запит іде на той самий
+    ресурс, що й перша сторінка, тож `..`, `%2e` чи чужий номер вивести токен не можуть.
+    Хвіст після репозиторію мусить збігатися дослівно; усе інше — відмова. Запит
+    (`?after=…%3D`) лишаємо як є: курсор GitHub у ньому закодований.
     """
-    if not url.startswith(f"{API}/repos/{OWNER}/{repo}/"):
-        return False
-    parts = urllib.parse.urlsplit(url)
-    path = parts.path
-    if "#" in url or "%" in path or "\\" in path or "//" in path:
-        return False
-    return not any(seg in (".", "..") for seg in path.split("/"))
+    base = path.partition("?")[0]
+    tail = base.removeprefix(f"/repos/{OWNER}/{repo}/")
+    link_path, _, query = url.removeprefix(API).partition("?")
+    if link_path != base and not re.fullmatch(rf"/repositories/[0-9]+/{re.escape(tail)}", link_path):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9%&=._~:+-]+", query):
+        return None
+    return f"{API}{base}?{query}"
 
 
 def paginate(path: str, repo: str, key: str | None = None) -> list:
@@ -309,9 +312,10 @@ def paginate(path: str, repo: str, key: str | None = None) -> list:
         items += page
         if len(items) > MAX_ITEMS:
             raise ApiError(f"понад {MAX_ITEMS} елементів — не обрізаю мовчки")
-        url = next_link(link)
-        if url is not None and not safe_next(url, repo):
-            raise ApiError("наступна сторінка поза цим репозиторієм на api.github.com")
+        following = next_link(link)
+        url = next_page(following, path, repo) if following is not None else None
+        if following is not None and url is None:
+            raise ApiError("наступна сторінка — не той самий ресурс на api.github.com")
     return items
 
 
