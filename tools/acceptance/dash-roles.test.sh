@@ -204,6 +204,8 @@ O="$T/o5b.json"
 start=$SECONDS
 run "$O" DASH_ROLES_SUMMARY="$T/summary-slow.sh"
 took=$((SECONDS - start))
+degraded "agy висне, підрахунок 4 с — error, ролі є" "$O" error error
+is "agy висне — іспит, який порахувався, лишається" "$O" '.data.roles[0].models[0].exam.calls' 55
 if ((took < 9)); then ok "без DASH_ROLES_TIMEOUT_S: agy висне, підрахунок 4 с — разом менше 9 с"; else bad "agy висне, підрахунок 4 с — разом $took с: dash-collect.sh обірве весь збирач на 10-й"; fi
 stub_agy "cat '$T/models.txt'"
 

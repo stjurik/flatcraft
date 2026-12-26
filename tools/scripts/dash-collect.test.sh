@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dash-collect.test.sh — збір знімка пульту (ADR-042 §10, задача 7): обидва збирачі
+# dash-collect.test.sh — збір знімка пульту (ADR-042 §10, задача 7): усі збирачі
 # ok; один падає/висне/друкує секрет — лише його розділ error, другий лишається ok;
 # час/дата/хеш — не хибні спрацювання; невалідна обгортка — error; відмова писати в
 # ~/.flatcraft/ чи в репо; атомарний запис (mv, не пряме перезаписування); реальні
@@ -44,17 +44,20 @@ trap 'rm -rf "$T"' EXIT
 HOME_T="$T/home"
 mkdir -p "$HOME_T"
 
-# mk <dir> <t5-тіло> <trend-тіло> — кладе два заглушкові збирачі в <dir>.
+# mk <dir> <t5-тіло> <trend-тіло> — кладе заглушкові збирачі в <dir>. Третій, roles,
+# завжди ok: сценарії перевіряють конвеєр, а не кожен збирач окремо.
 mk() {
   local dir="$1" t5_body="$2" trend_body="$3"
   mkdir -p "$dir"
   { echo '#!/usr/bin/env bash'; printf '%s\n' "$t5_body"; } >"$dir/dash-t5.sh"
   { echo '#!/usr/bin/env bash'; printf '%s\n' "$trend_body"; } >"$dir/dash-trend.sh"
-  chmod +x "$dir/dash-t5.sh" "$dir/dash-trend.sh"
+  { echo '#!/usr/bin/env bash'; printf '%s\n' "$ENV_ROLES_OK"; } >"$dir/dash-roles.sh"
+  chmod +x "$dir/dash-t5.sh" "$dir/dash-trend.sh" "$dir/dash-roles.sh"
 }
 
 ENV_T5_OK='echo "{\"schema_version\":1,\"section\":\"t5\",\"title\":\"Трек T5\",\"source\":\"s\",\"collected_at\":\"2026-10-08T12:00:00Z\",\"interval_s\":3600,\"status\":\"ok\",\"origin\":\"measured\",\"data\":{\"n\":1}}"'
 ENV_TREND_OK='echo "{\"schema_version\":1,\"section\":\"trend\",\"title\":\"Продукт і процес\",\"source\":\"s\",\"collected_at\":\"2026-10-08T12:00:00Z\",\"interval_s\":3600,\"status\":\"ok\",\"origin\":\"measured\",\"data\":{\"n\":2}}"'
+ENV_ROLES_OK='echo "{\"schema_version\":1,\"section\":\"roles\",\"title\":\"Довідка: ролі й моделі\",\"source\":\"s\",\"collected_at\":\"2026-10-08T12:00:00Z\",\"interval_s\":3600,\"status\":\"ok\",\"origin\":\"measured\",\"data\":{\"n\":3}}"'
 
 # run <збирачі-dir> <out-dir> [ДОДАТКОВІ_ENV=...] -- друкує stdout+stderr скрипта,
 # встановлює $rc. Зовнішній timeout 20 — запобіжник: мутант без внутрішнього
@@ -68,15 +71,15 @@ run() {
 
 sec() { jq -c --arg s "$2" '.sections[] | select(.section == $s)' "$1/snapshot.json" 2>/dev/null; }
 
-# ─── 1. обидва збирачі ok ───────────────────────────────────────────────────
+# ─── 1. усі збирачі ok ────────────────────────────────────────────────────
 C="$T/c1"; O="$T/o1"
 mk "$C" "$ENV_T5_OK" "$ENV_TREND_OK"
 run "$C" "$O"
-if [[ $rc -eq 0 ]] && jq -e '.sections | length == 2 and all(.status == "ok")' "$O/snapshot.json" >/dev/null 2>&1 &&
+if [[ $rc -eq 0 ]] && jq -e '.sections | length == 3 and all(.status == "ok")' "$O/snapshot.json" >/dev/null 2>&1 &&
   [[ -f "$O/snapshot.js" && -f "$O/index.html" && -f "$O/render.js" ]]; then
-  ok "обидва збирачі ok — 2 розділи status ok, усі 4 файли записано"
+  ok "усі збирачі ok — 3 розділи status ok, усі 4 файли записано"
 else
-  bad "обидва ok — неочікуваний результат (rc=$rc): $out_combined"
+  bad "усі ok — неочікуваний результат (rc=$rc): $out_combined"
 fi
 
 # ─── 2. один падає (exit 1, без секретів) — лише його розділ error ─────────
@@ -327,7 +330,7 @@ if [[ -z "${DASH_COLLECT_UNDER_TEST:-}" ]]; then
       else
         bad "git status змінився після збору (rc=$rc): до=«$BEFORE» після=«$AFTER»; $out_combined"
       fi
-      for s in t5 trend; do
+      for s in t5 trend roles; do
         env_file="$T/real-$s.json"
         sec "$O" "$s" >"$env_file"
         vout="$(bash "$HERE/dash-schema.sh" validate "$env_file" 2>&1)"
