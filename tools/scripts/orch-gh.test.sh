@@ -455,6 +455,26 @@ run issue hart-inbox 37
 ((rc == 0)) && [[ "$(calls)" == 3 ]] && ok "Link з курсором %3D у запиті → друга сторінка прочитана" ||
   bad "курсор у запиті: rc=$rc calls=$(calls) $(cat "$ROOT/err")"
 
+# GitHub називає наступну сторінку через номер репозиторію: читаємо її своїм шляхом. Саме на
+# цьому крок A8 падав 26.12.2026, щойно коментарів спринту за вікно стало понад 100.
+BYID=$API/repositories/123456
+fix GET "$E?per_page=100" 200 "<$BYID/issues/37/comments?per_page=100&page=2>; rel=\"next\", <$BYID/issues/37/comments?per_page=100&page=2>; rel=\"last\"" "$(gen 0 100)"
+fix GET "$E?per_page=100&page=2" 200 "" "$(gen 100 3)"
+run issue hart-inbox 37
+((rc == 0)) && [[ "$(calls)" == 3 ]] && ! grep -q '/repositories/' "$ROOT/log/calls.jsonl" && q '
+import json,sys
+assert json.loads(open(sys.argv[1]).readlines()[-1])["url"].endswith("/repos/stjurik/hart-inbox/issues/37/comments?per_page=100&page=2")
+' && ok "Link /repositories/<id>/… → друга сторінка прочитана своїм шляхом" ||
+  bad "Link /repositories/: rc=$rc calls=$(calls) $(cat "$ROOT/err")"
+for bad_link in "$BYID/issues/38/comments?page=2" "$BYID/x/issues/37/comments?page=2" "$BYID/issues/37/comments" \
+  "$API/repositories/abc/issues/37/comments?page=2" "$R/hart-inbox/issues/38/comments?page=2" \
+  "$BYID/issues/37/comments?page=2 x" "$API.evil.example/repositories/1/issues/37/comments?page=2"; do
+  fix GET "$E?per_page=100" 200 "<$bad_link>; rel=\"next\"" "$(gen 0 1)"
+  run issue hart-inbox 37
+  ((rc == 1)) && [[ "$(calls)" == 2 ]] && ok "Link «${bad_link#https://}» → 1, далі не йде" ||
+    bad "Link $bad_link: rc=$rc calls=$(calls)"
+done
+
 # Відповіді не тієї форми — помилка 1 без traceback, а не «успіх» з порожніми полями.
 fix GET "$R/hart-inbox/issues/41" 200 "" '["not","an","object"]'
 fix GET "$R/hart-inbox/issues/41/comments?per_page=100" 200 "" '[]'
@@ -867,10 +887,14 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "знаки токена не перевіряються" 's/not re\.fullmatch\(r"\[A-Za-z0-9_\.-\]\{20,4096\}", t\)/not 20 <= len(t) <= 4096/'
   mutate "стара межа токена: без крапки й дефіса" 's/_\.-\]\{20,4096\}/_]{20,4096}/'
   mutate "мітка в DELETE не кодується" "s/urllib.parse.quote\(name, safe=''\)/name/"
-  mutate "пагінація — лише перша сторінка" 's/        url = next_link\(link\)\n/        url = None\n/'
+  mutate "пагінація — лише перша сторінка" 's/        following = next_link\(link\)\n/        following = None\n/'
   mutate "межу 1000 знято" 's/if len\(items\) > MAX_ITEMS:/if False:/'
-  mutate "Link на будь-який хост" 's/        if url is not None and not safe_next\(url, repo\):/        if False:/'
-  mutate "Link на будь-який репозиторій stjurik" 's/url.startswith\(f"\{API\}\/repos\/\{OWNER\}\/\{repo\}\/"\)/url.startswith(f"{API}\/repos\/{OWNER}\/")/'
+  mutate "Link на будь-що: відмову знято" 's/        if following is not None and url is None:/        if False:/'
+  mutate "Link із шляхом, якого не звірено" 's/    if link_path != base and not re.fullmatch\([^\n]*\n        return None\n//'
+  mutate "Link /repositories/ з будь-яким хвостом" 's/\{re.escape\(tail\)\}/.*/'
+  mutate "Link /repositories/ відкинуто (вада 26.12.2026)" 's/if link_path != base and not re.fullmatch\([^\n]*:\n/if link_path != base:\n/'
+  mutate "шлях беремо з Link, а не свій" 's/return f"\{API\}\{base\}\?\{query\}"/return url/'
+  mutate "запит із Link не звірено" 's/    if not re.fullmatch\(r"\[A-Za-z0-9%[^\n]*\n        return None\n//'
   mutate "без захисту від циклу пагінації" 's/if url in seen or len\(seen\) >= MAX_PAGES:/if False:/'
   mutate "curl без -g" 's/"-sS", "-g", "--proto"/"-sS", "--proto"/'
   mutate "шви ORCH_* і поза /tmp" 's/SEAMS = os.path.realpath\(__file__\).startswith\("\/tmp\/"\)/SEAMS = True/'
@@ -878,10 +902,6 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "керівні символи в message" 's/return "".join\(c if c.isprintable\(\) else " " for c in str\(s\)\[:n\]\)/return str(s)[:n]/'
   mutate "head не об\x27єкт — traceback" 's/    return x if isinstance\(x, dict\) else \{\}/    return x/'
   mutate "лише STOP знято з вшитих" 's/low in \("stop", "спринт"\)/low in ("спринт",)/'
-  mutate "Link з .. прийнято" 's/return not any\(seg in/return True or any(seg in/'
-  mutate "Link з % у шляху прийнято" 's/if "#" in url or "%" in path or /if "#" in url or /'
-  mutate "Link з порожнім # прийнято" 's/if "#" in url or "%" in path/if "%" in path/'
-  mutate "Link з // прийнято" 's/ or "\/\/" in path:/:/'
   mutate "stderr читача outbox не передається" 's/        refuse\("читач outbox не запустився"\)\n    relay_stderr\(r.stderr\)/        refuse("читач outbox не запустився")/'
   mutate "comment пропускає серцебиття" 's/    if looks_like_heartbeat\(text\):\n        refuse\([^\n]*\n//'
   mutate "comment flatcraft без check-leak" 's/    if repo == "flatcraft":\n        leak_check\(text\)\n//'
