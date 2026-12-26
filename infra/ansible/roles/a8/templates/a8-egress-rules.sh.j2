@@ -72,15 +72,18 @@ apply() {
   ((CHANGED == 1)) && echo "CHANGED: правила egress застосовано" || echo "OK: правила вже на місці"
 }
 
+# Знімає всі копії: a8-egress-refresh кличе apply і без замка, тож два одночасні запуски
+# можуть вставити правило двічі. Фільтрові друга копія не шкодить, а забута після remove
+# лишила б контейнери без мережі.
 remove() {
-  have "${rule_drop[@]}" && {
+  while have "${rule_drop[@]}"; do
     iptables -D DOCKER-USER "${rule_drop[@]}"
     CHANGED=1
-  }
-  have "${rule_allow[@]}" && {
+  done
+  while have "${rule_allow[@]}"; do
     iptables -D DOCKER-USER "${rule_allow[@]}"
     CHANGED=1
-  }
+  done
   ((CHANGED == 1)) && echo "CHANGED: правила egress знято" || echo "OK: правил не було"
 }
 
