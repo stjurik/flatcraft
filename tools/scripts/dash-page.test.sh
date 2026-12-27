@@ -84,8 +84,9 @@ if [[ $fail -eq 0 ]]; then
     '    if (true) {
       var snapMs'
   mutate "t5: зелений крок у розділі не ok" \
-    'if (state !== "ok" && b === STEP_BADGE.good) b = STEP_BADGE.none;' \
-    ''
+    'if (state !== "ok" && b === STEP_BADGE.good) b = STEP_BADGE.none;
+        var badge' \
+    'var badge'
   mutate "sectionState: невідомий status — ok" \
     'return env.status === "ok" ? "ok" : "error";' \
     'return "ok";'
@@ -143,6 +144,24 @@ if [[ $fail -eq 0 ]]; then
   mutate "вкладки: номер розділу губиться" \
     'ord: p.ord,' \
     ''
+
+  # «Довідка» (#432)
+  mutate "ролі: складений іспит зелений і в застарілому розділі" \
+    'if (state !== "ok" && b === STEP_BADGE.good) b = STEP_BADGE.none;
+    return (' \
+    'return ('
+  mutate "ролі: «іде з ролі» не попереджає" \
+    'b = STEP_BADGE.serious;' \
+    'b = STEP_BADGE.good;'
+  mutate "ролі: невиміряний іспит показано як «викликів немає»" \
+    'if (examsState === "ok") return' \
+    'if (true) return'
+  mutate "ролі: невиміряний перелік agy — «кожна модель має роль»" \
+    'if (!data.unassigned) {' \
+    'if (!(data.unassigned = data.unassigned || [])) {'
+  mutate "ролі: нова модель не відрізняється від колишньої" \
+    'u.known ? "роль уже не має"' \
+    'true ? "роль уже не має"'
 
   # index.html бере «зараз» саме з pageNow (інакше функція тестована, але не викликана).
   grep -q 'DashRender.pageNow(snap.collected_at, example, Date.now())' "$DASH_DIR/index.html" &&

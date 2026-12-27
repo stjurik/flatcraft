@@ -80,6 +80,9 @@ CI|tools/scripts/prove-red-before-green.sh
 CI|tools/scripts/guards-plan.sh
 CI|tools/scripts/check-journals.sh
 CI|tools/scripts/check-journals.test.sh
+CI|tools/scripts/check-callers.py
+CI|tools/scripts/check-callers.test.sh
+CI|tools/uncalled-scripts.tsv
 CI|package.json
 CI|apps/web/package.json
 CI|pnpm-lock.yaml

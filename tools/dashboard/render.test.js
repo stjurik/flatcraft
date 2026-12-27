@@ -415,3 +415,110 @@ test("renderTabs: невідома active і розділ без tab — «Ст�
   assert.ok(panelOf(html, "state").includes('id="sec-a"'), html);
   assert.ok(panelOf(html, "state").includes('id="sec-b"'), html);
 });
+
+// ─── «Довідка: ролі й моделі» (#432) ─────────────────────────────────────────
+
+function rolesEnv(overrides, dataOverrides) {
+  const model = (over) => ({
+    title: "Модель А",
+    effort: "high",
+    pool: "Пул",
+    order: 1,
+    status: "active",
+    when: null,
+    decision: { date: "2026-12-02", ref: "запис #31" },
+    exam: { calls: 55, in_window: 10, fabricated: 3, verdict: "Рев'юер тримається" },
+    ...over,
+  });
+  const data = {
+    roles: [
+      {
+        id: "r",
+        title: "Рецензент",
+        input: "diff",
+        output: "вердикт",
+        never: "правки",
+        models: [model({}), model({ title: "Модель Б", status: "exam", exam: null })],
+      },
+    ],
+    unassigned: [
+      { model: "gemini-new", levels: ["high", "low"], known: false },
+      { model: "gemini-old", levels: [], known: true },
+    ],
+    history: [{ date: "2026-12-02", role: "Рецензент", from: "В", to: null, why: "x", ref: "y" }],
+    exams: "ok",
+    agy: "ok",
+    ...dataOverrides,
+  };
+  return envelope({ section: "roles", title: "Довідка", data, ...overrides });
+}
+const rolesHtml = (...args) => DashRender.renderSection(rolesEnv(...args), NOW, {});
+
+test("roles-віджет: складений іспит зелений лише в розділі ok", () => {
+  assert.ok(rolesHtml().includes('st-wrap st-good"'), rolesHtml());
+  for (const status of ["stale", "error", "not_measured"]) {
+    const html = rolesHtml({ status });
+    assert.ok(!html.includes("st-good"), status + ": " + html);
+    assert.ok(html.includes("тримається"));
+  }
+});
+
+test("roles-віджет: незавершений і нескладений іспит не зелені", () => {
+  for (const [verdict, cls] of [
+    ["рано судити (2/10)", "st-none"],
+    ["→ іде з ролі Рев'юера (частка не нижче 50%)", "st-serious"],
+  ]) {
+    const env = rolesEnv();
+    env.data.roles[0].models[0].exam.verdict = verdict;
+    const html = DashRender.renderSection(env, NOW, {});
+    assert.ok(html.includes("st-wrap " + cls), html);
+  }
+});
+
+test("roles-віджет: немає іспиту — сказано чому", () => {
+  const noExam = (exams) => rolesHtml({}, { exams });
+  assert.ok(noExam("ok").includes("викликів у журналі немає"));
+  assert.ok(noExam("not_measured").includes("іспит: не виміряно"));
+  assert.ok(noExam("error").includes("іспит: підрахунок не вдався"));
+});
+
+test("roles-віджет: «Без ролі» — нова, колишня, порожньо і не виміряно", () => {
+  const html = rolesHtml();
+  assert.ok(html.includes("gemini-new (high, low)"), html);
+  assert.match(html, /gemini-new[^]*ролі ще не призначено[^]*gemini-old[^]*роль уже не має/);
+  assert.ok(rolesHtml({}, { unassigned: [] }).includes("має роль"));
+  assert.ok(rolesHtml({}, { unassigned: null, agy: "error" }).includes("agy не відповів"));
+  assert.ok(rolesHtml({}, { unassigned: null, agy: "not_measured" }).includes("тут немає agy"));
+});
+
+test("roles-віджет: порожні поля — без null і undefined; позначка іспиту є", () => {
+  const html = rolesHtml();
+  assert.ok(!/undefined|\bnull\b/.test(html), html);
+  assert.ok(html.includes("на іспиті"));
+  assert.ok(html.includes("В → —"));
+  assert.ok(!html.includes("Коли:"));
+});
+
+test("roles-віджет: без data.roles показує причину збирача, екрановано", () => {
+  const html = DashRender.renderSection(
+    envelope({ section: "roles", status: "error", data: { error: "<i>реєстр" } }),
+    NOW,
+    {},
+  );
+  assert.ok(html.includes("&lt;i&gt;реєстр"), html);
+});
+
+test("roles-віджет: усе з даних екрановано", () => {
+  const env = rolesEnv();
+  const poison = (v) => {
+    if (typeof v === "string") return "<u>" + v;
+    if (Array.isArray(v)) return v.map(poison);
+    if (v && typeof v === "object") {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, poison(x)]));
+    }
+    return v;
+  };
+  env.data.roles[0].models[0].when = "умова";
+  env.data = poison(env.data);
+  assert.ok(!DashRender.renderSection(env, NOW, {}).includes("<u>"));
+});

@@ -232,9 +232,155 @@
     return legend + '<div class="chart-bars">' + cols + "</div>" + note;
   }
 
+  // Віджет «Довідка: ролі й моделі» (#432, збирач dash-roles.sh) — хто за що
+  // відповідає. Кожна роль — три рядки (отримує, дає, ніколи) і її моделі.
+  var ASSIGNMENT_NOTE = { exam: "на іспиті", planned: "заплановано" };
+
+  function modelName(title, effort) {
+    return esc(title) + (effort ? ' <span class="muted">' + esc(effort) + "</span>" : "");
+  }
+
+  // Словами, чому числа немає: «ще не рахували» і «підрахунок зламався» — різне.
+  function examHtml(exam, examsState, state) {
+    if (!exam) {
+      if (examsState === "ok") return '<span class="muted">викликів у журналі немає</span>';
+      var why = examsState === "error" ? "підрахунок не вдався" : "не виміряно";
+      return '<span class="muted">іспит: ' + why + "</span>";
+    }
+    var verdict = String(exam.verdict);
+    var b = STEP_BADGE.none;
+    if (/^Рев'юер тримається/.test(verdict)) b = STEP_BADGE.good;
+    if (/іде з ролі/.test(verdict)) b = STEP_BADGE.serious;
+    if (state !== "ok" && b === STEP_BADGE.good) b = STEP_BADGE.none;
+    return (
+      '<span class="st st-wrap ' +
+      b.cls +
+      '"><i>' +
+      b.glyph +
+      "</i>" +
+      esc(verdict) +
+      '</span> <span class="muted">викликів ' +
+      esc(exam.calls) +
+      "; у вікні " +
+      esc(exam.in_window) +
+      ", з вигадками " +
+      esc(exam.fabricated) +
+      "</span>"
+    );
+  }
+
+  function roleModelHtml(m, examsState, state) {
+    var note = ASSIGNMENT_NOTE[m.status];
+    var decision = m.decision || {};
+    return (
+      '<li><div class="nm">' +
+      modelName(m.title, m.effort) +
+      (note ? ' <span class="tag">' + esc(note) + "</span>" : "") +
+      "</div>" +
+      (m.when ? '<div class="cr">Коли: ' + esc(m.when) + "</div>" : "") +
+      '<div class="cr">Пул: ' +
+      esc(m.pool) +
+      " · рішення " +
+      esc(decision.date || "без дати") +
+      (decision.ref ? ", " + esc(decision.ref) : "") +
+      '</div><div class="cr">' +
+      examHtml(m.exam, examsState, state) +
+      "</div></li>"
+    );
+  }
+
+  function roleHtml(role, examsState, state) {
+    var models = (role.models || [])
+      .map(function (m) {
+        return roleModelHtml(m, examsState, state);
+      })
+      .join("");
+    return (
+      '<article class="role"><h3>' +
+      esc(role.title) +
+      '</h3><dl class="role-facts"><dt>Отримує</dt><dd>' +
+      esc(role.input) +
+      "</dd><dt>Дає</dt><dd>" +
+      esc(role.output) +
+      "</dd><dt>Ніколи</dt><dd>" +
+      esc(role.never) +
+      "</dd></dl>" +
+      (models
+        ? '<ul class="role-models">' + models + "</ul>"
+        : '<p class="muted">Моделі не призначено.</p>') +
+      "</article>"
+    );
+  }
+
+  function unassignedHtml(data) {
+    if (!data.unassigned) {
+      var why = data.agy === "error" ? ": agy не відповів як слід" : ": тут немає agy";
+      return '<p class="muted">Перелік моделей agy не виміряно' + why + ".</p>";
+    }
+    if (data.unassigned.length === 0) {
+      return '<p class="muted">Кожна модель, яку знає agy, має роль.</p>';
+    }
+    return rowsHtml(
+      data.unassigned.map(function (u) {
+        var levels = (u.levels || []).join(", ");
+        return [
+          u.model + (levels ? " (" + levels + ")" : ""),
+          u.known ? "роль уже не має" : "<b>нова, ролі ще не призначено</b>",
+        ];
+      }),
+    );
+  }
+
+  function historyHtml(history) {
+    if (!history || history.length === 0) return '<p class="muted">Замін ще не було.</p>';
+    return (
+      '<ul class="role-models">' +
+      history
+        .map(function (h) {
+          return (
+            '<li><div class="nm">' +
+            esc(h.date) +
+            " · " +
+            esc(h.from || "—") +
+            " → " +
+            esc(h.to || "—") +
+            '</div><div class="cr">' +
+            esc(h.role) +
+            ": " +
+            esc(h.why) +
+            " (" +
+            esc(h.ref) +
+            ")</div></li>"
+          );
+        })
+        .join("") +
+      "</ul>"
+    );
+  }
+
+  function widgetRoles(env, now, state) {
+    var data = env.data || {};
+    if (!Array.isArray(data.roles)) {
+      return '<p class="muted">Ролей не показано: ' + esc(data.error || "немає даних") + ".</p>";
+    }
+    return (
+      '<div class="roles">' +
+      data.roles
+        .map(function (role) {
+          return roleHtml(role, data.exams, state);
+        })
+        .join("") +
+      '</div><h3 class="sub">Без ролі</h3>' +
+      unassignedHtml(data) +
+      '<h3 class="sub">Історія замін</h3>' +
+      historyHtml(data.history)
+    );
+  }
+
   var WIDGETS = {
     t5: widgetT5,
     trend: widgetTrend,
+    roles: widgetRoles,
   };
 
   // renderSection(env, now, opts?) → HTML-рядок однієї панелі розділу.

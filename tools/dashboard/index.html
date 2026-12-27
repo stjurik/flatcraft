@@ -458,6 +458,61 @@
         background: color-mix(in srgb, var(--serious) 8%, transparent);
       }
 
+      .roles {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+        gap: 12px;
+      }
+      .role {
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+        padding: 10px 12px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .role h3,
+      .sub {
+        font-family: var(--font-cond);
+        font-weight: 600;
+        font-size: 16px;
+      }
+      .sub {
+        margin: 18px 0 4px;
+      }
+      .role-facts {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 2px 10px;
+        margin: 6px 0 0;
+        font-size: 13px;
+      }
+      .role-facts dt {
+        color: var(--ink-3);
+      }
+      .role-facts dd {
+        margin: 0;
+      }
+      .role-models {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
+      }
+      .role-models li {
+        padding: 7px 0;
+        border-top: 1px solid var(--rule);
+      }
+      .role-models .nm {
+        font-weight: 600;
+      }
+      .role-models .cr {
+        color: var(--ink-2);
+        font-size: 13px;
+        margin-top: 2px;
+      }
+      .st-wrap {
+        white-space: normal;
+      }
+
       .foot {
         margin-top: 18px;
         color: var(--ink-3);
@@ -562,6 +617,7 @@
           { key: "t5", title: "Трек T5", tab: "tasks", ord: 5 },
           { key: "trend", title: "Продукт і процес", tab: "tasks", ord: 6 },
           { key: "sources", title: "Джерела даних", tab: "state", ord: 7 },
+          { key: "roles", title: "Довідка: ролі й моделі", tab: "help" },
         ];
 
         function isExampleMode() {
