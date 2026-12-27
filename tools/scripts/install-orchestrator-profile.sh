@@ -288,7 +288,8 @@ danger_in() { # danger_in <файл> — друкує небезпечні до�
 }
 
 env_extra() { # env_extra <файл> — назви змінних env поза профілем. Без значень: там бувають секрети
-  jq -r --argjson e "$PROFILE_ENV" '((.env // {}) | keys) - ($e | keys) | .[]' "$1"
+  # env не об'єкт — назв немає: на T470 це відмова нижче, на A8 — «НЕ ВСТАНОВЛЕНО» (рецензія #462).
+  jq -r --argjson e "$PROFILE_ENV" '(if (.env | type) == "object" then .env else {} end | keys) - ($e | keys) | .[]' "$1"
 }
 
 [[ -f "$PROFILE" ]] || { echo "відмова: немає $PROFILE" >&2; exit 2; }
@@ -441,7 +442,7 @@ current='{}'
 # завжди «замінити», а --check вимагає точної рівності.
 if [[ "$HOST" == a8 ]]; then current_for_merge='{}'; else current_for_merge="$current"; fi
 # Без цього злиття падало б помилкою типів jq, з якої не видно, що виправляти (рецензії #454).
-env_type="$(jq -r '(.env // {}) | type' <<<"$current_for_merge")"
+env_type="$(jq -r 'if .env == null then "object" else (.env | type) end' <<<"$current_for_merge")"
 if [[ "$env_type" != object ]]; then
   echo "відмова: env у $LOCAL — $env_type, а має бути об'єкт {\"НАЗВА\": \"значення\"}; виправте або приберіть env — нічого не змінено" >&2
   exit 1
@@ -539,7 +540,9 @@ if [[ "$MODE" == --check ]]; then
       sed 's/^/    • /' <<<"$risky"
     fi
     if [[ -n "$extra_env" ]]; then
-      echo "  ⚠ у локальному файлі змінні env поза профілем (діють на кожну команду; прибираються лише руками):"
+      local how="прибираються лише руками"
+      [[ "$HOST" != a8 ]] || how="прибирає встановлення без --check"
+      echo "  ⚠ у локальному файлі змінні env поза профілем (діють на кожну команду; $how):"
       sed 's/^/    • /' <<<"$extra_env"
     fi
   }

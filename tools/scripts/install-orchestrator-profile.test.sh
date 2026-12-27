@@ -909,7 +909,7 @@ run >/dev/null
 [[ "$(run)$(run --check)" != *"env поза профілем"* ]] && ok "56: без власних змінних попередження немає" ||
   bad "56: зайве попередження про env"
 teardown
-for value in '[]' '"x"' '5' 'true'; do
+for value in '[]' '"x"' '5' 'true' 'false'; do
   for mode in "" --replace --check; do
     setup
     echo "{\"env\":$value}" >"$LOCAL"
@@ -928,6 +928,18 @@ echo '{"env":[]}' >"$LOCAL"
 run --host a8 >/dev/null
 [[ $? == 0 ]] && jq -e --arg k "$CWD_VAR" '.env == {($k): "1"}' "$LOCAL" >/dev/null &&
   ok "57: на A8 зламаний env замінено профілем" || bad "57: A8 не замінив зламаний env"
+root_settings
+cp "$LOCAL" "$T/local.ok"
+for value in '["a"]' '"x"' '5' 'true' 'false'; do
+  jq ".env = $value" "$T/local.ok" >"$LOCAL"
+  out="$(run --check --host a8)"
+  [[ $? == 1 && "$out" == *"НЕ ВСТАНОВЛЕНО: у $LOCAL"* && "$out" != *"jq: error"* && "$out" != *"env поза профілем"* ]] &&
+    ok "57: --check --host a8 при env = $value — НЕ ВСТАНОВЛЕНО" || bad "57: --check --host a8 при env = $value: $out"
+done
+jq '.env.MY_OWN = "x"' "$T/local.ok" >"$LOCAL"
+out="$(run --check --host a8)"
+[[ $? == 1 && "$out" == *"прибирає встановлення"*"• MY_OWN"* ]] && ok "57: на A8 чужу змінну названо, прибирає встановлення" ||
+  bad "57: чужа змінна на A8: $out"
 teardown
 
 # ─── 58. Налаштування сесії оркестратор сам не править ─────────────────────
@@ -1007,8 +1019,10 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   warn_risky() {' 'true
   warn_risky() {'
   mutant 'env поза профілем: встановлення мовчить' $'extra_env="$(env_extra "$LOCAL")"\nif' $'extra_env=""\nif'
-  mutant 'env поза профілем: друкує й значення' "((.env // {}) | keys) - (\$e | keys) | .[]" "(.env // {}) | to_entries[] | select(\$e[.key] == null) | \"\(.key) \(.value)\""
-  mutant 'env поза профілем: і ключ профілю' "((.env // {}) | keys) - (\$e | keys) | .[]" "(.env // {}) | keys[]"
+  mutant 'env поза профілем: друкує й значення' "(if (.env | type) == \"object\" then .env else {} end | keys) - (\$e | keys) | .[]" "(.env // {}) | to_entries[] | select(\$e[.key] == null) | \"\(.key) \(.value)\""
+  mutant 'env поза профілем: і ключ профілю' "(if (.env | type) == \"object\" then .env else {} end | keys) - (\$e | keys) | .[]" "(.env // {}) | keys[]"
+  mutant 'env поза профілем: зламаний env валить --check A8' 'if (.env | type) == "object" then .env else {} end | keys' '(.env // {}) | keys'
+  mutant 'env false — як відсутній' 'if .env == null then "object" else (.env | type) end' '(.env // {}) | type'
   mutant 'налаштування сесії записувані' "  'Edit(.claude/settings*.json)'" ''
   mutant 'A8: накладка не застосована' '  PROFILE="$WORK_DIR/profile.a8.json"' ''
   mutant 'A8: заборони A8 не обов'"'"'язкові' '[[ "$HOST" == a8 ]] && required+=("${REQUIRED_DENY_A8[@]}")' ':'
