@@ -68,10 +68,10 @@ STUB
 chmod 755 "$ROOT/curl"
 
 R=https://api.github.com/repos/stjurik/hart-inbox
-fix() { # fix <МЕТОД> <адреса> <код> <тіло>
+fix() { # fix <МЕТОД> <адреса> <код> <тіло> [Link]
   local name
   name=$(python3 -I -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1 $2")
-  printf '%s \n%s' "$3" "$4" >"$ROOT/fix/$name"
+  printf '%s %s\n%s' "$3" "${5:-}" "$4" >"$ROOT/fix/$name"
 }
 run() {
   rm -f "$ROOT/log/"*
@@ -287,6 +287,18 @@ assert len(w)==1 and w[0]["method"]=="POST", w
 assert "result: failed\nok_at: —\n" in json.loads(w[0]["body"])["body"]
 ' && out_is '{"sprint":5,"comment":77,"updated":false}' &&
   ok "heartbeat: свого серцебиття немає (лише людини) → POST, не PATCH чужого" || bad "heartbeat POST: rc=$rc $(cat "$ROOT/err")"
+
+# Понад 100 коментарів у вікні: своє серцебиття — на другій сторінці, яку GitHub називає через
+# номер репозиторію. Так 26.12.2026 замовк крок на A8: і state, і heartbeat виходили з 1.
+NEXT="<https://api.github.com/repositories/123456/issues/5/comments?per_page=100&since=2026-12-12T00%3A00%3A00Z&page=2>; rel=\"next\""
+fix GET "$C5" 200 "$(python3 -I -c 'import json; print(json.dumps([{"id": 1000 + i, "user": {"login": "stjurik"}, "body": "x"} for i in range(100)]))')" "$NEXT"
+fix GET "$R/issues/5/comments?per_page=100&since=2026-12-12T00%3A00%3A00Z&page=2" 200 "[{\"id\":2,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z)\"}]"
+run state
+((rc == 0)) && out_is '{"stop":false,"sprint":5,"heartbeat":{"at":"2026-12-10T12:00:00Z","ok_at":null,"host":"A8"}}' &&
+  ok "state: понад 100 коментарів, Link /repositories/<id>/ → серцебиття з другої сторінки" || bad "state, друга сторінка: rc=$rc $(cat "$ROOT/err")"
+run heartbeat "$ROOT/hb"
+((rc == 0)) && out_is '{"sprint":5,"comment":2,"updated":true}' &&
+  ok "heartbeat: своє серцебиття на другій сторінці → PATCH, не другий коментар" || bad "heartbeat, друга сторінка: rc=$rc $(cat "$ROOT/err")"
 
 # id коментаря App — не ціле (bool) → новий POST, а не PATCH навмання.
 fix GET "$C5" 200 "[{\"id\":true,\"user\":$APP,\"body\":\"$(hbapp A8 2026-12-10T12:00:00Z)\"}]"
