@@ -137,7 +137,7 @@ git_unsafe_reason() { # друкує причину, якщо .git головн�
     echo ".git/hooks — не тека або симлінк"
   elif [[ -L "$g/worktrees" ]]; then
     echo ".git/worktrees — симлінк (чужий gitdir через worktree add)"
-  elif [[ -d "$g/worktrees" ]] && find "$g/worktrees" -maxdepth 1 -type l -print -quit 2>/dev/null | grep -q .; then
+  elif [[ -d "$g/worktrees" ]] && (cd / && find "$g/worktrees" -maxdepth 1 -type l -print -quit 2>/dev/null) | grep -q .; then
     # Симлінк УСЕРЕДИНІ .git/worktrees/ (не сама тека). Легітимний запис worktree
     # — завжди тека; симлінк кладе контейнер. git worktree prune (зокрема через
     # gc --auto після fetch) пішов би за ним і стер теку-ціль (#292, відтворено

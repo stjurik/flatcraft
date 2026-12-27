@@ -1006,6 +1006,33 @@ run_cwd_scenarios() {
   fi
   teardown
 
+  # Те саме, коли після падіння лишились гілка й worktree (так було з пілотом 27.12), і коли в
+  # .git/worktrees/ лежить симлінк: причина мусить називати саме його, а не загальний обхід.
+  if [[ "$(id -u)" != 0 ]]; then
+    setup
+    mkfailed a
+    mkbranch a
+    mkdir "$ROOT/closed"
+    rc=0
+    out="$(cd "$ROOT/closed" && chmod 000 . && bash "$SCRIPT" a 2>&1)" || rc=$?
+    chmod 700 "$ROOT/closed"
+    [[ $rc -eq 0 && -e "$QD/001-a.json" && ! -e "$WT/a" ]] &&
+      ok "із закритої теки прибрано й worktree" || bad "закрита тека з worktree: rc=$rc $out"
+    teardown
+
+    setup
+    mkfailed a
+    mkbranch a
+    ln -s /tmp "$REPO/.git/worktrees/evil"
+    mkdir "$ROOT/closed"
+    rc=0
+    out="$(cd "$ROOT/closed" && chmod 000 . && bash "$SCRIPT" a 2>&1)" || rc=$?
+    chmod 700 "$ROOT/closed"
+    [[ $rc -eq 2 && "$out" == *".git/worktrees/ містить симлінк"* ]] &&
+      ok "із закритої теки симлінк у .git/worktrees названо" || bad "симлінк у worktrees: rc=$rc $out"
+    teardown
+  fi
+
   # Справді небезпечна .git: відмова називає причину, а не лише «не git-репозиторій».
   setup
   mkfailed a
@@ -1086,6 +1113,7 @@ elif [[ -z "${A8_REQUEUE_UNDER_TEST:-}${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   mutate "причину відмови сховано" 's/hgit rev-parse --git-dir >\/dev\/null \|\| die/hgit rev-parse --git-dir >\/dev\/null 2>&1 || die/'
   if [[ "$(id -u)" != 0 ]]; then
     mutate "find із поточної теки (hart-inbox #96)" 's/cd \/ && find/find/' lib
+    mutate "find по worktrees із поточної теки" 's/\(cd \/ && (find "\$g\/worktrees"[^)]*)\)/$1/' lib
   else
     say "· мутація «find із поточної теки» — лише без root"
   fi

@@ -2680,7 +2680,7 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   mutate "hgit не бачить shallow" 's/for f in objects\/info\/alternates info\/grafts shallow;/for f in objects\/info\/alternates info\/grafts;/' lib
   mutate "hgit не бачить симлінк worktrees" 's/  elif \[\[ -L "\$g\/worktrees" \]\]; then\n[^\n]*\n//' lib
   # #292: симлінк-запис УСЕРЕДИНІ .git/worktrees/ (пастка для worktree prune).
-  mutate "hgit не бачить симлінк-запис у worktrees" 's/elif \[\[ -d "\$g\/worktrees" \]\] && find "\$g\/worktrees" -maxdepth 1 -type l -print -quit 2>\/dev\/null \| grep -q \.; then/elif false; then/' lib
+  mutate "hgit не бачить симлінк-запис у worktrees" 's/elif \[\[ -d "\$g\/worktrees" \]\] && \(cd \/ && find "\$g\/worktrees" -maxdepth 1 -type l -print -quit 2>\/dev\/null\) \| grep -q \.; then/elif false; then/' lib
   mutate "hgit без core.commitGraph=false" 's/  -c core\.commitGraph=false\n//' lib
   # gc.auto=0 / maintenance.auto=false — як і решта ключів, що їх жоден
   # динамічний сценарій не смикає: статичний інваріант 16c у check-ansible-a8.
