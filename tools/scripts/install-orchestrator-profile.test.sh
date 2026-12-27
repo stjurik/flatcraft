@@ -923,6 +923,20 @@ for value in '[]' '"x"' '5' 'true' 'false'; do
   done
 done
 [[ "$fail" -ne 0 ]] || ok "57: env не об'єкт — ясна відмова в кожному режимі, нічого не змінено"
+for content in '' $' \n\t\n'; do
+  for mode in "" --replace --check; do
+    setup
+    printf '%s' "$content" >"$LOCAL"
+    before="$(sha256sum "$LOCAL")"
+    # shellcheck disable=SC2086 # порожній режим — без аргументу
+    out="$(run $mode)"
+    [[ $? == 1 && "$out" == *"відмова: $LOCAL порожній"* && "$out" != *"env у"* && "$(sha256sum "$LOCAL")" == "$before" &&
+      -z "$(ls -A "$T/backups")" && ! -e "$T/hooks" ]] &&
+      ok "57: порожній локальний файл (${#content} зн., ${mode:-злиття}) — ясна відмова" ||
+      bad "57: порожній локальний файл (${#content} зн., ${mode:-злиття}): $out"
+    teardown
+  done
+done
 setup
 echo '{"env":[]}' >"$LOCAL"
 run --host a8 >/dev/null
@@ -943,14 +957,16 @@ out="$(run --check --host a8)"
 teardown
 
 # ─── 58. Налаштування сесії оркестратор сам не править ─────────────────────
-p="$(mktemp)"
-jq '.permissions.deny -= ["Edit(.claude/settings*.json)"]' "$REAL_PROFILE" >"$p"
-setup "$p"
-out="$(run)"
-[[ $? == 1 && "$out" == *"Edit(.claude/settings*.json)"* && ! -f "$LOCAL" ]] &&
-  ok "58: без заборони правити .claude/settings*.json — відмова" || bad "58: профіль без заборони пройшов: $out"
-teardown
-rm -f "$p"
+for rule in 'Edit(.claude/settings*.json)' 'Edit(~/.claude/settings*.json)'; do
+  p="$(mktemp)"
+  jq --arg r "$rule" '.permissions.deny -= [$r]' "$REAL_PROFILE" >"$p"
+  setup "$p"
+  out="$(run)"
+  [[ $? == 1 && "$out" == *"$rule"* && ! -f "$LOCAL" ]] &&
+    ok "58: без заборони $rule — відмова" || bad "58: профіль без $rule пройшов: $out"
+  teardown
+  rm -f "$p"
+done
 
 setup
 run --host a8 >/dev/null
@@ -1024,6 +1040,9 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'env поза профілем: зламаний env валить --check A8' 'if (.env | type) == "object" then .env else {} end | keys' '(.env // {}) | keys'
   mutant 'env false — як відсутній' 'if .env == null then "object" else (.env | type) end' '(.env // {}) | type'
   mutant 'налаштування сесії записувані' "  'Edit(.claude/settings*.json)'" ''
+  mutant 'налаштування користувача записувані' "  'Edit(~/.claude/settings*.json)'" ''
+  mutant 'порожній локальний файл — порада про env' 'if [[ -z "${current_for_merge//[[:space:]]/}" ]]; then' 'if false; then'
+  mutant 'порожній локальний файл: пробіли не рахуються порожніми' '"${current_for_merge//[[:space:]]/}"' '"$current_for_merge"'
   mutant 'A8: накладка не застосована' '  PROFILE="$WORK_DIR/profile.a8.json"' ''
   mutant 'A8: заборони A8 не обов'"'"'язкові' '[[ "$HOST" == a8 ]] && required+=("${REQUIRED_DENY_A8[@]}")' ':'
   mutant 'A8: /proc не обов'"'"'язковий' "REQUIRED_DENY_A8=('Read(//proc/**)' " 'REQUIRED_DENY_A8=('

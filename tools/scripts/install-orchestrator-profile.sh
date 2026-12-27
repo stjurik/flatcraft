@@ -179,7 +179,9 @@ REQUIRED_DENY=(
   'Edit(packages/cad-engine/data/bend-machine-esi.yaml)'
   'Edit(~/.flatcraft/**)'
   # Налаштування сесії змінює лише цей інсталятор (запускає yurii); на A8 — уся .claude/.
+  # Відносне правило не закриває налаштувань користувача в ~/.claude (рецензія #462).
   'Edit(.claude/settings*.json)'
+  'Edit(~/.claude/settings*.json)'
   'Bash(agy *--dangerously-skip-permissions*)'
   # Push у main найчастішою формою: `git push -u origin main` збігається з allow
   # `git push -u origin *`, а захист гілки на GitHub адмінський токен обходить
@@ -441,6 +443,12 @@ current='{}'
 # у локальному файлі інакше лишались би й --check казав би OK. Тому для a8 режим —
 # завжди «замінити», а --check вимагає точної рівності.
 if [[ "$HOST" == a8 ]]; then current_for_merge='{}'; else current_for_merge="$current"; fi
+# Порожній файл jq читає як «нічого» з кодом 0: без цього відмова радила б правити env, якого
+# там немає (рецензія #462).
+if [[ -z "${current_for_merge//[[:space:]]/}" ]]; then
+  echo "відмова: $LOCAL порожній, а має бути JSON-об'єкт; видаліть файл або впишіть {} — нічого не змінено" >&2
+  exit 1
+fi
 # Без цього злиття падало б помилкою типів jq, з якої не видно, що виправляти (рецензії #454).
 env_type="$(jq -r 'if .env == null then "object" else (.env | type) end' <<<"$current_for_merge")"
 if [[ "$env_type" != object ]]; then

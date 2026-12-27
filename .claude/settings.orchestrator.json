@@ -81,6 +81,7 @@
       "Edit(packages/cad-engine/data/bend-machine-esi.yaml)",
       "Edit(~/.flatcraft/**)",
       "Edit(.claude/settings*.json)",
+      "Edit(~/.claude/settings*.json)",
       "Bash(agy *--dangerously-skip-permissions*)",
       "Bash(git push *--force*)",
       "Bash(git push -f *)",
