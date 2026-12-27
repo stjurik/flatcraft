@@ -72,4 +72,4 @@
 2026-12-25	hook-blocks-safe	Хук guard-destructive відхилив команду, де check-leak викликався через змінну оболонки в ланцюжку з публікацією; іншої форми не пробував, крок зупинено	https://github.com/stjurik/hart-inbox/issues/72
 2026-12-26	orch-off-schedule	перерва між кроками 22:48 UTC 25.12 — 08:17 UTC 26.12, близько 9 год 30 хв, причину сесія не знає	https://github.com/stjurik/hart-inbox/issues/72
 2026-12-26	orch-off-schedule	перерва між кроками оркестратора на A8 15:36–23:36 UTC 26.12, близько 8 год; за розбором у #463 крок не міг прочитати другу сторінку коментарів спринту	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8106574040
-2026-12-27	orch-off-schedule	перерва між кроками оркестратора 27.12 02:06—05:06 UTC, 3 год, причина невідома	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8109478205
+2026-12-27	orch-off-schedule	перерва між кроками оркестратора 27.12 02:06—05:06 UTC, 3 год; у вікні 48 год було понад 100 коментарів спринту, та сама вада, що в #463 (роль ще не застосовано)	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8109478205
