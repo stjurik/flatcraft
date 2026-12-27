@@ -731,6 +731,7 @@ run_executor_scenarios() {
   cmds="$(jq -r '[.allow[] | capture("^command\\((?<c>.+)\\)$").c] | "\(.[:-1] | join(", ")) і \(.[-1])"' "$HERE/../agy/executor-permissions.json")"
   grep -q "^КОМАНДИ: дозволено лише $cmds\. " "$LOGS/runner-calls" &&
     grep -q "pnpm exec bash tools/scripts/" "$LOGS/runner-calls" &&
+    grep -q "замість bash X — pnpm exec bash X" "$LOGS/runner-calls" &&
     ok "промпт agy називає команди профілю ($cmds) і як запускати скрипти" ||
     bad "промпт agy без правил команд (профіль: $cmds)"
   grep -qx "agy-path /usr/local/bin/agy" "$LOGS/runner-calls" &&
@@ -2514,6 +2515,7 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   # «убита» і забирає увагу. Замість неї нижче — інваріант, який досі правда.
   mutate "задача не рахується після запуску" 's/\n"\$GUARD" count >\/dev\/null\n\n# ─── 5′\./\n\n# ─── 5′./'
   mutate "промпт agy без правил команд" 's/  lane_rules="\n(.*?\n)*?"\n/  lane_rules=""\n/'
+  mutate "промпт agy: оракул дослівно, без pnpm exec" 's/Оракул нижче записано для супервізора[^"]*//'
   mutate "правила команд agy і в промпті claude" 's/lane_rules=""\nif \[\[ "\$executor" == gemini \]\]; then/lane_rules=""\nif true; then/'
   mutate "контейнер не вбивається при таймауті" 's/if \[\[ "\$rc" == 124 \]\] && ! ensure_container_gone "\$A8_CONTAINER_NAME"; then\n  container_stuck "\$A8_CONTAINER_NAME" "агент" count\nfi/:/'
   mutate "таймаут не переконується, що контейнер зник" 's/if \[\[ "\$rc" == 124 \]\] && ! ensure_container_gone "\$A8_CONTAINER_NAME"; then\n  container_stuck "\$A8_CONTAINER_NAME" "агент" count\nfi/[[ "\$rc" == 124 ]] \&\& "\$DOCKER" kill "\$A8_CONTAINER_NAME" >\/dev\/null 2>\&1/'

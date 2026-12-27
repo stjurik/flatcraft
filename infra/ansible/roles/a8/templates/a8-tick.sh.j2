@@ -755,6 +755,8 @@ if [[ "$executor" == gemini ]]; then
 одразу обриває сесію, і задача падає. Один виклик — одна команда, без &&, ;, | і перенаправлень.
 Скрипт чи тест запускай так: pnpm exec bash tools/scripts/<назва>.test.sh. Файли читай і
 змінюй інструментами read_file і write_file, список файлів дає git ls-files, пошук — git grep.
+Оракул нижче записано для супервізора: сам запускай його лише через pnpm exec, тобто
+замість bash X — pnpm exec bash X. Тести Python: uv run --directory workers/cad pytest.
 "
 fi
 prompt="Працюй за CLAUDE.md §0.
