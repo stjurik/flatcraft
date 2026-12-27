@@ -844,6 +844,45 @@ pipes="$(grep -nE '^[^#]*\|[[:space:]]*grep -[[:alpha:]]*q' "$SCRIPT")"
 [[ -z "$pipes" ]] && ok "в інсталяторі немає «| grep -q» (SIGPIPE + pipefail = хибне «не знайдено»)" ||
   bad "в інсталяторі є «| grep -q» під pipefail: $pipes"
 
+# ─── 51–54. env: основна тека сесії не зсувається після cd (#440) ───────────
+CWD_VAR=CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR
+for change in 'del(.env)' ".env.$CWD_VAR = \"0\"" ".env.$CWD_VAR = 1" '.env.BASH_ENV = "/tmp/x"'; do
+  p="$(mktemp)"
+  jq "$change" "$REAL_PROFILE" >"$p"
+  setup "$p"
+  out="$(run)"
+  [[ $? == 1 && "$out" == *"env профілю"* && ! -f "$LOCAL" ]] && ok "51: env профілю не той ($change) — відмова" ||
+    bad "51: профіль з іншим env пройшов ($change): $out"
+  teardown
+  rm -f "$p"
+done
+for mode in "" --replace; do
+  setup
+  echo "{\"env\":{\"MY_OWN\":\"так\",\"$CWD_VAR\":\"0\"}}" >"$LOCAL"
+  # shellcheck disable=SC2086 # порожній режим — без аргументу
+  run $mode >/dev/null
+  jq -e --arg k "$CWD_VAR" '.env == {"MY_OWN": "так", ($k): "1"}' "$LOCAL" >/dev/null &&
+    ok "52: ${mode:-злиття} ставить змінну й не чіпає інших ключів env" ||
+    bad "52: ${mode:-злиття} — env неправильний: $(jq -c .env "$LOCAL")"
+  teardown
+done
+for change in "del(.env.$CWD_VAR)" 'del(.env)' ".env.$CWD_VAR = \"0\""; do
+  setup
+  run >/dev/null
+  jq "$change" "$LOCAL" >"$LOCAL.x" && mv "$LOCAL.x" "$LOCAL"
+  out="$(run --check)"
+  [[ $? == 1 && "$out" == *"НЕ ВСТАНОВЛЕНО"* ]] && ok "53: --check бачить зіпсований env ($change)" ||
+    bad "53: --check не помітив env ($change): $out"
+  teardown
+done
+setup
+run --host a8 >/dev/null
+root_settings
+jq -e --arg k "$CWD_VAR" '.env == {($k): "1"}' "$LOCAL" >/dev/null &&
+  jq -e --arg k "$CWD_VAR" '.env == {($k): "1"}' "$T/settings.a8.json" >/dev/null &&
+  ok "54: профіль A8 і root-файл мають ту саму змінну" || bad "54: у профілі A8 немає змінної"
+teardown
+
 # ─── 28. Мутації: кожна гарантія інсталятора тримається хоч одним тестом ────
 # Зелений набір доводить лише, що код робить те, що перевіряє автор тестів
 # (CLAUDE.md §0 п.1). Тому інсталятор ламається по одному місцю, і весь набір
@@ -891,6 +930,11 @@ mutant() { # mutant <назва> <було> <стало> — «було» мус
   mutant 'стара версія Claude Code — мовчки' $'    old_claude\n    exit 0' '    exit 0'
   mutant 'push у main — не обов'"'"'язкова заборона' "  'Bash(git push * main)'" ''
   mutant 'запис в infra/ — не обов'"'"'язкова заборона' "  'Edit(infra/**)' # ADR-044 п.5, F1" ''
+  mutant 'env з профілю не переноситься' '  | .env = (($l.env // {}) + $p.env)' ''
+  mutant 'env: локальне значення перемагає' '(($l.env // {}) + $p.env)' '($p.env + ($l.env // {}))'
+  mutant 'env: власні змінні yurii зникають' '(($l.env // {}) + $p.env)' '$p.env'
+  mutant 'env профілю будь-який' "jq -e --argjson e \"\$PROFILE_ENV\" '.env == \$e'" "jq -e --argjson e \"\$PROFILE_ENV\" 'true'"
+  mutant 'env профілю може мати зайве' "'.env == \$e'" "'(.env // {}) | contains(\$e)'"
   mutant 'A8: накладка не застосована' '  PROFILE="$WORK_DIR/profile.a8.json"' ''
   mutant 'A8: заборони A8 не обов'"'"'язкові' '[[ "$HOST" == a8 ]] && required+=("${REQUIRED_DENY_A8[@]}")' ':'
   mutant 'A8: /proc не обов'"'"'язковий' "REQUIRED_DENY_A8=('Read(//proc/**)' " 'REQUIRED_DENY_A8=('

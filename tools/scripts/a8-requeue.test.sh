@@ -70,6 +70,7 @@ ENV
 
   export A8_CONFIG="$ETC/a8.env" A8_JOURNAL="$BIN/a8-journal" A8_GUARD="$BIN/a8-guard"
   export A8_GIT_LIB="$HERE/a8-git-lib.sh"
+  export A8_REQUEUE_RETRY_S=0
 }
 teardown() {
   # Утримувач lock'а, якщо лишився: у його рядку запуску є $ROOT.
@@ -85,10 +86,23 @@ mkbranch() { # mkbranch <id> — гілка ai/<id> і worktree від origin/ma
   git -C "$REPO" worktree add -q -b "ai/$1" "$WT/$1" origin/main
 }
 commit_in() { gitc -C "$WT/$1" commit -q --allow-empty -m work; }
+RUN_N=0
 mkrun() { # mkrun <id> <result> — запис запуску в runs.log, як пише a8-journal append
-  jq -nc --arg t "$1" --arg r "$2" '{ts:"2026-10-12T10:00:00Z", event:"run", task:$t, source:"human", result:$r, duration_s:1, model:"sonnet", note:""}' \
+  # Час у кожного запису свій, як у житті: однаковий перший рядок — ознака копії журналу.
+  RUN_N=$((RUN_N + 1))
+  jq -nc --arg t "$1" --arg r "$2" --arg n "$RUN_N" '{ts:("2026-10-12T10:00:00Z#" + $n), event:"run", task:$t, source:"human", result:$r, duration_s:1, model:"sonnet", note:""}' \
     >>"$LOGS/runs.log"
 }
+rotate() { # rotate <номер> [plain] — runs.log стає архівом .<номер>.gz (чи .<номер>), живий порожній
+  cp "$LOGS/runs.log" "$LOGS/runs.log.$1"
+  : >"$LOGS/runs.log"
+  [[ "${2:-}" == plain ]] || gzip -- "$LOGS/runs.log.$1"
+}
+keep_state() { # keep_state <рядок last-results>... — записати й запам'ятати для порівняння
+  printf '%s\n' "$@" >"$LOGS/last-results"
+  cp "$LOGS/last-results" "$ROOT/lr.orig"
+}
+state_kept() { cmp -s "$LOGS/last-results" "$ROOT/lr.orig" && ! compgen -G "$LOGS/last-results.bak-*" >/dev/null; }
 noop_journal() { # журнал-заглушка, що нічого не пише (runs.log лишається таким, яким його підготував тест)
   printf '#!/bin/sh\nexit 0\n' >"$BIN/noop-journal"
   chmod +x "$BIN/noop-journal"
@@ -572,7 +586,7 @@ STUB
   printf '%s\n' failed failed failed >"$LOGS/last-results"
   cp "$LOGS/last-results" "$ROOT/lr.orig"
   A8_JOURNAL="$BIN/noop-journal" run_rq --reset-pause a
-  cmp -s "$LOGS/last-results" "$ROOT/lr.orig" && [[ "$OUT" == *"runs.log — не знаю"* && -z "$(ls "$LOGS" | grep 'bak-')" ]] &&
+  cmp -s "$LOGS/last-results" "$ROOT/lr.orig" && [[ "$OUT" == *"немає $LOGS/runs.log — не знаю"* && -z "$(ls "$LOGS" | grep 'bak-')" ]] &&
     ok "немає runs.log → last-results не чіпається, причину названо" || bad "reset (з): $OUT"
   teardown
 
@@ -598,6 +612,191 @@ STUB
   run_rq --reset-pause a b
   [[ "$(tr '\n' ' ' <"$LOGS/last-results")" == "failed ok " && "$OUT" == *"прибрано 1 з 2"* ]] &&
     ok "лік 2, а в кінці last-results один failed → прибрано 1, ok зупиняє" || bad "reset (к): $(cat "$LOGS/last-results") / $OUT"
+  teardown
+
+  # 8b. Архіви runs.log (#453): logrotate ріже runs.log щодня, last-results — ніколи.
+  # (а) усі три падіння вчорашні: живий журнал порожній.
+  setup
+  mkfailed a
+  for _ in 1 2 3; do mkrun a failed; done
+  rotate 1
+  : >"$LOGS/runs.log.07" # не архів logrotate: номер із нулем і незавершений файл не рахуються
+  : >"$LOGS/runs.log.2.gz.tmp"
+  keep_state ok failed failed failed
+  [[ "$(guard_rc)" == 12 ]] || bad "передумова 8b(а): пауза мала б стояти"
+  run_rq --dry-run --reset-pause a
+  state_kept && [[ "$OUT" == *"прибрав би 3 з 3"* ]] &&
+    ok "архів, --dry-run: число те саме, змін немає" || bad "архів dry-run: $OUT"
+  run_rq --reset-pause a
+  [[ $RC -eq 0 && "$(cat "$LOGS/last-results")" == ok && "$OUT" == *"прибрано 3 з 3"* && "$OUT" != *"розриві"* && "$(guard_rc)" == 0 ]] &&
+    ok "три падіння в runs.log.1.gz → знято 3, паузи немає" || bad "архів (а): $(cat "$LOGS/last-results") / $OUT"
+  teardown
+
+  # (б) одне падіння сьогодні, два вчора; архів ще не стиснутий.
+  setup
+  mkfailed a
+  mkrun a failed
+  mkrun a failed
+  rotate 1 plain
+  mkrun a failed
+  keep_state failed failed failed
+  run_rq --reset-pause a
+  [[ ! -s "$LOGS/last-results" && "$OUT" == *"прибрано 3 з 3"* ]] &&
+    ok "одне в runs.log і два в runs.log.1 → знято 3" || bad "архів (б): $OUT"
+  teardown
+
+  # (в) останнє падіння чуже: до архіву лік не доходить, хоч там свої.
+  setup
+  mkfailed a
+  mkrun a failed
+  mkrun a failed
+  rotate 1
+  mkrun z failed
+  keep_state failed failed failed
+  run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"не приписує"* && "$(guard_rc)" == 12 ]] &&
+    ok "останнє падіння чуже → знято 0, пауза лишається" || bad "архів (в): $OUT"
+  teardown
+
+  # (г) ok в архіві зупиняє лік; старіший архів не читається, навіть пошкоджений.
+  setup
+  mkfailed a
+  mkrun a failed
+  mkrun o ok
+  mkrun a failed
+  rotate 1
+  echo 'не gzip' >"$LOGS/runs.log.2.gz"
+  mkrun a failed
+  keep_state failed ok failed failed
+  run_rq --reset-pause a
+  [[ "$(tr '\n' ' ' <"$LOGS/last-results")" == "failed ok " && "$OUT" == *"приписує поверненим 2 "* ]] &&
+    ok "ok в архіві зупиняє лік; пошкоджений старіший архів не заважає" || bad "архів (г): $OUT"
+  teardown
+
+  # (ґ) порядок за номером: .9, потім .10 — своє падіння, а перед ним чуже. За абеткою
+  # .10 був би перед .9 (лік 1), а найбільшим номером — 9 (теж 1).
+  setup
+  mkfailed a
+  mkrun z failed
+  mkrun a failed
+  rotate 10
+  mkrun a failed
+  rotate 9
+  for i in 1 2 3 4 5 6 7 8; do printf '' | gzip >"$LOGS/runs.log.$i.gz"; done
+  keep_state failed failed failed
+  run_rq --reset-pause a
+  [[ "$(tr '\n' ' ' <"$LOGS/last-results")" == "failed " && "$OUT" == *"приписує поверненим 2 "* ]] &&
+    ok "архіви йдуть за номером: .9, потім .10" || bad "архів (ґ): $OUT"
+  teardown
+
+  # (д) архів обрізано: zcat віддає частину рядків і падає — не знімається нічого.
+  setup
+  mkfailed a
+  for _ in $(seq 1 400); do mkrun a failed; done
+  rotate 1
+  size="$(stat -c %s "$LOGS/runs.log.1.gz")"
+  truncate -s $((size - 20)) "$LOGS/runs.log.1.gz"
+  mkrun a failed
+  keep_state failed failed failed
+  run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"не прочитано"*"runs.log.1.gz"* ]] &&
+    ok "архів обрізано → last-results не чіпається, причину названо" || bad "архів (д): $OUT"
+  teardown
+
+  # (е) нерозбірний рядок в архіві до зупинки ліку.
+  setup
+  mkfailed a
+  mkrun a failed
+  echo '{не json' >>"$LOGS/runs.log"
+  rotate 1
+  mkrun a failed
+  keep_state failed failed failed
+  run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"runs.log.1.gz є рядок, який не розібрано"* ]] &&
+    ok "нерозбірний рядок в архіві → last-results не чіпається" || bad "архів (е): $OUT"
+  teardown
+
+  # (є) розрив у номерах: .1.gz і .3.gz без .2.gz.
+  setup
+  mkfailed a
+  mkrun a failed
+  rotate 3
+  mkrun a failed
+  rotate 1
+  mkrun a failed
+  keep_state failed failed failed
+  run_rq --reset-pause a
+  [[ "$(tr '\n' ' ' <"$LOGS/last-results")" == "failed " && "$OUT" == *"прибрано 2 з 2"* && "$OUT" == *"runs.log.2,"*"на розриві"* ]] &&
+    ok "немає .2.gz → знято лише пораховане до розриву, про розрив сказано" || bad "архів (є): $OUT"
+  teardown
+
+  # (ж) ротація посередині: копія вже є, runs.log ще не обрізано — рядок не рахується двічі.
+  setup
+  mkfailed a
+  mkrun a failed
+  cp "$LOGS/runs.log" "$LOGS/runs.log.1"
+  keep_state failed failed failed
+  run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"повторює"* && "$OUT" == *"повтор цієї команди паузи не зніме"* ]] &&
+    ok "runs.log.1 повторює runs.log → last-results не чіпається, про повтор сказано" || bad "архів (ж): $OUT"
+  teardown
+
+  # (ж-1) учора ротація збилась між копією і обрізанням: сьогодні та сама пара — .1 і .2.
+  setup
+  mkfailed a
+  mkrun z failed
+  rotate 3
+  mkrun a failed
+  rotate 1
+  cp "$LOGS/runs.log.1.gz" "$LOGS/runs.log.2.gz"
+  keep_state failed failed
+  run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"runs.log.2.gz повторює"* ]] &&
+    ok ".2.gz повторює .1.gz → чуже падіння не знімається" || bad "архів (ж-1): $OUT"
+  teardown
+
+  # (з) той самий номер двічі: gzip ще не дописав .1.gz.
+  setup
+  mkfailed a
+  mkrun a failed
+  rotate 2 plain
+  gzip -k "$LOGS/runs.log.2"
+  mkrun a failed
+  rotate 1
+  keep_state failed failed failed
+  run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"ротація не завершена"* ]] &&
+    ok "є і .2, і .2.gz → last-results не чіпається" || bad "архів (з): $OUT"
+  teardown
+
+  # (и) logrotate пересунув архіви, поки йшов лік (zcat-обгортка додає новий архів): другий
+  # лік уже бачить усталений стан.
+  setup
+  mkfailed a
+  mkrun a failed
+  rotate 1
+  keep_state failed failed failed
+  mkdir -p "$ROOT/shim"
+  printf '#!/bin/sh\n: >"%s/runs.log.2"\nexec %s "$@"\n' "$LOGS" "$(command -v zcat)" >"$ROOT/shim/zcat"
+  chmod +x "$ROOT/shim/zcat"
+  PATH="$ROOT/shim:$PATH" run_rq --reset-pause a
+  [[ $RC -eq 0 && "$(tr '\n' ' ' <"$LOGS/last-results")" == "failed failed " && "$OUT" == *"прибрано 1 з 1"* ]] &&
+    ok "архіви змінилися під час ліку раз → лік повторено, знято 1" || bad "архів (и): $OUT"
+  teardown
+
+  # (и-1) вміст міняється щоразу, а імена ті самі, як за повних 14 архівів.
+  setup
+  mkfailed a
+  mkrun a failed
+  rotate 1
+  keep_state failed failed failed
+  mkdir -p "$ROOT/shim"
+  printf '#!/bin/sh\n%s "$@"; rc=$?\ncp "%s" "%s/new" && mv -f "%s/new" "%s"\nexit $rc\n' "$(command -v zcat)" \
+    "$LOGS/runs.log.1.gz" "$ROOT" "$ROOT" "$LOGS/runs.log.1.gz" >"$ROOT/shim/zcat"
+  chmod +x "$ROOT/shim/zcat"
+  PATH="$ROOT/shim:$PATH" run_rq --reset-pause a
+  state_kept && [[ "$OUT" == *"змінилися під час ліку"* && "$OUT" == *"повтор цієї команди паузи не зніме"* ]] &&
+    ok "архів підмінено під тим самим ім'ям → last-results не чіпається" || bad "архів (и-1): $OUT"
   teardown
 
   # 9. fetch не вдався → 2, нічого не змінено.
@@ -829,12 +1028,26 @@ elif [[ -z "${A8_REQUEUE_UNDER_TEST:-}" ]]; then
   mutate "перевірку брудного worktree прибрано" 's/    if \[\[ "\$wttree" != "\$\(hgit rev-parse --verify --quiet "\$WT_HEAD\^\{commit\}\^\{tree\}"\)" \]\]; then/    if false; then/'
   mutate "неіндексоване поза правилами origin/main не зупиняє requeue" 's/    if \[\[ -n "\$extra" \]\]; then/    if false; then/'
   mutate "reset прибирає всі кінцеві failed" 's/ && r < k\)/)/'
-  mutate "reset: старий алгоритм (K = скільки повернуто)" 's/  ATTR="\$\(jq -r \.c <<<"\$res"\)"/  ATTR=\$#/'
+  mutate "reset: старий алгоритм (K = скільки повернуто)" 's/  ATTR="\$total"/  ATTR=\$#/'
   mutate "reset: лік не зупиняє ok чи чужа задача" 's/            else \.done = true\n            end/            else .\n            end/'
   mutate "reset: не-run події зупиняють лік" 's/elif \(\$o\.event \/\/ ""\) != "run" then \./elif false then ./'
   mutate "reset: нерозбірний рядок ігнорується" 's/\.done = true \| \.bad = true/./'
   mutate "reset: немає runs.log не перевіряється" 's/  if \[\[ ! -r "\$runs" \]\]; then/  if false; then/'
   mutate "reset: runs.log нуль падінь теж знімає" 's/    elif \(\(ATTR == 0\)\); then/    elif false; then/'
+  mutate "архіви не читаються" 's/n <= max; n\+\+/n <= 0; n++/'
+  mutate "архів: лік не зупиняється між файлами" 's/    if \[\[ "\$SRC_DONE" == true \]\]; then break; fi/    :/'
+  mutate "архів: лік перезаписується, а не додається" 's/total=\$\(\(total \+ SRC_C\)\)/total=\$SRC_C/'
+  mutate "архів: найбільший номер за абеткою" 's/\(\(num > max\)\)/[[ "\$num" > "\$max" ]]/'
+  mutate "архів: частковий zcat приймається" 's/"\$\{reader\[@\]\}" -- "\$src" 2>\/dev\/null \| jq/{ "\${reader[@]}" -- "\$src" 2>\/dev\/null || true; } | jq/'
+  mutate "архів: розрив мовчить" 's/    if \[\[ -n "\$ATTR_NOTE" \]\]; then/    if false; then/'
+  mutate "архів: розрив перестрибується" 's/(лік зупинено на розриві"\n)      break/$1      continue/'
+  mutate "архів: копія runs.log рахується двічі" 's/"\$SRC_FIRST" == "\$prev_first"/"" == "\$prev_first"/'
+  mutate "архів: повтор шукається лише в .1" 's/    if \[\[ -n "\$SRC_FIRST" \]\]; then prev_first="\$SRC_FIRST"; fi/    prev_first=""/'
+  mutate "архів: відбиток лише за іменами" 's/%n %i %s/%n/'
+  mutate "архів: лік не повторюється" 's/ATTR_RETRY=1/ATTR_RETRY=0/g'
+  mutate "архів: номер із нулем рахується" 's/\^\[1-9\]\[0-9\]\{0,3\}\$ \]\] && \(\(num/^[0-9]+\$ ]] && ((num/'
+  mutate "архів: .1 разом з .1.gz приймається" 's/if \[\[ -e "\$f" && -e "\$f\.gz" \]\]; then/if false; then/'
+  mutate "архів: зміна під час ліку не помічається" 's/  if \[\[ "\$\(archives_state "\$runs"\)" != "\$before" \]\]; then/  if false; then/'
   mutate "reset не зупиняється на ok" 's/          break\n/          i--; continue\n/'
   mutate "без flock" 's/if ! flock -n 9; then/if false; then/'
   mutate "fetch не виконується" 's/if ! HGIT_TIMEOUT=120 hgit fetch --quiet --upload-pack=git-upload-pack origin main; then/if false; then/'

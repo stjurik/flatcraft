@@ -455,6 +455,26 @@ run issue hart-inbox 37
 ((rc == 0)) && [[ "$(calls)" == 3 ]] && ok "Link з курсором %3D у запиті → друга сторінка прочитана" ||
   bad "курсор у запиті: rc=$rc calls=$(calls) $(cat "$ROOT/err")"
 
+# GitHub називає наступну сторінку через номер репозиторію: читаємо її своїм шляхом. Саме на
+# цьому крок A8 падав 26.12.2026, щойно коментарів спринту за вікно стало понад 100.
+BYID=$API/repositories/123456
+fix GET "$E?per_page=100" 200 "<$BYID/issues/37/comments?per_page=100&page=2>; rel=\"next\", <$BYID/issues/37/comments?per_page=100&page=2>; rel=\"last\"" "$(gen 0 100)"
+fix GET "$E?per_page=100&page=2" 200 "" "$(gen 100 3)"
+run issue hart-inbox 37
+((rc == 0)) && [[ "$(calls)" == 3 ]] && ! grep -q '/repositories/' "$ROOT/log/calls.jsonl" && q '
+import json,sys
+assert json.loads(open(sys.argv[1]).readlines()[-1])["url"].endswith("/repos/stjurik/hart-inbox/issues/37/comments?per_page=100&page=2")
+' && ok "Link /repositories/<id>/… → друга сторінка прочитана своїм шляхом" ||
+  bad "Link /repositories/: rc=$rc calls=$(calls) $(cat "$ROOT/err")"
+for bad_link in "$BYID/issues/38/comments?page=2" "$BYID/x/issues/37/comments?page=2" "$BYID/issues/37/comments" \
+  "$API/repositories/abc/issues/37/comments?page=2" "$R/hart-inbox/issues/38/comments?page=2" \
+  "$BYID/issues/37/comments?page=2 x" "$API.evil.example/repositories/1/issues/37/comments?page=2"; do
+  fix GET "$E?per_page=100" 200 "<$bad_link>; rel=\"next\"" "$(gen 0 1)"
+  run issue hart-inbox 37
+  ((rc == 1)) && [[ "$(calls)" == 2 ]] && ok "Link «${bad_link#https://}» → 1, далі не йде" ||
+    bad "Link $bad_link: rc=$rc calls=$(calls)"
+done
+
 # Відповіді не тієї форми — помилка 1 без traceback, а не «успіх» з порожніми полями.
 fix GET "$R/hart-inbox/issues/41" 200 "" '["not","an","object"]'
 fix GET "$R/hart-inbox/issues/41/comments?per_page=100" 200 "" '[]'
@@ -592,6 +612,35 @@ printf '# pr\nтіло\n' >"$ROOT/outbox/like-pr.md" # «pr» у фікстур�
 run inbox-new like-pr.md справа
 ((rc == 0)) && ok "inbox-new: така сама назва в PR — не дубль" || bad "inbox-new like-pr: rc=$rc $(cat "$ROOT/err")"
 refused "inbox-new з файлом поза outbox" inbox-new ../new.md справа
+# process-issue: публічна задача «правило трьох», лише з фіксованим початком назви
+PI=$R/flatcraft/issues
+printf '# Змінити процес (правило трьох): дрейф теки\n\n## Випадки\nрядок\n' >"$ROOT/outbox/pi.md"
+PT='"title":"Змінити процес (правило трьох): дрейф теки"'
+fix GET "$PI?state=open&per_page=100" 200 "" '[{"number":3,'"$PT"',"user":{"login":"stranger"},"html_url":"u3"},{"number":4,'"$PT"',"user":{"login":"hart-orchestrator[bot]"},"pull_request":{},"html_url":"u4"}]'
+fix POST "$PI" 201 "" '{"number":91,"html_url":"https://github.com/stjurik/flatcraft/issues/91"}'
+run process-issue pi.md
+((rc == 0)) && q '
+import json,sys
+cs=[json.loads(l) for l in open(sys.argv[1])]
+assert [c["method"] for c in cs]==["GET","POST"], cs
+assert cs[1]["url"].endswith("/repos/stjurik/flatcraft/issues")
+assert json.loads(cs[1]["body"])=={"title":"Змінити процес (правило трьох): дрейф теки","body":"## Випадки\nрядок\n"}
+assert json.load(open(sys.argv[2]))["number"]==91
+' && no_secret && ok "process-issue: задача у flatcraft; чужа з такою назвою і PR — не наші" || bad "process-issue: rc=$rc $(cat "$ROOT/err")"
+fix GET "$PI?state=open&per_page=100" 200 "" '[{"number":5,'"$PT"',"user":{"login":"hart-orchestrator[bot]"},"html_url":"u5"}]'
+run process-issue pi.md
+((rc == 0)) && [[ "$(calls)" == 1 ]] && q '
+import json,sys
+assert json.load(open(sys.argv[2]))=={"number":5,"html_url":"u5","created":False}
+' && ok "process-issue: своя відкрита задача — той самий номер, без POST" || bad "process-issue повтор: rc=$rc calls=$(calls)"
+printf '# Реклама\nтіло\n' >"$ROOT/outbox/pi2.md"
+refused "process-issue з іншою назвою" process-issue pi2.md
+printf '# Змінити процес (правило трьох): x\n' >"$ROOT/outbox/pi3.md"
+refused "process-issue без тіла" process-issue pi3.md
+printf '# Змінити процес (правило трьох): x\nсервер 203.0.113.77\n' >"$ROOT/outbox/pi4.md"
+refused "process-issue з адресою" process-issue pi4.md
+printf '# Змінити процес (правило трьох): x\nнапрям\u202eтексту\n' >"$ROOT/outbox/pi5.md"
+refused "process-issue з невидимим знаком у тілі" process-issue pi5.md
 new_bad() { # new_bad <назва> <вміст через printf>
   # shellcheck disable=SC2059 # формат — і є вміст
   printf "$2" >"$ROOT/outbox/nb.md"
@@ -838,10 +887,14 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "знаки токена не перевіряються" 's/not re\.fullmatch\(r"\[A-Za-z0-9_\.-\]\{20,4096\}", t\)/not 20 <= len(t) <= 4096/'
   mutate "стара межа токена: без крапки й дефіса" 's/_\.-\]\{20,4096\}/_]{20,4096}/'
   mutate "мітка в DELETE не кодується" "s/urllib.parse.quote\(name, safe=''\)/name/"
-  mutate "пагінація — лише перша сторінка" 's/        url = next_link\(link\)\n/        url = None\n/'
+  mutate "пагінація — лише перша сторінка" 's/        following = next_link\(link\)\n/        following = None\n/'
   mutate "межу 1000 знято" 's/if len\(items\) > MAX_ITEMS:/if False:/'
-  mutate "Link на будь-який хост" 's/        if url is not None and not safe_next\(url, repo\):/        if False:/'
-  mutate "Link на будь-який репозиторій stjurik" 's/url.startswith\(f"\{API\}\/repos\/\{OWNER\}\/\{repo\}\/"\)/url.startswith(f"{API}\/repos\/{OWNER}\/")/'
+  mutate "Link на будь-що: відмову знято" 's/        if following is not None and url is None:/        if False:/'
+  mutate "Link із шляхом, якого не звірено" 's/    if link_path != base and not re.fullmatch\([^\n]*\n        return None\n//'
+  mutate "Link /repositories/ з будь-яким хвостом" 's/\{re.escape\(tail\)\}/.*/'
+  mutate "Link /repositories/ відкинуто (вада 26.12.2026)" 's/if link_path != base and not re.fullmatch\([^\n]*:\n/if link_path != base:\n/'
+  mutate "шлях беремо з Link, а не свій" 's/return f"\{API\}\{base\}\?\{query\}"/return url/'
+  mutate "запит із Link не звірено" 's/    if not re.fullmatch\(r"\[A-Za-z0-9%[^\n]*\n        return None\n//'
   mutate "без захисту від циклу пагінації" 's/if url in seen or len\(seen\) >= MAX_PAGES:/if False:/'
   mutate "curl без -g" 's/"-sS", "-g", "--proto"/"-sS", "--proto"/'
   mutate "шви ORCH_* і поза /tmp" 's/SEAMS = os.path.realpath\(__file__\).startswith\("\/tmp\/"\)/SEAMS = True/'
@@ -849,10 +902,6 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "керівні символи в message" 's/return "".join\(c if c.isprintable\(\) else " " for c in str\(s\)\[:n\]\)/return str(s)[:n]/'
   mutate "head не об\x27єкт — traceback" 's/    return x if isinstance\(x, dict\) else \{\}/    return x/'
   mutate "лише STOP знято з вшитих" 's/low in \("stop", "спринт"\)/low in ("спринт",)/'
-  mutate "Link з .. прийнято" 's/return not any\(seg in/return True or any(seg in/'
-  mutate "Link з % у шляху прийнято" 's/if "#" in url or "%" in path or /if "#" in url or /'
-  mutate "Link з порожнім # прийнято" 's/if "#" in url or "%" in path/if "%" in path/'
-  mutate "Link з // прийнято" 's/ or "\/\/" in path:/:/'
   mutate "stderr читача outbox не передається" 's/        refuse\("читач outbox не запустився"\)\n    relay_stderr\(r.stderr\)/        refuse("читач outbox не запустився")/'
   mutate "comment пропускає серцебиття" 's/    if looks_like_heartbeat\(text\):\n        refuse\([^\n]*\n//'
   mutate "comment flatcraft без check-leak" 's/    if repo == "flatcraft":\n        leak_check\(text\)\n//'
@@ -906,6 +955,11 @@ elif [[ -z "${ORCH_GH_UNDER_TEST:-}" ]]; then
   mutate "токен на все встановлення" 's/\[os.path.join\(LIBEXEC, "gh-app-token.sh"\), repo\]/[os.path.join(LIBEXEC, "gh-app-token.sh"), "flatcraft"]/'
   mutate "ready без перевірки стану" 's/    if bool\(pr.get\("draft"\)\) == want_draft:\n        return[^\n]*\n//'
   mutate "файл не з outbox-читача" 's/\[os.path.join\(LIBEXEC, "orch-outbox-read.py"\), name\]/["\/bin\/cat", name]/'
+  mutate "process-issue: будь-яка назва" 's/not title.startswith\(PROCESS_TITLE\) or //'
+  mutate "process-issue: без перевірки адрес" 's/(def v_process_issue.*?)    leak_check\(text\)\n/$1/s'
+  mutate "process-issue: невидимі знаки в тілі" 's/if not all\(line.isprintable\(\) for line in body.split\("\\n"\)\)/if False/'
+  mutate "process-issue: чужа задача — своя" 's/ and login\(i.get\("user"\)\) == APP_LOGIN//'
+  mutate "process-issue: PR — задача" 's/"pull_request" not in i and i.get\("title"\)/i.get("title")/'
   mutate "inbox-new: дубль заголовка дозволено" 's/            raise Unmet\(f"відкритий запис[^\n]*\n/            pass\n/'
   mutate "inbox-new: мітка поза списком" 's/(def v_inbox_new.*?)        if name not in allowed:\n            refuse\([^\n]*\n/$1/s'
   mutate "inbox-new: вшиту заборону знято" 's/(def v_inbox_new.*?)        if hard_denied\(name\):\n            refuse\([^\n]*\n/$1/s'
