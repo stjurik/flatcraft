@@ -46,6 +46,8 @@ done <<'EOF'
 роль і демон A8|tools/scripts/orchestrator-step.sh
 дозволи й безпека|tools/scripts/check-forbidden-paths.test.sh
 дозволи й безпека|tools/scripts/check-leak.sh
+дозволи й безпека|tools/scripts/dash-publish.sh
+дозволи й безпека|tools/systemd/hart-pult.service
 дозволи й безпека|tools/scripts/safe-publish.sh
 дозволи й безпека|tools/scripts/claude-review-session.sh
 дозволи й безпека|tools/scripts/probe-profile-rules.sh

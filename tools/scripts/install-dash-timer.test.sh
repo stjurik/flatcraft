@@ -122,7 +122,6 @@ check "служба працює в окремому клоні й лише на
   'grep -qx "WorkingDirectory=%h/hart-pult-src" "$S" && grep -q "^ExecStartPre=.*checkout .*--detach refs/remotes/origin/main$" "$S" && ! grep -v "^#" "$S" | grep -q "%h/hart/"'
 check "служба кличе dash-publish.sh" 'grep -q "^ExecStart=/usr/bin/bash tools/scripts/dash-publish.sh$" "$S"'
 if command -v systemd-analyze >/dev/null; then
-  mkdir -p "$T/verify"; cp "$ROOT/tools/systemd/"* "$T/verify/"
   out="$(systemd-analyze calendar '*:0/15' 2>&1)" || rc=$?
   check "розклад розбирається systemd" '[[ $rc == 0 ]] && grep -qx "OnCalendar=\*:0/15" "$ROOT/tools/systemd/hart-pult.timer"'
 fi
