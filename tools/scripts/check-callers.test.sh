@@ -116,6 +116,9 @@ run_scenarios() {
   new; put .github/workflows/ci.yml 'on:' '  push:' "    paths: [$X]"
   expect "paths в одному рядку → червоний" 1 "$ORPHAN"
 
+  new; put tools/systemd/x.service "# ExecStart=/usr/bin/bash $X"
+  expect "лише коментар у службі systemd → червоний" 1 "$ORPHAN"
+
   # ─── виклик є ───
   new; put .github/workflows/ci.yml 'on:' '  push:' '    paths:' '      - "a/**"' "run: bash $X"
   expect "виклик одразу після paths → зелений" 0
@@ -143,6 +146,8 @@ run_scenarios() {
   expect "turbo кличе команду пакета → зелений" 0
   new; put .github/workflows/ci.yml "run: bash $X"
   expect "workflow → зелений" 0
+  new; put tools/systemd/x.service "ExecStart=/usr/bin/bash $X"
+  expect "служба systemd → зелений" 0
   new; put infra/docker/api.Dockerfile "COPY $X /x.sh"
   expect "Dockerfile → зелений" 0
   new; put .claude/settings.json "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"command\":\"$X\"}]}]}}"
