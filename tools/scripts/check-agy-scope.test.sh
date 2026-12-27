@@ -169,6 +169,9 @@ if [[ -z "${CHECK_AGY_SCOPE_UNDER_TEST:-}" && "$fail" -eq 0 ]]; then
     [[ "$src" == *"$2"* ]] || { echo "✗ мутант «$1»: текст не знайдено — мутація застаріла"; fail=1; return; }
     printf '%s\n' "${src/"$2"/"$3"}" >"$m"
     chmod +x "$m"
+    # Синтаксично биту копію не зараховувати вбитою: падіння мусить дати тест, а не bash
+    # (рецензія #429, контрприклади п. 1).
+    bash -n "$m" 2>/dev/null || { echo "✗ мутант «$1»: копія не проходить bash -n — мутація зламана"; fail=1; return; }
     CHECK_AGY_SCOPE_UNDER_TEST="$m" bash "$HERE/$(basename "$0")" >/dev/null 2>&1 || rc=$?
     if ((rc != 0)); then echo "✓ мутанта вбито: $1"; else echo "✗ мутант ВИЖИВ: $1"; fail=1; fi
   }
