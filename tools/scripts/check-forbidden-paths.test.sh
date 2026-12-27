@@ -117,6 +117,7 @@ assert_exit "review-class.sh (клас PR у кроці, libexec) → 1" 1 "tool
 assert_exit "journal-rules.sh (клас PR у кроці, libexec) → 1" 1 "tools/scripts/journal-rules.sh"
 assert_exit "agy-stats-summary.sh (клас PR у кроці, libexec) → 1" 1 "tools/scripts/agy-stats-summary.sh"
 assert_exit "agy-opus-budget.sh (клас PR у кроці, libexec) → 1" 1 "tools/scripts/agy-opus-budget.sh"
+assert_exit "fail-classes.sh (лічильник у кроці, libexec) → 1" 1 "tools/scripts/fail-classes.sh"
 assert_exit "orch- не на початку назви (tools/scripts/x-orch-y.sh) → 0" 0 "tools/scripts/x-orch-y.sh"
 
 if [[ "$fail" -eq 1 ]]; then

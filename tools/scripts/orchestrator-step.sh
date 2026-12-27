@@ -1,7 +1,7 @@
 #!/bin/bash -p
 # orchestrator-step.sh — ОДИН крок оркестратора на A8 (S3c; ADR-044 п.4): перевірити, чи
 # можна крокувати, зібрати дані, запустити свіжу сесію agy, виконати її план, записати
-# серцебиття, померти. Кличе його orchestrator-step.timer (вимкнений змінною ролі) від
+# серцебиття, померти. Кличе його orchestrator-step.timer (стан — змінна ролі) від
 # користувача orchestrator.
 #
 #   orchestrator-step.sh             — крок
@@ -38,11 +38,13 @@ HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
 LIBEXEC=/usr/local/libexec/a8-orch
 LOGIC=/usr/local/lib/a8/a8-tick-logic.sh
 CONF=/etc/a8/orchestrator-step.conf
+LEAK_FILE=/etc/a8/orch-leak/origin-host
 if [[ "$(readlink -f -- "${BASH_SOURCE[0]}")" == /tmp/* ]]; then
   HOME="${ORCH_HOME:-$HOME}"
   LIBEXEC="${ORCH_LIBEXEC:-$LIBEXEC}"
   LOGIC="${ORCH_LOGIC:-$LOGIC}"
   CONF="${ORCH_CONF:-$CONF}"
+  LEAK_FILE="${ORCH_LEAK_FILE:-$LEAK_FILE}"
 fi
 CLONE="$HOME/hart"
 INPUT="$HOME/input"
@@ -55,6 +57,7 @@ MAX_DIFF=600000 # байт; більший PR одна сесія чесно н�
 MAX_ANSWER=49152 # байт рецензії: разом із таблицею мусить пройти межу дверей 64 КіБ
 MAX_ROUNDS=3
 MAX_ACTIONS=15 # на крок, у всіх колах разом
+MAX_FAIL_DAY=6 # випадків лічильника на добу
 MAX_CREATED_DAY=10 # нових записів hart-inbox на добу (CLAUDE.md §0 п.4)
 QUIET_MAX_S=21600 # без змін модель усе одно кличемо раз на 6 год: доводить, що логін живий
 
@@ -289,6 +292,87 @@ index() {
     find "$INPUT" -type f ! -name index.txt -printf '%f %s Б\n' | sort; } >"$INPUT/index.txt"
 }
 
+# Лічильник повторних помилок (правило трьох, CLAUDE.md §0 п.6). Реєстр живе в стані кроку, бо в
+# git його рядки вносить Архітектор. Щокроку: усе з main і наші рядки, яких там ще немає;
+# номер задачі, який ми вже записали, порожній «-» з main не стирає.
+FAILS="$STATE/fail-classes"
+sync_fails() {
+  local src="$CLONE/docs/promts/inputs/fail-classes" f
+  mkdir -p "$FAILS" || return 1
+  for f in classes.tsv cases.tsv; do
+    [[ -f "$src/$f" && ! -L "$src/$f" ]] && touch "$FAILS/$f" || return 1
+  done
+  # FILENAME, а не NR == FNR: з порожнім першим файлом awk сплутав би їх і мовчки все загубив.
+  awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { mine[$1] = $0; issue[$1] = $3; next }
+    { if ($3 == "-" && issue[$1] ~ /^[0-9]+$/) $3 = issue[$1]; print; delete mine[$1] }
+    END { for (c in mine) print mine[c] }' "$FAILS/classes.tsv" "$src/classes.tsv" >"$FAILS/new" &&
+    mv -f -- "$FAILS/new" "$FAILS/classes.tsv" || return 1
+  # Той самий випадок — клас і посилання: опис Архітектор у main міг виправити.
+  awk -F'\t' 'FILENAME == ARGV[1] { main[$2 FS $4] = 1; print; next } !(($2 FS $4) in main)' "$src/cases.tsv" "$FAILS/cases.tsv" >"$FAILS/new" &&
+    mv -f -- "$FAILS/new" "$FAILS/cases.tsv" || return 1
+  { echo "Класи: клас, випадків, задача «Змінити процес», назва"
+    awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { n[$2]++; next } { print $1, n[$1] + 0, $3, $2 }' "$FAILS/cases.tsv" "$FAILS/classes.tsv"
+    echo "Рядки, яких ще немає в main:"
+    for f in classes.tsv cases.tsv; do
+      awk -v f="$f" 'FILENAME == ARGV[1] { main[$0] = 1; next } !($0 in main) { print f ": " $0 }' "$src/$f" "$FAILS/$f"
+    done; } >"$INPUT/fail-classes.txt"
+}
+sync_fails || { fails_broken=1; echo "ПОМИЛКА: реєстр лічильника не прочитано" >"$INPUT/fail-classes.txt"; }
+
+# Опис і назва йдуть у публічну задачу. Перелік дозволеного, а не забороненого: без розмітки, згадок,
+# посилань, невидимих знаків і знаків зміни напряму. «www.» GitHub сам робить посиланням.
+public_line() { # public_line <текст> <межа знаків>
+  (($(LC_ALL=C.UTF-8 wc -m <<<"$1") <= $2 + 1)) &&
+    LC_ALL=C.UTF-8 grep -qP "^[A-Za-z0-9А-Яа-яЁёІіЇїЄєҐґ .,;:()«»—–%+='’/§~≈-]+$" <<<"$1" &&
+    ! grep -qi 'www\.\|://' <<<"$1"
+}
+
+fail_case() { # fail_case <клас> <файл outbox> — рядки файла: опис, посилання, для нового класу ще назва
+  local class="$1" note="fail-case $1 $2" text desc link name known="" repo n rc=0 today
+  today="$(date -u +%F)"
+  [[ -z "${fails_broken:-}" ]] || { refused "$note" "реєстр лічильника не прочитано"; return 1; }
+  # Випадок — твердження моделі, а третій створює публічну задачу. Тому за крок — один на клас,
+  # на добу — MAX_FAIL_DAY, і задача не більш як одна на добу.
+  [[ "$fail_seen" != *" $class "* ]] || { refused "$note" "за крок — один випадок на клас"; return 1; }
+  (($(awk -v d="$today" '$1 == d' "$STATE/fail-log" 2>/dev/null | wc -l) < MAX_FAIL_DAY)) ||
+    { refused "$note" "за добу — до $MAX_FAIL_DAY випадків"; return 1; }
+  text="$(door orch-outbox-read.py "$2" 2>/dev/null)" || { refused "$note" "файла немає"; return 1; }
+  { read -r desc; read -r link; read -r name; } <<<"$text"
+  public_line "$desc" 300 && { [[ -z "$name" ]] || public_line "$name" 100; } ||
+    { refused "$note" "опис — один рядок до 300 знаків (назва — до 100): літери, цифри й прості розділові, без адрес"; return 1; }
+  # Той самий check-leak, що й у дверях: інакше клас застряг би на третьому випадку.
+  printf '%s\n' "$desc" "$name" >"$STATE/fail-text"
+  clean LEAK_ORIGIN_FILE="$LEAK_FILE" timeout --kill-after=10 60 "$LIBEXEC/check-leak.sh" "$STATE/fail-text" </dev/null >/dev/null 2>&1 ||
+    { refused "$note" "опис не пройшов check-leak"; return 1; }
+  [[ "$link" =~ ^https://github\.com/stjurik/(flatcraft|hart-inbox)/(issues|pull)/([1-9][0-9]{0,5})(#issuecomment-[1-9][0-9]{0,14})?$ ]] ||
+    { refused "$note" "другий рядок — посилання на запис, PR чи коментар проєкту"; return 1; }
+  repo="${BASH_REMATCH[1]}" n="${BASH_REMATCH[3]}"
+  if awk -F'\t' -v c="$class" -v l="$link" '$2 == c && $4 == l { f = 1 } END { exit !f }' "$FAILS/cases.tsv"; then
+    refused "$note" "цей випадок уже внесено"
+    return 1
+  fi
+  door orch-gh.sh issue "$repo" "$n" --since "$(date -u +%FT%TZ)" >/dev/null 2>&1 || { refused "$note" "запису за посиланням не знайдено"; return 1; }
+  known="$(awk -F'\t' -v c="$class" '$1 == c { print $3; exit }' "$FAILS/classes.tsv")"
+  if [[ "$known" == - ]] && (($(awk -F'\t' -v c="$class" '$2 == c' "$FAILS/cases.tsv" | wc -l) >= 2)) &&
+    awk -v d="$today" '$1 == d && $2 == "issue" { f = 1 } END { exit !f }' "$STATE/fail-log" 2>/dev/null; then
+    refused "$note" "сьогодні вже створено задачу «Змінити процес»: внесіть завтра"
+    return 1
+  fi
+  fails() { clean FAIL_CLASSES_DIR="$FAILS" SAFE_PUBLISH="$LIBEXEC/orch-fail-publish.sh" timeout --kill-after=10 300 "$LIBEXEC/fail-classes.sh" "$@" </dev/null; }
+  if [[ -z "$known" ]]; then
+    [[ -n "$name" ]] || { refused "$note" "такого класу немає; новий — третім рядком файла назва"; return 1; }
+    fails register "$class" "$name" >"$STATE/door.out" 2>"$STATE/door.err" || { refused "$note" "$(head -n 1 "$STATE/door.err")"; return 1; }
+  fi
+  fails add "$class" "$desc" "$link" >"$STATE/door.out" 2>"$STATE/door.err" || rc=$?
+  fail_seen+="$class "
+  echo "$today $(grep -q '^issue #' "$STATE/door.out" && echo issue || echo case)" >>"$STATE/fail-log"
+  # 3 — рядок збережено, не вийшла лише публікація: повторювати випадок не можна.
+  { echo "$note → код $rc$([[ "$rc" == 3 ]] && echo ', випадок збережено, задачі не опубліковано: скажіть Архітектору')"
+    short 400 <"$STATE/door.out"
+    short 400 <"$STATE/door.err"; } >>"$STATE/last-results.txt"
+  [[ "$rc" == 0 || "$rc" == 3 ]]
+}
+
 # Відбиток даних: без власного серцебиття (його коментар рухає й час запису спринту) і без
 # часу в першому рядку стану черги, інакше кожен крок виглядав би новим.
 fingerprint() {
@@ -311,7 +395,7 @@ seen="" seen_at=0
 # ─── 6. Кола: agy → план → двері ────────────────────────────────────────────
 WRITES=' gh:comment gh:ready gh:draft gh:update-branch gh:label gh:inbox-new gh:inbox-close gh:review-status queue:enqueue queue:requeue '
 READS=' gh:inbox-list gh:pr-list gh:issue gh:pr queue:status '
-actions=0 enqueued=0 created=0 acted=0 door_failed=0
+actions=0 enqueued=0 created=0 acted=0 door_failed=0 fail_seen=" "
 review_n="" review_role=""
 refused() { echo "ВІДХИЛЕНО кроком: $(short 300 <<<"$1") — $2" >>"$STATE/last-results.txt"; }
 
@@ -387,6 +471,10 @@ run_plan() { # run_plan <коло> — 0, якщо план просив чит�
     fi
     if [[ "$line" =~ ^publish\ ([1-9][0-9]{0,5})\ (main|counter|main-claude|counter-claude|security)\ ([A-Za-z0-9][A-Za-z0-9._-]{0,60})$ ]]; then
       publish "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" && acted=1
+      continue
+    fi
+    if [[ "$line" =~ ^fail-case\ ([a-z0-9][a-z0-9-]{1,40})\ ([A-Za-z0-9][A-Za-z0-9._-]{0,60})$ ]]; then
+      fail_case "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" && acted=1
       continue
     fi
     # Рядок — слова через один пробіл. Shell його не бачить: read ділить, масив іде дверям.
