@@ -78,6 +78,7 @@ from flatcraft_cad.templates.perforated_panel import (
     CORNER_HOLE_DIAMETER_MM,
     PerforatedPanelBuildParameters,
 )
+from flatcraft_cad.templates.simple_shelf_bracket import SimpleShelfBracketBuildParameters
 from flatcraft_cad.templates.wall_shelf import WallShelfBuildParameters
 from flatcraft_cad.templates.z_bracket import ZBracketBuildParameters
 from flatcraft_cad.unfold import (
@@ -87,6 +88,7 @@ from flatcraft_cad.unfold import (
     UnfoldedFurnitureLeg,
     UnfoldedLBracket,
     UnfoldedPerforatedPanel,
+    UnfoldedSimpleShelfBracket,
     UnfoldedWallShelf,
     UnfoldedZBracket,
 )
@@ -1606,6 +1608,188 @@ def export_enclosed_shelf_pdf(
         15 * mm,
         15 * mm,
         "DXF: cross-shape LASER_CUT + 3-4 BEND_LINES (UP) · опц. перфорація сторін",
+    )
+
+    _draw_beta_watermark(c, PAGE_WIDTH, PAGE_HEIGHT)
+    c.showPage()
+    c.save()
+    _normalize_pdf_bytes(output_path)
+    return output_path
+
+
+def _simple_shelf_bracket_blank_area_mm2(unfolded: UnfoldedSimpleShelfBracket) -> float:
+    """Площа 8-кутної заготовки (shoelace) — реальна площа металу, на відміну
+    від bbox-прямокутника (інваріант §2.4: маса — з розгортки, не з
+    приблизної 3D-прев'ю моделі)."""
+    pts = unfolded.outline
+    n = len(pts)
+    total = 0.0
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        total += x1 * y2 - x2 * y1
+    return abs(total) / 2.0
+
+
+def _draw_unfold_simple_shelf_bracket(
+    c: pdfcanvas.Canvas,
+    unfolded: UnfoldedSimpleShelfBracket,
+    *,
+    origin_mm: tuple[float, float],
+    canvas_size_mm: tuple[float, float],
+) -> None:
+    """Малює 8-кутну заготовку + 2 bend lines (dashed) + 4 отвори (red)."""
+    ox_mm, oy_mm = origin_mm
+    canvas_w, canvas_h = canvas_size_mm
+    xs = [p[0] for p in unfolded.outline]
+    ys = [p[1] for p in unfolded.outline]
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    bbox_w = max_x - min_x
+    bbox_h = max_y - min_y
+    scale = min(canvas_w / max(bbox_w, 1), canvas_h / max(bbox_h, 1))
+    w_drawn = bbox_w * scale
+    h_drawn = bbox_h * scale
+    x0_mm = ox_mm + (canvas_w - w_drawn) / 2.0
+    y0_mm = oy_mm + (canvas_h - h_drawn) / 2.0
+
+    def _to_pt(x_model: float, y_model: float) -> tuple[float, float]:
+        return (
+            (x0_mm + (x_model - min_x) * scale) * mm,
+            (y0_mm + (y_model - min_y) * scale) * mm,
+        )
+
+    c.setLineWidth(1.0)
+    c.setStrokeColorRGB(0, 0, 0)
+    path = c.beginPath()
+    px, py = _to_pt(*unfolded.outline[0])
+    path.moveTo(px, py)
+    for vx, vy in unfolded.outline[1:]:
+        px, py = _to_pt(vx, vy)
+        path.lineTo(px, py)
+    path.close()
+    c.drawPath(path, stroke=1, fill=0)
+
+    c.saveState()
+    c.setDash(4, 3)
+    c.setStrokeColorRGB(0.2, 0.4, 0.8)
+    c.setLineWidth(0.6)
+    for bend in unfolded.bend_lines:
+        x1, y1 = _to_pt(bend.x1_mm, bend.y1_mm)
+        x2, y2 = _to_pt(bend.x2_mm, bend.y2_mm)
+        c.line(x1, y1, x2, y2)
+    c.restoreState()
+
+    c.saveState()
+    c.setStrokeColorRGB(0.8, 0.2, 0.2)
+    c.setLineWidth(0.4)
+    for hole in unfolded.holes:
+        cx, cy = _to_pt(hole.x_mm, hole.y_mm)
+        r_pt = (hole.diameter_mm / 2.0) * scale * mm
+        c.circle(cx, cy, r_pt, stroke=1, fill=0)
+    c.restoreState()
+
+
+def export_simple_shelf_bracket_pdf(
+    parameters: SimpleShelfBracketBuildParameters,
+    unfolded: UnfoldedSimpleShelfBracket,
+    output_path: Path,
+    *,
+    material_label: str = "cold_rolled_steel",
+    density_kg_m3: float = 7850.0,
+    permalink_url: str | None = None,
+) -> Path:
+    """PDF полицетримача простого (`docs/parts/simple_shelf_bracket.md`).
+
+    Simplified-варіант (як enclosed_shelf/perforated_panel) — БЕЗ isometric
+    view: 8-кутна розгортка + 2 bend lines + 4 отвори, уніфікована таблиця
+    «Розміри», BOM (площа — shoelace заготовки, не bbox). Маса в BOM — за
+    ОДНУ деталь; комплект складається з 2 однакових (друга — дзеркально).
+    """
+    article = (
+        hashlib.sha256(json.dumps(parameters.model_dump(), sort_keys=True).encode("utf-8"))
+        .hexdigest()[:10]
+        .upper()
+    )
+    qr_payload = permalink_url or f"flatcraft://simple_shelf_bracket/{article}"
+
+    c = pdfcanvas.Canvas(str(output_path), pagesize=landscape(A4))
+    c.setTitle(f"Simple shelf bracket {article}")
+    c.setAuthor("flatcraft")
+    c.setCreator("flatcraft-cad-worker")
+    c.setProducer("flatcraft-cad-worker")
+    c.setSubject(f"Simple shelf bracket, leg={parameters.leg_mm:g} мм, комплект 2")
+
+    c.setFont("DejaVuSans-Bold", 14)
+    c.drawString(15 * mm, (210 - 15) * mm, "Полицетримач простий")
+    c.setFont("DejaVuSans", 10)
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    c.drawString(
+        15 * mm,
+        (210 - 20) * mm,
+        f"slug: simple_shelf_bracket · артикул: {article} · дата: {today}",
+    )
+    c.drawString(
+        15 * mm,
+        (210 - 24) * mm,
+        f"Катет {parameters.leg_mm:g} мм · Комплект: 2 однакові деталі "
+        "(друга — перша, перевернута на 180°)",
+    )
+    _draw_finished_dims_line(c, "simple_shelf_bracket", parameters)
+
+    _draw_unfold_simple_shelf_bracket(
+        c,
+        unfolded,
+        origin_mm=(15, 70),
+        canvas_size_mm=(150, 100),
+    )
+
+    bottom_y = _draw_dimensions_table(
+        c,
+        "Розміри",
+        [
+            ("Катет L, мм", f"{parameters.leg_mm:g}"),
+            ("Ширина смуги, мм", f"{parameters.strap_width_mm:g}"),
+            ("Поличка, мм", f"{parameters.flange_width_mm:g}"),
+            ("Товщина, мм", f"{unfolded.thickness_mm:g}"),
+            ("Радіус гибу R, мм", f"{parameters.bend_radius_mm:g}"),
+            ("Кут гибу, °", "90"),
+            ("BA, мм", f"{unfolded.bend_allowance_mm:.2f}"),
+            ("Напрям (гиб 1)", _direction_label(parameters.bends[0].direction)),
+            ("Напрям (гиб 2)", _direction_label(parameters.bends[1].direction)),
+            ("Отвори", f"4 × Ø{parameters.hole_diameter_mm:g}"),
+        ],
+        origin_mm=(175, 170),
+    )
+
+    area_mm2 = _simple_shelf_bracket_blank_area_mm2(unfolded)
+    area_m2 = area_mm2 / 1e6
+    volume_m3 = (area_mm2 * unfolded.thickness_mm) / 1e9
+    mass_kg = volume_m3 * density_kg_m3
+    bom = {
+        "area_mm2": area_mm2,
+        "area_m2": area_m2,
+        "area_paint_m2": area_m2 * 2.0,
+        "volume_m3": volume_m3,
+        "mass_g": mass_kg * 1000.0,
+        "mass_kg": mass_kg,
+    }
+    _draw_bom_block(
+        c,
+        material_label=material_label,
+        thickness_mm=unfolded.thickness_mm,
+        bom=bom,
+        origin_mm=(175, bottom_y - 6),
+        include_volume=False,
+    )
+
+    _draw_qr(c, qr_payload)
+
+    c.setFont("DejaVuSans-Oblique", 8)
+    c.drawString(
+        15 * mm,
+        15 * mm,
+        "DXF: 8-кутна заготовка LASER_CUT + 2 BEND_LINES (DOWN) · 4 отвори Ø",
     )
 
     _draw_beta_watermark(c, PAGE_WIDTH, PAGE_HEIGHT)

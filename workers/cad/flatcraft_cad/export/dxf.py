@@ -35,6 +35,7 @@ from flatcraft_cad.unfold import (
     UnfoldedFurnitureLeg,
     UnfoldedLBracket,
     UnfoldedPerforatedPanel,
+    UnfoldedSimpleShelfBracket,
     UnfoldedWallShelf,
     UnfoldedZBracket,
 )
@@ -419,6 +420,57 @@ def export_enclosed_shelf_dxf(
                 radius=hole.diameter_mm / 2.0,
                 dxfattribs={"layer": "LASER_CUT", "color": _INNER_CUT_COLOR},
             )
+
+    doc.saveas(output_path)
+    _normalize_dxf_bytes(output_path)
+    return output_path
+
+
+def export_simple_shelf_bracket_dxf(
+    unfolded: UnfoldedSimpleShelfBracket,
+    output_path: Path,
+) -> Path:
+    """Полицетримач простий DXF: 8-кутна заготовка + 2 гиби + 4 отвори.
+
+    Один LWPOLYLINE (outer, ByLayer) на LASER_CUT, 2 LINE на BEND_LINES
+    (dashed), 4 CIRCLE (explicit color 5) на LASER_CUT — той самий інваріант
+    ADR-024, що й інші шаблони.
+    """
+    doc = ezdxf_new(dxfversion="R2010", setup=False)
+    _make_deterministic(doc)
+
+    if _DASHED_LINETYPE not in doc.linetypes:
+        doc.linetypes.add(
+            name=_DASHED_LINETYPE,
+            pattern=list(_DASHED_PATTERN),
+            description="Dashed __ __ __ (bend lines)",
+        )
+    for name, color in DXF_LAYERS:
+        if name not in doc.layers:
+            linetype = _DASHED_LINETYPE if name == "BEND_LINES" else "CONTINUOUS"
+            doc.layers.add(name=name, color=color, linetype=linetype)
+
+    msp = doc.modelspace()
+
+    msp.add_lwpolyline(
+        points=list(unfolded.outline),
+        close=True,
+        dxfattribs={"layer": "LASER_CUT"},
+    )
+
+    for bend in unfolded.bend_lines:
+        msp.add_line(
+            start=(bend.x1_mm, bend.y1_mm),
+            end=(bend.x2_mm, bend.y2_mm),
+            dxfattribs={"layer": "BEND_LINES"},
+        )
+
+    for hole in unfolded.holes:
+        msp.add_circle(
+            center=(hole.x_mm, hole.y_mm),
+            radius=hole.diameter_mm / 2.0,
+            dxfattribs={"layer": "LASER_CUT", "color": _INNER_CUT_COLOR},
+        )
 
     doc.saveas(output_path)
     _normalize_dxf_bytes(output_path)
