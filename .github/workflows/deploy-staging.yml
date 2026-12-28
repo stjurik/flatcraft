@@ -46,9 +46,10 @@ jobs:
           python-version: "3.12"
 
       - name: Install Ansible + collections
-        run: |
-          pip install "ansible-core>=2.16,<2.17"
-          ansible-galaxy collection install community.general community.docker ansible.posix
+        # Колекції community.general, community.docker і ansible.posix — з пакета `ansible` 9.x
+        # (PyPI), як у ci.yml (#465), а не через ansible-galaxy: з 26.12.2026 galaxy.ansible.com
+        # віддавав 503 і жодне викладення не проходило далі цього кроку.
+        run: pip install "ansible>=9,<10" "ansible-core>=2.16,<2.17"
 
       - name: Configure SSH key + known_hosts
         # SSH_PRIVATE_KEY — приватний ключ deploy-юзера (НЕ root!), додається у GH
