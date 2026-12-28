@@ -10,7 +10,7 @@ pg_dump -Fc (docker exec, custom format = zlib-compressed binary)
               \--→ local /var/lib/flatcraft/backups/ (3 дні)
 ```
 
-Назва файла: `flatcraft-db-YYYYMMDDTHHMMSSZ.dump.age`. Жодного зайвого `gzip` — pg_dump'ом `-Fc` (custom format) вже стискає внутрішньо.
+Дві бази одного Postgres, кожна у своєму файлі: основна — `flatcraft-db-YYYYMMDDTHHMMSSZ.dump.age`, статистика відвідувань Umami — `flatcraft-umami-YYYYMMDDTHHMMSSZ.dump.age`. Основна йде першою; збій однієї не зупиняє іншу, але код виходу скрипта тоді 1. Жодного зайвого `gzip` — pg_dump'ом `-Fc` (custom format) вже стискає внутрішньо.
 
 ## Чому age, а не GPG
 
@@ -37,6 +37,8 @@ docker compose -f docker-compose.prod.yml exec -T postgres \
     sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' \
     < flatcraft-db-20260518.dump
 ```
+
+Umami відновлюється так само, але з файла `flatcraft-umami-…` і з `-d umami` замість `-d "$POSTGRES_DB"`; на час відновлення сервіс `umami` зупинити.
 
 Раз на місяць — restore-test у staging. (TODO: автоматизувати через cron на іншому сервері.)
 

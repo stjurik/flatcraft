@@ -826,6 +826,8 @@ shred -u /tmp/flatcraft-db-20260520T030000Z.dump
 ssh deploy@<server_ip> 'shred -u /tmp/flatcraft-db-20260520T030000Z.dump'
 ```
 
+Статистика відвідувань (Umami) лежить в окремому файлі `flatcraft-umami-….dump.age`. Кроки ті самі, але в кроці 5 `-d umami` замість `-d "$POSTGRES_DB"`, а перед ним `docker compose … stop umami` і після нього `… start umami`.
+
 ### 5.6. CAD-worker OOM-killed (memory pressure)
 
 Якщо в логах api з'являється `cad-worker connection refused`, а в `docker ps` cad-worker крутиться у restart loop:
