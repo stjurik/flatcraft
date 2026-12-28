@@ -1796,8 +1796,8 @@
       # Як у тіку (a8-tick.sh.j2): gemini/ — копія + `agy-settings` з шаблоном під
       # root (без профілю V26d довів би, що agy відповідає з профілем рецензента,
       # рецензія Flash PR #277, п.2); home/ — свій $HOME задачі (рецензії Argon
-      # №1, Sonnet №1). Worktree у профілі — головний клон: саме його V26d дає
-      # обгортці. Мітка в спільному container-home — щоб V26d довів, що контейнер
+      # №1, Sonnet №1). Worktree у профілі — та сама тека,
+      # яку V26d і V26h дають обгортці, як у тіку. Мітка в спільному container-home — щоб V26d довів, що контейнер
       # agy його не бачить.
       ansible.builtin.shell: |
         set -e
@@ -1807,7 +1807,7 @@
         cp -a {{ a8_agy_config_dir | quote }}/. "$v/gemini/"
         s="$v/gemini/antigravity-cli/settings.json"
         bash /usr/local/lib/a8/a8-tick-logic.sh agy-settings "$s" \
-          /usr/local/lib/a8/agy-executor-permissions.json {{ a8_repo_dir | quote }} >"$s.new"
+          /usr/local/lib/a8/agy-executor-permissions.json "$v/wt" >"$s.new"
         mv -f "$s.new" "$s"
         : >{{ (a8_container_home ~ '/.a8-verify-shared-home') | quote }}
       register: a8_v_agy_copy

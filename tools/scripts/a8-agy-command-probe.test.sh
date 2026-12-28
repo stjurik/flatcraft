@@ -15,6 +15,7 @@ cat >"$TMP/runner" <<'S'
 # STUB: ok — виконує команду; denied — відмова; config — виконує лише з config.json;
 # talk — модель каже, що виконала, але файла немає; hang — зависає.
 echo "$*" >>"$STUB_LOG"
+echo "$A8_CONTAINER_NAME" >>"$STUB_LOG.names"
 wt="$1"
 v="${wt%/wt}"
 run() { (cd "$wt" && bash probe.sh); }
@@ -23,6 +24,7 @@ case "$STUB" in
   ok) run ;;
   denied) deny ;;
   config) if jq -e '.userSettings.globalPermissionGrants.allow == ["command(*)"] and .keep == 1' "$v/gemini/config/config.json" >/dev/null 2>&1; then run; else deny; fi ;;
+  fake) sed 's/^ln -s //; s/ marker$//' "$wt/probe.sh" >"$wt/marker" ;;
   talk) echo "Готово, виконано bash probe.sh" ;;
   hang) sleep 5 ;;
 esac
@@ -33,7 +35,7 @@ export A8_PROBE_RUNNER="$TMP/runner" A8_PROBE_DOCKER="$TMP/docker" A8_CONTAINER_
 export STUB_LOG="$TMP/calls" DOCKER_LOG="$TMP/docker-calls"
 
 case_() { # case_ <заглушка> — свіжа тека, запуск; out і rc
-  rm -rf "$TMP/v" "$STUB_LOG" "$DOCKER_LOG"
+  rm -rf "$TMP/v" "$STUB_LOG" "$STUB_LOG.names" "$DOCKER_LOG"
   mkdir -p "$TMP/v/gemini/config" "$TMP/v/wt" "$TMP/v/home"
   echo '{"keep":1}' >"$TMP/v/gemini/config/config.json"
   rc=0
@@ -53,9 +55,12 @@ case_ config
   ok "спрацювало лише config.json → названо, але код 1; решту config.json збережено" || bad "config: rc=$rc $out"
 case_ talk
 [[ $rc -eq 1 && "$out" != *AGY_COMMAND_OK* && "$out" != *Готово* ]] && ok "слова моделі без файла — не доказ" || bad "talk: rc=$rc $out"
+case_ fake
+[[ $rc -eq 1 && "$out" != *AGY_COMMAND_OK* ]] && ok "файл, записаний без команди, — не доказ" || bad "fake: rc=$rc $out"
 case_ hang 1
-[[ $rc -eq 1 && "$out" == *"rc=124"* ]] && grep -qx "kill probe-c" "$DOCKER_LOG" &&
-  ok "тайм-аут → контейнер убито" || bad "hang: rc=$rc $out"
+[[ $rc -eq 1 && "$out" == *"rc=124"* ]] && grep -qx "kill probe-c-1" "$DOCKER_LOG" &&
+  [[ "$(paste -sd' ' "$STUB_LOG.names")" == "probe-c-1 probe-c-2" ]] &&
+  ok "тайм-аут → контейнер убито, друга спроба — під іншим ім'ям" || bad "hang: rc=$rc $out"
 rc=0
 bash "$SCRIPT" "$TMP/nema" m /c >/dev/null 2>&1 || rc=$?
 [[ $rc -eq 2 ]] && ok "немає теки → код 2" || bad "вжиток: rc=$rc"
@@ -77,8 +82,10 @@ if [[ -z "${A8_PROBE_UNDER_TEST:-}" ]]; then
       ok "мутація «$1» убита"
     fi
   }
-  mutate "вірить коду виходу, а не файлу" 's/  \[\[ "\$\(cat "\$dir\/wt\/marker".*\n/  ((rc == 0))\n/'
+  mutate "вірить коду виходу, а не файлу" 's/  \[\[ "\$\(readlink "\$dir\/wt\/marker".*\n/  ((rc == 0))\n/'
   mutate "контейнер лишається після тайм-ауту" 's/  \(\(rc == 124\)\) && .*\n//'
+  mutate "одне ім'я контейнера на дві спроби" 's/"\$base-\$1"/"\$base"/'
+  mutate "доказ — будь-який файл" 's/readlink/cat/'
   mutate "друге місце видано за успіх" 's/exit 1\n$/exit 0\n/'
   mutate "друкує весь лог" 's/grep -o /grep /'
   mutate "config.json перезаписано" 's/\[\[ -s "\$config" \]\] \|\| //'
