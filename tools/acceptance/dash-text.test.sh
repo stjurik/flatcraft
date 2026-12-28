@@ -251,6 +251,15 @@ else
   bad "решта полів: код $RC, заголовків $(grep -c '^## ' <<<"$OUT")"
 fi
 
+jq --arg e "$(printf '%b' "$EVIL")" '.sections += [.sections[0] | .section = "newone" | .title = "Новий" + $e]' "$B" >"$T/m.json"
+run "$T/m.json"
+hasnt "заголовок невідомого розділу: розмітку знешкоджено" "$OUT" "<b>" "[a](b)" "#9" "@u"
+if [[ "$(grep -c '^## ' <<<"$OUT")" == 6 && "$(grep -cF '## Новий&lt;b&gt;x' <<<"$OUT")" == 1 ]]; then
+  ok "невідомий розділ: заголовок один і екранований"
+else
+  bad "невідомий розділ: заголовки $(grep '^## ' <<<"$OUT")"
+fi
+
 # ─── 5. Довжина ─────────────────────────────────────────────────────────────
 modk inbox '.data.items = [range(1; 14) | {class: 3, kind: "pr", number: ., title: "П\(.)", why: "готовий", url: null}]'
 run "$T/m.json"
