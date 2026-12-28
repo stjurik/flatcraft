@@ -1860,7 +1860,7 @@
           - -s
           - --
           - "{{ a8_logs_dir }}/agy-verify"
-          - "{{ a8_orch_review_counter_model }}"
+          - "{{ a8_gemini_model }}"
           - "{{ a8_container_home }}"
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../tools/scripts/a8-agy-command-probe.sh') }}"
       environment:
@@ -1914,17 +1914,6 @@
   no_log: true
   become: true
   become_user: "{{ a8_agent_user }}"
-
-- name: V26i — the executor can run commands, not only read and write files
-  ansible.builtin.assert:
-    that:
-      - "'AGY_COMMAND_OK' in a8_v_agy_command.stdout_lines"
-    fail_msg: >-
-      agy не виконав `bash probe.sh` з профілем виконавця: {{ a8_v_agy_command.stdout_lines | default([]) | join(' | ') }}.
-      soft-denying … "RunCommand" — профіль не пускає команду, пробну задачу в чергу НЕ повертати;
-      AGY_COMMAND_OK_VIA_CONFIG_JSON — ця версія agy читає дозволи команд з config/config.json, а не з settings.json;
-      відмови в рядку немає — квота, мережа чи модель: повторити `--tags verify` пізніше
-    success_msg: "agy виконав команду з аргументом у контейнері під профілем виконавця"
 
 - name: V26g — Google credentials only in the agy container, the Claude token only in the Claude container
   ansible.builtin.assert:
@@ -2399,3 +2388,16 @@
       повний стан — `sudo /usr/local/lib/a8/a8-manual-state.sh inventory`
     success_msg: "{{ a8_v_manual.stdout | default('') }}"
     quiet: true
+
+# Остання навмисно: вона залежить від моделі, мережі й квоти, і її падіння не мусить
+# ховати решту перевірок машини, зокрема V26g і V20 (рецензія Hydrogen, #470).
+- name: V26i — the executor can run commands, not only read and write files
+  ansible.builtin.assert:
+    that:
+      - "'AGY_COMMAND_OK' in a8_v_agy_command.stdout_lines"
+    fail_msg: >-
+      agy не виконав `bash probe.sh` з профілем виконавця: {{ a8_v_agy_command.stdout_lines | default([]) | join(' | ') }}.
+      soft-denying … "RunCommand" — профіль не пускає команду, пробну задачу в чергу НЕ повертати;
+      AGY_COMMAND_OK_VIA_CONFIG_JSON — ця версія agy читає дозволи команд з config/config.json, а не з settings.json;
+      відмови в рядку немає — квота, мережа чи модель: повторити `--tags verify` пізніше
+    success_msg: "agy виконав команду з аргументом у контейнері під профілем виконавця"

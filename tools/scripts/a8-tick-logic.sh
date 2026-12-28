@@ -340,7 +340,7 @@ a8_agy_settings() {
     | select(. != $r and . != $w and . != "command(*)" and (test("^command\\([A-Za-z0-9._-]+\\)$") | not))' <<<"$want")"
   bad+="$(jq -r '.allow[] | select(. == "command(agy)")' <<<"$want")"
   if [[ -n "$bad" ]]; then
-    echo "відмова: у шаблоні дозвіл ширший за «worktree + команди тестів»:" >&2
+    echo "відмова: у шаблоні дозвіл, якого профіль виконавця не має:" >&2
     sed 's/^/  ✗ /' <<<"$bad" >&2
     return 1
   fi

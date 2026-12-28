@@ -25,6 +25,7 @@ case "$STUB" in
   denied) deny ;;
   config) if jq -e '.userSettings.globalPermissionGrants.allow == ["command(*)"] and .keep == 1' "$v/gemini/config/config.json" >/dev/null 2>&1; then run; else deny; fi ;;
   fake) sed 's/^ln -s //; s/ marker$//' "$wt/probe.sh" >"$wt/marker" ;;
+  rule) echo "command(x) Matches user-configured deny rule" ;;
   talk) echo "Готово, виконано bash probe.sh" ;;
   hang) sleep 5 ;;
 esac
@@ -53,14 +54,18 @@ case_ denied
 case_ config
 [[ $rc -eq 1 && "$out" == *AGY_COMMAND_OK_VIA_CONFIG_JSON* && "$out" == AGY_COMMAND_FAILED* ]] &&
   ok "спрацювало лише config.json → названо, але код 1; решту config.json збережено" || bad "config: rc=$rc $out"
+[[ "$(paste -sd' ' "$STUB_LOG.names")" == "probe-c-1 probe-c-2" ]] &&
+  ok "друга спроба — під іншим ім'ям контейнера" || bad "імена: $(paste -sd' ' "$STUB_LOG.names")"
 case_ talk
 [[ $rc -eq 1 && "$out" != *AGY_COMMAND_OK* && "$out" != *Готово* ]] && ok "слова моделі без файла — не доказ" || bad "talk: rc=$rc $out"
 case_ fake
 [[ $rc -eq 1 && "$out" != *AGY_COMMAND_OK* ]] && ok "файл, записаний без команди, — не доказ" || bad "fake: rc=$rc $out"
+case_ rule
+[[ $rc -eq 1 && "$out" == *"правило deny профілю"* ]] && ok "відмова за правилом deny названа" || bad "rule: rc=$rc $out"
 case_ hang 1
 [[ $rc -eq 1 && "$out" == *"rc=124"* ]] && grep -qx "kill probe-c-1" "$DOCKER_LOG" &&
-  [[ "$(paste -sd' ' "$STUB_LOG.names")" == "probe-c-1 probe-c-2" ]] &&
-  ok "тайм-аут → контейнер убито, друга спроба — під іншим ім'ям" || bad "hang: rc=$rc $out"
+  [[ "$(wc -l <"$STUB_LOG")" -eq 1 ]] &&
+  ok "тайм-аут → контейнер убито, другого виклику моделі немає" || bad "hang: rc=$rc $out"
 rc=0
 bash "$SCRIPT" "$TMP/nema" m /c >/dev/null 2>&1 || rc=$?
 [[ $rc -eq 2 ]] && ok "немає теки → код 2" || bad "вжиток: rc=$rc"
@@ -85,6 +90,7 @@ if [[ -z "${A8_PROBE_UNDER_TEST:-}" ]]; then
   mutate "вірить коду виходу, а не файлу" 's/  \[\[ "\$\(readlink "\$dir\/wt\/marker".*\n/  ((rc == 0))\n/'
   mutate "контейнер лишається після тайм-ауту" 's/  \(\(rc == 124\)\) && .*\n//'
   mutate "одне ім'я контейнера на дві спроби" 's/"\$base-\$1"/"\$base"/'
+  mutate "друга спроба за будь-якого збою" 's/\[\[ -n "\$denied" \]\] \|\| exit 1\n//'
   mutate "доказ — будь-який файл" 's/readlink/cat/'
   mutate "друге місце видано за успіх" 's/exit 1\n$/exit 0\n/'
   mutate "друкує весь лог" 's/grep -o /grep /'

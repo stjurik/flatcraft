@@ -50,7 +50,12 @@ if probe 1; then
   exit 0
 fi
 echo "AGY_COMMAND_FAILED rc=$rc"
-grep -o 'soft-denying tool confirmation "[A-Za-z]*" at step [0-9]*' "$dir/gemini/agy.log" 2>/dev/null | head -3
+denied="$(grep -o 'soft-denying tool confirmation "[A-Za-z]*" at step [0-9]*' "$dir/gemini/agy.log" 2>/dev/null | head -3)"
+grep -q 'Matches user-configured deny rule' "$dir/probe.out" && echo "правило deny профілю"
+# Друге місце має сенс лише після відмови в дозволі: тайм-ауту, квоти чи відмови обгортки
+# воно не змінить, а коштує ще один виклик моделі.
+[[ -n "$denied" ]] || exit 1
+echo "$denied"
 
 config="$dir/gemini/config/config.json"
 mkdir -p "$dir/gemini/config"
