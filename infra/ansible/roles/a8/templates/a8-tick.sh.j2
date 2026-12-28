@@ -779,6 +779,7 @@ $(field prompt "$claimed")"
 # Шаблон профілю — копія під root, агент її не змінить.
 AGY_TEMPLATE="${A8_AGY_EXECUTOR_TEMPLATE:-/usr/local/lib/a8/agy-executor-permissions.json}"
 agy_home=""
+login_chunks="" # секрет: лише у змінній, не експортується, у журнал не йде (крок 6a″)
 if [[ "$executor" == gemini ]]; then
   agy_home="$lane_root/gemini"
   asettings="$agy_home/antigravity-cli/settings.json"
@@ -797,6 +798,14 @@ if [[ "$executor" == gemini ]]; then
     fail_task "agy-profile: ${aerr%%$'\n'*}"
     exit 0
   fi
+fi
+
+# Чим звіряти коміти перед push (крок 6a″) — ДО агента, з теки хоста: копію агент змінить.
+if [[ -n "$agy_home" ]] && ! login_chunks="$(logic login-chunks "$A8_AGY_CONFIG_DIR" 2>/dev/null)"; then
+  rm_tree "$agy_home"
+  "$GUARD" count >/dev/null
+  fail_task "login-guard: у теці agy не знайдено значень входу — звіряти коміти нічим"
+  exit 0
 fi
 
 # A8_CONTAINER_NAME задано й експортовано вище (одразу за id).
@@ -1155,6 +1164,34 @@ if ! aviol="$(printf '%s\n' "$changed" | logic acceptance-violations "$claimed" 
   printf '%s\n' "$aviol" >>"$log"
   fail_task "acceptance-tests: $(tr '\n' ' ' <<<"$aviol")"
   exit 0
+fi
+
+# ─── 6a″. Вхід Google не йде в коміт ───────────────────────────────────────
+# Звіряємо ВСІ нові об'єкти гілки, а не різницю кінців: push віддає й проміжні коміти.
+# Сюди входять вміст файлів, імена в деревах і повідомлення комітів. Уривки, що вже є
+# в базі, — не секрет: їх відкидаємо, інакше збіг давав би будь-який змінений файл із ними.
+# МЕЖА: перетворене значення (кодування, стиснення) і токен, який agy оновив під час
+# задачі, так не зловити; друге живе недовго.
+# Збій будь-якої ланки — fail closed. Збіг у журналі — без значення.
+if [[ -n "$login_chunks" ]]; then
+  known="$(hgit grep -ahoF -f <(printf '%s\n' "$login_chunks") "$base" -- 2>>"$log" | LC_ALL=C sort -u; exit "${PIPESTATUS[0]}")"
+  krc=$?
+  scan="$login_chunks"
+  [[ -z "$known" ]] || scan="$(LC_ALL=C comm -23 <(printf '%s\n' "$login_chunks") <(printf '%s\n' "$known"))"
+  if ((krc > 1)) || [[ -z "$scan" ]]; then
+    fail_task "login-guard: перевірку не виконано — git grep упав (rc=$krc) або звіряти нічим"
+    exit 0
+  fi
+  hgit rev-list --objects "$base..$tip" 2>>"$log" | cut -d' ' -f1 |
+    hgit cat-file --batch 2>>"$log" | LC_ALL=C grep -acF -f <(printf '%s\n' "$scan") >/dev/null
+  prc=("${PIPESTATUS[@]}")
+  if ((prc[0] != 0 || prc[1] != 0 || prc[2] != 0 || prc[3] > 1)); then
+    fail_task "login-guard: перевірку не виконано — git упав (${prc[*]})"
+    exit 0
+  elif ((prc[3] == 0)); then
+    fail_task "login-guard: у комітах гілки є значення входу Google — не пушу. Гілка лишилась локально; вхід agy на A8 треба оновити"
+    exit 0
+  fi
 fi
 
 # ─── 6b. Оракул приймання — доводить МАШИНА ────────────────────────────────

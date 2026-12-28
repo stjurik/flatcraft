@@ -179,6 +179,16 @@ run_scenarios() {
   check "worktree з дужкою → відмова (вийшов би за межі правила)" 1 "" -- \
     bash -c 'bash "$0" agy-settings "$1" "$2" "/w/t1) read_file(/" 2>/dev/null' "$LOGIC" "$TMP/agy-settings.json" "$TMP/tpl-ok.json"
 
+  # Уривки входу Google: довгі випадкові рядки так, шляхи, хеші й розмови — ні.
+  local tok
+  tok="$(printf 'Ab%dcD' 1 2 3 4 5 6 7 8 9 1 2 3)" # 60 знаків
+  mkdir -p "$TMP/agy/conversations" "$TMP/agy/x"
+  printf '{"t":"%s","p":"/home/agent/hart-wt/some/very/long/path/to/a/file","h":"%064d"}\n' "$tok" 7 >"$TMP/agy/x/a.json"
+  printf 'Zz9%.0s' {1..20} >"$TMP/agy/conversations/c.db"
+  check "уривки входу: зсередини токена, без шляхів, хешів і розмов" 0 "$(printf '%s\n' "${tok:8:24}" "${tok:32:24}" | LC_ALL=C sort)" -- \
+    bash "$LOGIC" login-chunks "$TMP/agy"
+  check "уривків немає → exit 1" 1 "" -- bash "$LOGIC" login-chunks "$TMP/agy/conversations"
+
   # ── Коди guard'а: три РІЗНІ стани ─────────────────────────────────────────
   check "guard 0 → ok" 0 "ok" -- L guard-state 0
   check "guard 10 → kill_switch" 0 "kill_switch" -- L guard-state 10
@@ -369,6 +379,8 @@ if [[ -z "${A8_LOGIC_UNDER_TEST:-}" ]]; then
   mutate "профіль: запис будь-куди пропущено" 's/select(\. != \$r and \. != \$w and/select(. != $r and/'
   mutate "профіль: читання будь-де пропущено" 's/select(\. != \$r and \. != \$w and/select(. != $w and/'
   mutate "профіль: будь-який файловий дозвіл без * пропущено" 's/select(\. != \$r and \. != \$w and \. != "command(\*)" and (test("^command/select((test("^(command|read_file|write_file)/'
+  mutate "уривки: беруться й розмови" 's/-name conversations -o //'
+  mutate "уривки: порожньо — не збій" 's/  \[\[ -n "\$out" \]\] || return 1/  :/'
   mutate "профіль: command(*) без deny agy пропущено" 's/(\.deny | index("command(agy)")) != null/true/'
   mutate "профіль: command(agy) пропущено" 's/select(\. == "command(agy)")/select(. == "command(none)")/'
   mutate "профіль: * у команді пропущено" 's/A-Za-z0-9\._-\]+/A-Za-z0-9._ *-]+/'

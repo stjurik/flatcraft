@@ -355,6 +355,29 @@ a8_agy_settings() {
   jq --argjson p "$want" '.permissions = $p' "$settings"
 }
 
+# ─── Значення входу Google ──────────────────────────────────────────────────
+# a8_login_chunks <тека налаштувань agy> — уривки довгих випадкових рядків із теки
+# (токени входу), по одному на рядок. Тік звіряє з ними коміти перед push. УВАГА:
+# вивід — секрет; викликач тримає його у змінній, не в журналі й не в аргументах.
+#
+# Уривок — 24 знаки зсередини рядка від 40 знаків (з 8-го, далі кроком 24): так збіг не
+# залежить від сусіднього знака, переносу посередині чи того, що взяли лише частину.
+# Уривок мусить мати великі й малі літери та цифри — шляхи й назви сюди не потрапляють.
+# Історія розмов і логи входу не містять, а чужих рядків у них багато, тож їх пропущено.
+# Формату файлів agy не знаємо, тож читаємо всі решту. Жодного уривка — код 1: звіряти
+# нічим, і викликач відмовляє (fail closed).
+a8_login_chunks() {
+  local out
+  out="$(find "$1" \( -name conversations -o -name brain -o -iname 'log*' -o -name '*.log' \) -prune -o \
+    -type f -size -5120k -print0 2>/dev/null |
+    LC_ALL=C xargs -0 -r grep -ahoE '[A-Za-z0-9_+/.~-]{40,}' 2>/dev/null |
+    LC_ALL=C awk '{ for (i = 9; i + 23 <= length($0); i += 24) {
+      c = substr($0, i, 24); if (c ~ /[A-Z]/ && c ~ /[a-z]/ && c ~ /[0-9]/) print c } }' |
+    LC_ALL=C sort -u)"
+  [[ -n "$out" ]] || return 1
+  printf '%s\n' "$out"
+}
+
 # ─── Пауза після quota ──────────────────────────────────────────────────────
 # Після класу quota тік пише в quota-until момент (epoch, секунди), раніше за
 # який задач не бере — жодних, і невідкладних теж: квота спільна. Тут лише
@@ -392,9 +415,10 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     should-pause) a8_should_pause "$@" ;;
     acceptance-violations) a8_acceptance_violations "$@" ;;
     agy-settings) a8_agy_settings "$@" ;;
+    login-chunks) a8_login_chunks "$@" ;;
     quota-wait) a8_quota_wait "$@" ;;
     *)
-      echo "використання: $0 {validate|guard-state|classify|should-pause|acceptance-violations|agy-settings|quota-wait} ..." >&2
+      echo "використання: $0 {validate|guard-state|classify|should-pause|acceptance-violations|agy-settings|login-chunks|quota-wait} ..." >&2
       exit 1
       ;;
   esac

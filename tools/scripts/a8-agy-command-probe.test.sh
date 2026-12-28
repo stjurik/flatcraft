@@ -39,6 +39,10 @@ case_() { # case_ <заглушка> — свіжа тека, запуск; out 
   rm -rf "$TMP/v" "$STUB_LOG" "$STUB_LOG.names" "$DOCKER_LOG"
   mkdir -p "$TMP/v/gemini/config" "$TMP/v/wt" "$TMP/v/home"
   echo '{"keep":1}' >"$TMP/v/gemini/config/config.json"
+  case "${LINK:-}" in
+    config) rm -r "$TMP/v/gemini/config" && ln -s "$TMP/outside" "$TMP/v/gemini/config" ;;
+    config/config.json) ln -sf "$TMP/outside/config.json" "$TMP/v/gemini/config/config.json" ;;
+  esac
   rc=0
   out="$(STUB="$1" A8_PROBE_TIMEOUT="${2:-10}" bash "$SCRIPT" "$TMP/v" gemini-x /c/home 2>&1)" || rc=$?
 }
@@ -56,6 +60,14 @@ case_ config
   ok "спрацювало лише config.json → названо, але код 1; решту config.json збережено" || bad "config: rc=$rc $out"
 [[ "$(paste -sd' ' "$STUB_LOG.names")" == "probe-c-1 probe-c-2" ]] &&
   ok "друга спроба — під іншим ім'ям контейнера" || bad "імена: $(paste -sd' ' "$STUB_LOG.names")"
+for link in config config/config.json; do
+  rm -rf "$TMP/outside"
+  mkdir -p "$TMP/outside"
+  echo '{"host":1}' >"$TMP/outside/config.json"
+  LINK="$link" case_ denied
+  [[ $rc -eq 1 && "$out" == *AGY_CONFIG_SYMLINK* && "$(cat "$TMP/outside/config.json")" == '{"host":1}' && "$(wc -l <"$STUB_LOG")" -eq 1 ]] &&
+    ok "симлінк $link → відмова, ціль не змінено" || bad "симлінк $link: rc=$rc $out; $(cat "$TMP/outside/config.json")"
+done
 case_ talk
 [[ $rc -eq 1 && "$out" != *AGY_COMMAND_OK* && "$out" != *Готово* ]] && ok "слова моделі без файла — не доказ" || bad "talk: rc=$rc $out"
 case_ fake
@@ -92,6 +104,8 @@ if [[ -z "${A8_PROBE_UNDER_TEST:-}" ]]; then
   mutate "одне ім'я контейнера на дві спроби" 's/"\$base-\$1"/"\$base"/'
   mutate "друга спроба за будь-якого збою" 's/\[\[ -n "\$denied" \]\] \|\| exit 1\n//'
   mutate "доказ — будь-який файл" 's/readlink/cat/'
+  mutate "симлінк теки config не перевірено" 's/-L "\$dir\/gemini\/config" \|\| //'
+  mutate "симлінк config.json не перевірено" 's/-L "\$config" \|\| //'
   mutate "друге місце видано за успіх" 's/exit 1\n$/exit 0\n/'
   mutate "друкує весь лог" 's/grep -o /grep /'
   mutate "config.json перезаписано" 's/\[\[ -s "\$config" \]\] \|\| //'

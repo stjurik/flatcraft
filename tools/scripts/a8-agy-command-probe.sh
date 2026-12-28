@@ -58,6 +58,11 @@ grep -q 'Matches user-configured deny rule' "$dir/probe.out" && echo "прави
 echo "$denied"
 
 config="$dir/gemini/config/config.json"
+# Симлінк у скопійованій теці повів би запис нижче за межі копії — як у тіку, відмова.
+if [[ -L "$dir/gemini/config" || -L "$config" || -L "$config.new" ]]; then
+  echo "AGY_CONFIG_SYMLINK: другого місця не пробую — config у теці agy є симлінком"
+  exit 1
+fi
 mkdir -p "$dir/gemini/config"
 [[ -s "$config" ]] || echo '{}' >"$config"
 jq '.userSettings.globalPermissionGrants.allow = ["command(*)"]' "$config" >"$config.new" && mv -f "$config.new" "$config"
