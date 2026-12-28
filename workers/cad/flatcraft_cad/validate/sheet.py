@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -177,6 +178,16 @@ def _axis_dimensions_mm(
 
     if template_slug == "enclosed_shelf":
         return _enclosed_shelf_axis_dimensions_mm(parameters, t, r, ba)
+
+    if template_slug == "simple_shelf_bracket":
+        # Полицетримач простий: обидві лінії гибу мають довжину `edge` —
+        # найбільший геометричний вимір, що має вміститись у верстат
+        # (`docs/parts/simple_shelf_bracket.md` §4). Незалежний від r/ba.
+        leg = f("leg_mm")
+        if leg is None:
+            return None, None
+        edge = math.ceil(leg * 44 / 500) * 5 * math.sqrt(2)
+        return edge, None
 
     return None, None
 
