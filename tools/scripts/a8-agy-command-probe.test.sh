@@ -30,15 +30,21 @@ case "$STUB" in
   hang) sleep 5 ;;
 esac
 S
-printf '#!/usr/bin/env bash\necho "$*" >>"$DOCKER_LOG"\n' >"$TMP/docker"
+# Контейнер зникає лише з третього inspect: так видно, чи скрипт справді чекає.
+cat >"$TMP/docker" <<'S'
+#!/usr/bin/env bash
+echo "$*" >>"$DOCKER_LOG"
+[[ "$1" != inspect || "$(grep -c '^inspect' "$DOCKER_LOG")" -lt 3 ]]
+S
 chmod +x "$TMP/runner" "$TMP/docker"
-export A8_PROBE_RUNNER="$TMP/runner" A8_PROBE_DOCKER="$TMP/docker" A8_CONTAINER_NAME=probe-c
+export A8_PROBE_RUNNER="$TMP/runner" A8_PROBE_DOCKER="$TMP/docker" A8_CONTAINER_NAME=probe-c A8_KILL_WAIT_S=0
 export STUB_LOG="$TMP/calls" DOCKER_LOG="$TMP/docker-calls"
 
 case_() { # case_ <заглушка> — свіжа тека, запуск; out і rc
   rm -rf "$TMP/v" "$STUB_LOG" "$STUB_LOG.names" "$DOCKER_LOG"
   mkdir -p "$TMP/v/gemini/config" "$TMP/v/wt" "$TMP/v/home"
   echo '{"keep":1}' >"$TMP/v/gemini/config/config.json"
+  [[ -z "${CONFIG:-}" ]] || echo "$CONFIG" >"$TMP/v/gemini/config/config.json"
   case "${LINK:-}" in
     config) rm -r "$TMP/v/gemini/config" && ln -s "$TMP/outside" "$TMP/v/gemini/config" ;;
     config/config.json) ln -sf "$TMP/outside/config.json" "$TMP/v/gemini/config/config.json" ;;
@@ -68,6 +74,9 @@ for link in config config/config.json; do
   [[ $rc -eq 1 && "$out" == *AGY_CONFIG_SYMLINK* && "$(cat "$TMP/outside/config.json")" == '{"host":1}' && "$(wc -l <"$STUB_LOG")" -eq 1 ]] &&
     ok "симлінк $link → відмова, ціль не змінено" || bad "симлінк $link: rc=$rc $out; $(cat "$TMP/outside/config.json")"
 done
+CONFIG='[]' case_ denied
+[[ $rc -eq 1 && "$out" == *AGY_CONFIG_INVALID* && "$out" != *VIA_CONFIG_JSON* && "$(wc -l <"$STUB_LOG")" -eq 1 ]] &&
+  ok "config.json не об'єкт → названо, другого виклику моделі немає" || bad "config []: rc=$rc $out"
 case_ talk
 [[ $rc -eq 1 && "$out" != *AGY_COMMAND_OK* && "$out" != *Готово* ]] && ok "слова моделі без файла — не доказ" || bad "talk: rc=$rc $out"
 case_ fake
@@ -76,8 +85,8 @@ case_ rule
 [[ $rc -eq 1 && "$out" == *"правило deny профілю"* ]] && ok "відмова за правилом deny названа" || bad "rule: rc=$rc $out"
 case_ hang 1
 [[ $rc -eq 1 && "$out" == *"rc=124"* ]] && grep -qx "kill probe-c-1" "$DOCKER_LOG" &&
-  [[ "$(wc -l <"$STUB_LOG")" -eq 1 ]] &&
-  ok "тайм-аут → контейнер убито, другого виклику моделі немає" || bad "hang: rc=$rc $out"
+  [[ "$(wc -l <"$STUB_LOG")" -eq 1 && "$(grep -c '^inspect probe-c-1$' "$DOCKER_LOG")" -eq 3 ]] &&
+  ok "тайм-аут → контейнер убито, дочекались зникнення, другого виклику моделі немає" || bad "hang: rc=$rc $out"
 rc=0
 bash "$SCRIPT" "$TMP/nema" m /c >/dev/null 2>&1 || rc=$?
 [[ $rc -eq 2 ]] && ok "немає теки → код 2" || bad "вжиток: rc=$rc"
@@ -100,7 +109,9 @@ if [[ -z "${A8_PROBE_UNDER_TEST:-}" ]]; then
     fi
   }
   mutate "вірить коду виходу, а не файлу" 's/  \[\[ "\$\(readlink "\$dir\/wt\/marker".*\n/  ((rc == 0))\n/'
-  mutate "контейнер лишається після тайм-ауту" 's/  \(\(rc == 124\)\) && .*\n//'
+  mutate "контейнер лишається після тайм-ауту" 's/    "\$DOCKER" kill .*\n//'
+  mutate "зникнення контейнера не чекає" 's/ \|\| break\n/; break\n/'
+  mutate "негодний config.json — друга спроба" 's/(AGY_CONFIG_INVALID.*\n)  exit 1\n/$1/'
   mutate "одне ім'я контейнера на дві спроби" 's/"\$base-\$1"/"\$base"/'
   mutate "друга спроба за будь-якого збою" 's/\[\[ -n "\$denied" \]\] \|\| exit 1\n//'
   mutate "доказ — будь-який файл" 's/readlink/cat/'

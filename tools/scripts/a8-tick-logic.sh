@@ -332,8 +332,8 @@ a8_agy_settings() {
     return 1
   }
   [[ -f "$settings" ]] || { echo "відмова: немає налаштувань agy $settings" >&2; return 1; }
-  want="$(jq --arg wt "$wt" '{allow: [.allow[] | gsub("@WT@"; $wt)], deny: (.deny // [])}' "$template" 2>/dev/null)" || {
-    echo "відмова: шаблон $template не читається як JSON з allow" >&2
+  want="$(jq --arg wt "$wt" '{allow: [.allow[] | gsub("@WT@"; $wt)], deny: ((.deny // []) | if type == "array" then . else error("deny") end)}' "$template" 2>/dev/null)" || {
+    echo "відмова: шаблон $template не читається як JSON з масивами allow і deny" >&2
     return 1
   }
   bad="$(jq -r --arg r "read_file($wt)" --arg w "write_file($wt)" '.allow[]

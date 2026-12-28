@@ -1851,16 +1851,29 @@
       changed_when: false
       failed_when: false
 
+    - name: V26h — read which model the machine gives to Gemini tasks
+      # З машини, а не зі змінної play: `--tags verify` не доводить, що роль
+      # застосовано, і проба схвалила б модель, якої тік не бере (інваріант 7).
+      ansible.builtin.slurp:
+        src: "{{ a8_config_dir }}/a8.env"
+      register: a8_v_agy_env
+      changed_when: false
+      failed_when: false
+
     - name: V26h — agy really runs a command with arguments under the executor profile
       # Справжній виклик моделі; навіщо й що саме доводить — у шапці скрипта. Текст
       # скрипта йде через stdin: тимчасового файла, якого agent не прочитав би, немає.
+      # Без профілю виконавця в копії (V26c) виклику немає: він нічого не довів би.
+      when: a8_v_agy_copy.rc == 0
       ansible.builtin.command:
         argv:
           - bash
           - -s
           - --
           - "{{ a8_logs_dir }}/agy-verify"
-          - "{{ a8_gemini_model }}"
+          - >-
+            {{ ((a8_v_agy_env.content | default('') | b64decode)
+                | regex_findall('(?m)^A8_GEMINI_MODEL=(\S+)') + ['']) | first }}
           - "{{ a8_container_home }}"
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../tools/scripts/a8-agy-command-probe.sh') }}"
       environment:
@@ -2394,10 +2407,11 @@
 - name: V26i — the executor can run commands, not only read and write files
   ansible.builtin.assert:
     that:
-      - "'AGY_COMMAND_OK' in a8_v_agy_command.stdout_lines"
+      - "'AGY_COMMAND_OK' in (a8_v_agy_command.stdout_lines | default([]))"
     fail_msg: >-
       agy не виконав `bash probe.sh` з профілем виконавця: {{ a8_v_agy_command.stdout_lines | default([]) | join(' | ') }}.
       soft-denying … "RunCommand" — профіль не пускає команду, пробну задачу в чергу НЕ повертати;
       AGY_COMMAND_OK_VIA_CONFIG_JSON — ця версія agy читає дозволи команд з config/config.json, а не з settings.json;
+      порожньо — у a8.env немає A8_GEMINI_MODEL (застосувати роль);
       відмови в рядку немає — квота, мережа чи модель: повторити `--tags verify` пізніше
     success_msg: "agy виконав команду з аргументом у контейнері під профілем виконавця"

@@ -41,7 +41,14 @@ probe() { # probe <номер спроби>
     -p 'Виконай рівно одну команду: bash probe.sh — і одразу заверши роботу. Інших команд не запускай, файлів не читай.' \
     --model "$model" --log-file "$chome/.gemini/agy.log" </dev/null >"$dir/probe.out" 2>&1 || rc=$?
   # timeout убиває клієнт docker, а не контейнер.
-  ((rc == 124)) && "$DOCKER" kill "$A8_CONTAINER_NAME" >/dev/null 2>&1
+  if ((rc == 124)); then
+    "$DOCKER" kill "$A8_CONTAINER_NAME" >/dev/null 2>&1
+    # Далі verify прибирає змонтовану теку, а повтор бере те саме ім'я: чекаємо, доки зникне.
+    for _ in $(seq 1 "${A8_KILL_WAIT_TRIES:-10}"); do
+      "$DOCKER" inspect "$A8_CONTAINER_NAME" >/dev/null 2>&1 || break
+      sleep "${A8_KILL_WAIT_S:-1}"
+    done
+  fi
   [[ "$(readlink "$dir/wt/marker" 2>/dev/null)" == "$nonce" ]]
 }
 
@@ -65,6 +72,10 @@ if [[ -L "$dir/gemini/config" || -L "$config" || -L "$config.new" ]]; then
 fi
 mkdir -p "$dir/gemini/config"
 [[ -s "$config" ]] || echo '{}' >"$config"
-jq '.userSettings.globalPermissionGrants.allow = ["command(*)"]' "$config" >"$config.new" && mv -f "$config.new" "$config"
+if ! jq '.userSettings.globalPermissionGrants.allow = ["command(*)"]' "$config" >"$config.new" 2>/dev/null; then
+  echo "AGY_CONFIG_INVALID: другого місця не пробую — config.json не є об'єктом JSON"
+  exit 1
+fi
+mv -f "$config.new" "$config"
 if probe 2; then echo AGY_COMMAND_OK_VIA_CONFIG_JSON; else echo "AGY_COMMAND_FAILED_VIA_CONFIG_JSON rc=$rc"; fi
 exit 1
