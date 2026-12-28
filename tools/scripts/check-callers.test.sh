@@ -119,6 +119,9 @@ run_scenarios() {
   new; put tools/systemd/x.service "# ExecStart=/usr/bin/bash $X"
   expect "лише коментар у службі systemd → червоний" 1 "$ORPHAN"
 
+  new; put tools/systemd/x.service "; ExecStart=/usr/bin/bash $X"
+  expect "коментар через «;» у службі systemd → червоний" 1 "$ORPHAN"
+
   # ─── виклик є ───
   new; put .github/workflows/ci.yml 'on:' '  push:' '    paths:' '      - "a/**"' "run: bash $X"
   expect "виклик одразу після paths → зелений" 0

@@ -32,6 +32,11 @@ MODE="${1:-}"
 systemctl --user show-environment >/dev/null 2>&1 ||
   die 2 "systemd користувача тут не працює (у WSL — «systemd=true» в /etc/wsl.conf) — нічого не змінено"
 
+clone_ok() { # справжній окремий клон flatcraft. Симлінк на ~/hart теж «клон», але служба стерла б там правки
+  [[ ! -L "$CLONE" && "$(git -C "$CLONE" rev-parse --show-toplevel 2>/dev/null)" == "$(realpath "$CLONE")" &&
+    "$(git -C "$CLONE" config --get remote.origin.url)" == "$URL" ]]
+}
+
 if [[ "$MODE" == --uninstall ]]; then
   if [[ -e "$UNITS/hart-pult.timer" ]]; then
     systemctl --user disable --now hart-pult.timer || die 1 "таймер не зупинено — юніти лишились"
@@ -65,17 +70,16 @@ if [[ "$MODE" == --check ]]; then
     cmp -s -- "$SRC/$u" "$UNITS/$u" || die 1 "$u не встановлено або відрізняється від git"
   done
   [[ "$(cat -- "$DROPIN" 2>/dev/null)" == "$dropin_text" ]] || die 1 "PATH служби застарів — запустіть без --check"
+  clone_ok || die 1 "$CLONE немає або це не клон flatcraft"
   systemctl --user is-enabled --quiet hart-pult.timer && systemctl --user is-active --quiet hart-pult.timer ||
     die 1 "таймер не ввімкнено"
   echo "OK: таймер пульта встановлено і ввімкнено"
   exit 0
 fi
 
-if [[ -e "$CLONE" ]]; then
+if [[ -e "$CLONE" || -L "$CLONE" ]]; then
   # Служба робить тут checkout --force, тож чужа тека втратила б правки.
-  [[ "$(git -C "$CLONE" rev-parse --show-toplevel 2>/dev/null)" == "$(realpath "$CLONE")" &&
-    "$(git -C "$CLONE" config --get remote.origin.url)" == "$URL" ]] ||
-    die 2 "$CLONE існує, але це не клон flatcraft — нічого не змінено"
+  clone_ok || die 2 "$CLONE існує, але це не клон flatcraft — нічого не змінено"
 else
   git clone --quiet "$URL" "$CLONE" || die 1 "клон не вдався — таймер не встановлено"
 fi
@@ -86,8 +90,12 @@ mkdir -p -- "${DROPIN%/*}" &&
   systemctl --user daemon-reload || die 1 "юніти не встановлено"
 
 echo "пробний запуск (до 5 хв)…"
-systemctl --user start hart-pult.service ||
-  die 1 "пробний запуск упав, таймер не вмикаю. Причина: journalctl --user -u hart-pult.service -n 20"
+systemctl --user start hart-pult.service || {
+  # Під час оновлення таймер уже ввімкнено, а службу щойно перезаписано.
+  state="таймер вимкнено"
+  systemctl --user disable --now hart-pult.timer || state="ТАЙМЕР МІГ ЛИШИТИСЬ УВІМКНЕНИМ"
+  die 1 "пробний запуск упав, $state. Причина: journalctl --user -u hart-pult.service -n 20"
+}
 systemctl --user enable hart-pult.timer && systemctl --user restart hart-pult.timer ||
   die 1 "таймер не ввімкнено"
 echo "встановлено: пульт оновлюється кожні 15 хвилин"

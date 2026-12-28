@@ -85,6 +85,9 @@ def without_comments(path, text):
         return re.sub(r"(?<![:\"'`\w])//.*", "", text)
     if path.endswith(".j2"):
         text = re.sub(r"\{#.*?#\}", "", text, flags=re.S)
+    if path.startswith("tools/systemd/"):
+        # У юнітах systemd рядок-коментар починається і з «;».
+        text = re.sub(r"(?m)^\s*;.*", "", text)
     if path.startswith(".github/workflows/"):
         # Фільтр тригера називає файл, а не запускає його.
         text = re.sub(r"(?m)^(\s*)paths(?:-ignore)?:(?: *\[.*\]| *\n(?:\1\s*- .*\n?)+)", "", text)

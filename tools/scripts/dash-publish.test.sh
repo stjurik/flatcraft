@@ -34,6 +34,7 @@ esac
 STUB
 cat >"$T/s/dash-collect.sh" <<'STUB'
 #!/usr/bin/env bash
+[[ -z "${DASH_LEAK_FILE:-}${DASH_COLLECTORS_DIR:-}" ]] || exit 9
 [[ "$1 $2 $3" == "--out $HOME/hart-pult --now" ]] || exit 9
 [[ ! -e "$W/collect-stale" ]] || exit 0
 echo "{\"collected_at\":\"$4\",\"sections\":[]}" >"$2/snapshot.json"
@@ -65,7 +66,7 @@ new() { # new — чиста домашня тека, де все гаразд
 issues() { printf '%s\n' "$@" | jq -s . >"$W/issues.json"; }
 run() { # run [аргументи] → $rc, $out
   rc=0
-  out="$(env -u LEAK_ORIGIN_FILE HOME="$W/home" PATH="$T/bin:$PATH" bash "$SCRIPT" "$@" 2>&1)" || rc=$?
+  out="$(HOME="$W/home" PATH="$T/bin:$PATH" bash "$SCRIPT" "$@" 2>&1)" || rc=$?
 }
 wrote() { [[ -e "$W/patch.json" ]]; }
 refused() { # refused <назва> <код> <фрагмент причини>
@@ -102,6 +103,9 @@ run_scenarios() {
   new; touch "$W/text-fail"; refused "текст надруковано, але з помилкою" 1 "текст не зроблено"
   new; printf ' \n\n' >"$W/text.md"; refused "порожній текст" 1 "порожній"
   new; echo 'сервер vidoma.example' >>"$W/text.md"; refused "відома адреса в тексті" 1 "check-leak"
+  export LEAK_ORIGIN_FILE=none DASH_LEAK_FILE=/dev/null DASH_COLLECTORS_DIR=/nonexistent
+  new; echo 'сервер vidoma.example' >>"$W/text.md"; refused "звірку адреси не вимкнути з оточення" 1 "check-leak"
+  unset LEAK_ORIGIN_FILE DASH_LEAK_FILE DASH_COLLECTORS_DIR
   check "адреси немає у виводі" '[[ "$out" != *vidoma* ]]'
   new; rm "$W/home/.flatcraft/leak/origin-host"; refused "перевірити витік нічим" 1 "check-leak"
 
@@ -134,7 +138,8 @@ check "справжній dash-collect.sh пише в знімок переда�
 
 # ─── мутанти ───
 mutant() { # mutant <назва> <perl-вираз>
-  perl -0pe "$2" "$HERE/dash-publish.sh" >"$SCRIPT"
+  # Зіпсований вираз чи синтаксис «вбивається» задарма.
+  if ! perl -0pe "$2" "$HERE/dash-publish.sh" >"$SCRIPT" || ! bash -n "$SCRIPT"; then bad "мутант «$1» зламано"; return; fi
   if cmp -s "$HERE/dash-publish.sh" "$SCRIPT"; then bad "мутант «$1» нічого не змінив"; return; fi
   if (QUIET=1; run_scenarios) >/dev/null 2>&1; then bad "мутант «$1» вижив"; else ok "мутант «$1» убито"; fi
 }
@@ -154,6 +159,8 @@ mutant "витік не спиняє" 's/die 1 "check-leak/: 1 "check-leak/'
 mutant "звіт check-leak у виводі" 's/^bash "\$HERE\/check-leak.*?\{/bash "\$HERE\/check-leak.sh" "\$T\/text.md" || { cat "\$T\/text.md"/ms'
 mutant "пише ще й назву" 's/\{body: \.\}/{body: ., title: "x"}/'
 mutant "відмову GitHub не помічено" 's/(підтвердив[^\n]*\n)  exit 1/$1  :/'
+mutant "оточення вимикає звірку адреси" 's/^unset LEAK_ORIGIN_FILE /unset /m'
+mutant "оточення вимикає звірку в збирачі" 's/ DASH_LEAK_FILE DASH_COLLECTORS_DIR$//m'
 mutant "замка немає" 's/^flock.*\n//m'
 mutant "аргументи ігноруються" 's/^\(\(\$# == 0.*\n//m'
 

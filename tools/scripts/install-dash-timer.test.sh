@@ -93,6 +93,15 @@ run_scenarios() {
   check "без linger — попередження, не збій" '[[ $rc == 0 && "$out" == *enable-linger* ]]'
   new; touch "$W/start-fail"; run
   check "пробний запуск упав → таймер не вмикається" '[[ $rc == 1 && ! -e "$W/enabled" && "$out" == *journalctl* ]]'
+  new; run; touch "$W/start-fail"; run
+  check "оновлення: пробний запуск упав → таймер вимкнено" '[[ $rc == 1 && ! -e "$W/enabled" && ! -e "$W/active" && "$out" == *"таймер вимкнено"* ]]'
+  new; run; rm -rf "$W/home/hart-pult-src"; run --check
+  check "--check бачить, що клону немає" '[[ $rc == 1 && "$out" == *hart-pult-src* ]]'
+  new; git clone -q "$T/origin" "$W/home/hart"; git -C "$W/home/hart" remote set-url origin "$URL"
+  ln -s "$W/home/hart" "$W/home/hart-pult-src"; run
+  check "симлінк на робоче дерево → відмова" '[[ $rc == 2 && ! -e "$U" ]]'
+  new; ln -s "$W/nema" "$W/home/hart-pult-src"; run
+  check "битий симлінк → відмова" '[[ $rc == 2 && ! -e "$U" && ! -e "$W/nema" ]]'
   new; touch "$W/no-systemd"; run
   check "немає systemd користувача → нічого не змінено" '[[ $rc == 2 ]] && nothing'
   new; mkdir "$W/home/hart-pult-src"; echo моє >"$W/home/hart-pult-src/f"; run
@@ -128,10 +137,15 @@ fi
 
 # ─── мутанти ───
 mutant() { # mutant <назва> <perl-вираз>
-  perl -0pe "$2" "$HERE/install-dash-timer.sh" >"$SCRIPT"
+  # Зіпсований вираз чи синтаксис «вбивається» задарма.
+  if ! perl -0pe "$2" "$HERE/install-dash-timer.sh" >"$SCRIPT" || ! bash -n "$SCRIPT"; then bad "мутант «$1» зламано"; return; fi
   if cmp -s "$HERE/install-dash-timer.sh" "$SCRIPT"; then bad "мутант «$1» нічого не змінив"; return; fi
   if (QUIET=1; run_scenarios) >/dev/null 2>&1; then bad "мутант «$1» вижив"; else ok "мутант «$1» убито"; fi
 }
+mutant "оновлення лишає таймер зі зламаною службою" 's/  systemctl --user disable --now hart-pult\.timer \|\| state.*\n//'
+mutant "симлінк прийнято" 's/! -L "\$CLONE" && //'
+mutant "--check не дивиться на клон" 's/clone_ok \|\| die 1/clone_ok || : 1/'
+mutant "битий симлінк не помічено" 's/ \|\| -L "\$CLONE"//'
 mutant "пробний запуск упав — усе одно вмикає" 's/die 1 "пробний запуск/: 1 "пробний запуск/'
 mutant "systemd не перевірено" 's/die 2 "systemd/: 2 "systemd/'
 mutant "чужу теку прийнято" 's/die 2 "\$CLONE/: 2 "\$CLONE/'
@@ -140,7 +154,7 @@ mutant "--check не звіряє юнітів" 's/die 1 "\$u/: 1 "\$u/'
 mutant "--check не звіряє PATH" 's/die 1 "PATH/: 1 "PATH/'
 mutant "--check не дивиться, чи таймер активний" 's/ && systemctl --user is-active --quiet hart-pult\.timer//'
 mutant "PATH служби не пишеться" 's/^  printf .%s.n. "\$dropin_text".*\n//m'
-mutant "--uninstall не зупиняє" 's/systemctl --user disable --now hart-pult\.timer/true/'
+mutant "--uninstall не зупиняє" 's/systemctl --user disable --now hart-pult\.timer \|\| die/true || die/'
 mutant "--uninstall стирає клон" 's/^(  rm -f -- )/  rm -rf -- "\$CLONE"\n$1/m'
 mutant "брак програми пропущено" 's/die 2 "немає програми/continue; : "немає програми/'
 mutant "незвичний шлях прийнято" 's/die 2 "тека програми/: 2 "тека програми/'

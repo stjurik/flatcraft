@@ -26,6 +26,8 @@ LABEL="пульт"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="$HOME/hart-pult"
 GH_TIMEOUT_S=60
+# У сесії агента LEAK_ORIGIN_FILE=none буває експортовано: звірка відомої адреси мовчки зникла б.
+unset LEAK_ORIGIN_FILE DASH_LEAK_FILE DASH_COLLECTORS_DIR
 
 die() { # die <код> <причина>
   echo "dash-publish: $2 — запис не змінено" >&2
@@ -55,7 +57,7 @@ bash "$HERE/dash-collect.sh" --out "$OUT" --now "$NOW" >"$T/collect.log" 2>&1 9>
 bash "$HERE/dash-text.sh" "$OUT/snapshot.json" >"$T/text.md" 9>&- || die 1 "текст не зроблено (код $?)"
 grep -q '[^[:space:]]' "$T/text.md" || die 1 "текст порожній"
 
-bash "$HERE/check-leak.sh" "$T/text.md" >"$T/leak.log" 2>&1 || {
+bash "$HERE/check-leak.sh" "$T/text.md" >"$T/leak.log" 2>&1 9>&- || {
   rc=$?
   # Звіт check-leak.sh самих адрес не друкує, але в журнал systemd іде лише код.
   die 1 "check-leak не пропустив текст (код $rc)"
