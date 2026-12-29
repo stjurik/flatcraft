@@ -2,7 +2,10 @@
 # PR виконавця прибирає рядок своєї задачі. Формат: <файл> <#issue>. Див. tools/acceptance/README.md.
 digest-cron.test.sh #393
 backup-watch.test.sh #394
+dash-text.test.sh #460
+dash-a8.test.sh #456
 dash-state.test.sh #436
+dash-usage.test.sh #443
 dash-ipv6-boundary.test.sh #248
 dash-quotas.test.sh #378
 dash-inbox.test.sh #166
