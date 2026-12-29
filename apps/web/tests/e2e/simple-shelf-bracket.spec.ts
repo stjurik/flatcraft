@@ -40,11 +40,13 @@ test.describe("/templates/simple_shelf_bracket — Полицетримач пр
     await page.goto("/templates/simple_shelf_bracket");
     const viewport = page.getByTestId("simple-shelf-bracket-viewport");
     await expect(viewport.locator("canvas")).toBeVisible({ timeout: 15_000 });
-    for (const value of ["20", "305", ""]) {
+    for (const value of ["20", "305", "5000", ""]) {
       await page.getByTestId("param-leg_mm").fill(value);
       await expect(page.getByTestId("export-button")).toBeDisabled();
       await expect(viewport.locator("canvas")).toHaveCount(0);
       await expect(page.getByTestId("simple-shelf-bracket-summary")).not.toContainText("NaN");
+      // Поля «ширина» тут немає, тож і поради про неї бути не може.
+      await expect(page.getByTestId("validation-errors")).not.toContainText("ширину");
     }
   });
 

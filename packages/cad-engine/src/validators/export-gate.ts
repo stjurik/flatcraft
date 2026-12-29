@@ -155,8 +155,10 @@ export function bendInputFor(body: ExportRequest, spec: BendMachineSpec): BendIn
       };
     }
     case "simple_shelf_bracket": {
-      // Радіус похідний, як у ніжки; товщину поза переліком звітує `validateExportProfile`.
+      // Радіус похідний, як у ніжки. Товщину й катет поза межами звітує
+      // `validateExportProfile`: порада «зменшіть ширину» тут ні про що, такого поля немає.
       const p = body.parameters;
+      if (validateSimpleShelfBracket(p, thicknessMm).length > 0) return null;
       const innerRadiusMm = simpleShelfBracketBendRadiusMm(thicknessMm, spec);
       if (innerRadiusMm === null) return null;
       return {
@@ -521,6 +523,7 @@ export function sheetDimensionsFor(
       // Заготовка квадратна: від вільного краю однієї полички до зовнішнього
       // краю другої (`unfold_simple_shelf_bracket`).
       const p = body.parameters;
+      if (validateSimpleShelfBracket(p, t).length > 0) return null;
       const r = simpleShelfBracketBendRadiusMm(t, spec);
       if (r === null) return null;
       const ba = tryComputeBendAllowanceMm(material, t, r, p.bend_angle_deg, spec);
