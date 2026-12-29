@@ -138,8 +138,8 @@ def build_simple_shelf_bracket(params: SimpleShelfBracketBuildParameters) -> cq.
     f = params.flange_width_mm
 
     # Гусет — розширений до стін/дошки (замість зупинки на `s`), щоб
-    # торкатися поличок без зазору: 6-кутник = діагональна смуга між двома
-    # "кроковими" трикутниками + 2 прямокутники s×edge на кінцях.
+    # торкатися поличок без зазору: діагональна смуга + 2 прямокутники
+    # s×edge на кінцях.
     gusset_pts = (
         (0.0, -leg),
         (0.0, edge - leg),
@@ -165,7 +165,7 @@ def build_simple_shelf_bracket(params: SimpleShelfBracketBuildParameters) -> cq.
     board_flange = (
         cq.Workplane("XY")
         .workplane(offset=t)
-        .moveTo(leg - edge, -s)
+        .moveTo(leg - edge, -t)
         .rect(edge, t, centered=False)
         .extrude(f - t)
     )

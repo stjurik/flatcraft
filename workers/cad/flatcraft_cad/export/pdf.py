@@ -1635,6 +1635,7 @@ def _draw_unfold_simple_shelf_bracket(
     c: pdfcanvas.Canvas,
     unfolded: UnfoldedSimpleShelfBracket,
     *,
+    bend_directions: tuple[str, str],
     origin_mm: tuple[float, float],
     canvas_size_mm: tuple[float, float],
 ) -> None:
@@ -1689,6 +1690,21 @@ def _draw_unfold_simple_shelf_bracket(
         c.circle(cx, cy, r_pt, stroke=1, fill=0)
     c.restoreState()
 
+    # Напрям — поряд із лінією гибу (CLAUDE.md §7 п.6), з боку смуги: на
+    # поличці підпис накрив би отвори. Відступ — у міліметрах аркуша.
+    c.setFont("DejaVuSans", 7)
+    for number, (bend, direction) in enumerate(
+        zip(unfolded.bend_lines, bend_directions, strict=True), start=1
+    ):
+        label = f"BEND #{number} {_direction_label(direction)} R{unfolded.bend_radius_mm:g}"
+        cx, cy = _to_pt((bend.x1_mm + bend.x2_mm) / 2.0, (bend.y1_mm + bend.y2_mm) / 2.0)
+        c.saveState()
+        c.translate(cx, cy)
+        if bend.x1_mm == bend.x2_mm:
+            c.rotate(90)
+        c.drawCentredString(0, -4 * mm, label)
+        c.restoreState()
+
 
 def export_simple_shelf_bracket_pdf(
     parameters: SimpleShelfBracketBuildParameters,
@@ -1704,7 +1720,8 @@ def export_simple_shelf_bracket_pdf(
     Simplified-варіант (як enclosed_shelf/perforated_panel) — БЕЗ isometric
     view: 8-кутна розгортка + 2 bend lines + 4 отвори, уніфікована таблиця
     «Розміри», BOM (площа — shoelace заготовки, не bbox). Маса в BOM — за
-    ОДНУ деталь; комплект складається з 2 однакових (друга — дзеркально).
+    ОДНУ деталь; комплект складається з 2 однакових (друга — та сама,
+    перевернута на 180°).
     """
     article = (
         hashlib.sha256(json.dumps(parameters.model_dump(), sort_keys=True).encode("utf-8"))
@@ -1740,14 +1757,17 @@ def export_simple_shelf_bracket_pdf(
     _draw_unfold_simple_shelf_bracket(
         c,
         unfolded,
+        bend_directions=(parameters.bends[0].direction, parameters.bends[1].direction),
         origin_mm=(15, 70),
         canvas_size_mm=(150, 100),
     )
 
+    blank_mm = unfolded.leg_mm - unfolded.free_edge_mm
     bottom_y = _draw_dimensions_table(
         c,
         "Розміри",
         [
+            ("Заготовка, мм", f"{blank_mm:.2f} × {blank_mm:.2f}"),
             ("Катет L, мм", f"{parameters.leg_mm:g}"),
             ("Ширина смуги, мм", f"{parameters.strap_width_mm:g}"),
             ("Поличка, мм", f"{parameters.flange_width_mm:g}"),
@@ -1789,7 +1809,8 @@ def export_simple_shelf_bracket_pdf(
     c.drawString(
         15 * mm,
         15 * mm,
-        "DXF: 8-кутна заготовка LASER_CUT + 2 BEND_LINES (DOWN) · 4 отвори Ø",
+        "DXF: 8-кутна заготовка LASER_CUT + 2 BEND_LINES (DOWN) · 4 отвори "
+        f"Ø{parameters.hole_diameter_mm:g}",
     )
 
     _draw_beta_watermark(c, PAGE_WIDTH, PAGE_HEIGHT)

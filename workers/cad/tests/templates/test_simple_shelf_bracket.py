@@ -14,20 +14,28 @@ from collections.abc import Iterator
 from typing import Any
 
 import boto3
+import cadquery as cq
 import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
 from pydantic import ValidationError
+from pypdf import PdfReader
 
+from flatcraft_cad.bend_allowance import compute_bend_allowance
 from flatcraft_cad.export.dimensions import compute_finished_dimensions
+from flatcraft_cad.k_factor import compute_k_factor
 from flatcraft_cad.server import app
 from flatcraft_cad.templates.simple_shelf_bracket import (
     SimpleShelfBracketBuildParameters,
+    build_simple_shelf_bracket,
     simple_shelf_bracket_bend_radius_mm,
     simple_shelf_bracket_flange_width_mm,
     simple_shelf_bracket_hole_diameter_mm,
     simple_shelf_bracket_strap_width_mm,
 )
+from flatcraft_cad.unfold import unfold_simple_shelf_bracket
+from flatcraft_cad.validate.bend import load_spec
+from flatcraft_cad.validate.sheet import _axis_dimensions_mm
 
 
 def _model(**overrides: Any) -> SimpleShelfBracketBuildParameters:
@@ -83,6 +91,43 @@ class TestModelBounds:
     def test_напрям_гибу_лише_down(self) -> None:
         with pytest.raises(ValidationError):
             _model(bends=[{"direction": "up"}, {"direction": "down"}])
+
+
+@pytest.mark.parametrize(("leg", "t"), [(100, 1.0), (200, 2.0), (200, 2.5), (300, 3.0)])
+def test_модель_збігається_з_собою_після_перевороту(leg: float, t: float) -> None:
+    """Друга деталь комплекту — перша, перевернута на 180° навколо бісектриси кута.
+
+    Габарит і об'єм не бачать полички, зсунутої всередину гусета (рецензія #475),
+    а порівняння зі своєю перевернутою копією бачить.
+    """
+    solid = build_simple_shelf_bracket(_model(leg_mm=leg, thickness_mm=t)).val()
+    assert isinstance(solid, cq.Shape)
+    # Поворот на 180° навколо осі (1, −1, 0) міняє стіну з дошкою і напрям Z;
+    # дзеркало в XY повертає полички на той самий бік.
+    twin = solid.mirror("XY").rotate((0, 0, 0), (1, -1, 0), 180)
+    assert solid.cut(twin).Volume() == pytest.approx(0, abs=1e-3)
+    # Полички торкаються стіни (x = 0) і дошки (y = 0) по всій площині.
+    face = _model(leg_mm=leg, thickness_mm=t)
+    area = face.strap_width_mm * 2**0.5 * face.flange_width_mm
+    for normal, axis in (("<X", 0), (">Y", 1)):
+        (plane,) = cq.Workplane(obj=solid).faces(normal).vals()
+        assert isinstance(plane, cq.Face)
+        assert plane.Center().toTuple()[axis] == pytest.approx(0, abs=1e-6)
+        assert plane.Area() == pytest.approx(area, rel=1e-6)
+
+
+@pytest.mark.parametrize("material", ["cold_rolled_steel", "stainless_304"])
+@pytest.mark.parametrize(("leg", "t"), [(100, 1.0), (200, 2.0), (200, 2.5), (300, 3.0)])
+def test_габарит_гейта_дорівнює_розгортці(leg: float, t: float, material: str) -> None:
+    model = _model(leg_mm=leg, thickness_mm=t)
+    k = compute_k_factor(material, t, model.bend_radius_mm, load_spec())
+    outline = unfold_simple_shelf_bracket(model, k, 2.0).outline
+    size = max(x for x, _ in outline) - min(x for x, _ in outline)
+    ba = compute_bend_allowance(
+        angle_deg=90, inner_radius_mm=model.bend_radius_mm, thickness_mm=t, k_factor=k
+    )
+    dims = _axis_dimensions_mm("simple_shelf_bracket", {"leg_mm": leg}, t, model.bend_radius_mm, ba)
+    assert dims == pytest.approx((size, size))
 
 
 def test_габарити_готового_виробу() -> None:
@@ -142,6 +187,24 @@ class TestExport:
     def test_відсутнє_leg_mm_дає_422(self, client: TestClient) -> None:
         res = _post(client, parameters={})
         assert res.status_code == 422, res.text
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"bends": [{"direction": "up"}, {"direction": "down"}]},
+            {"bend_angle_deg": 45},
+        ],
+    )
+    def test_інший_напрям_чи_кут_дає_422(self, client: TestClient, extra: dict[str, Any]) -> None:
+        res = _post(client, parameters={"leg_mm": 200, **extra})
+        assert res.status_code == 422, res.text
+        assert next(iter(extra)) in res.text
+
+    def test_pdf_підписує_гиби_заготовку_й_отвори(self, client: TestClient) -> None:
+        pdf = PdfReader(io.BytesIO(_artifact(_post(client), "pdf")))
+        text = " ".join(pdf.pages[0].extract_text().split())
+        for part in ("BEND #1 DOWN R1", "BEND #2 DOWN R1", "216.64 × 216.64", "4 отвори Ø3.5"):
+            assert part in text, text
 
     def test_pdf_валідний_файл(self, client: TestClient) -> None:
         res = _post(client)
