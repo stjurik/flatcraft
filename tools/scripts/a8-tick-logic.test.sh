@@ -162,8 +162,15 @@ run_scenarios() {
   check "command(agy) — agy запускає сам себе → відмова" 1 "" -- \
     bash -c 'bash "$0" agy-settings "$1" "$2" /w/t1 2>/dev/null' "$LOGIC" "$TMP/agy-settings.json" "$TMP/tpl-agy.json"
   printf '%s\n' '{"allow":["read_file(@WT@)","command(pnpm *)"],"deny":["write_file(/tmp)"]}' >"$TMP/tpl-star.json"
-  check "command з * → відмова" 1 "" -- \
+  check "command з * всередині → відмова" 1 "" -- \
     bash -c 'bash "$0" agy-settings "$1" "$2" /w/t1 2>/dev/null' "$LOGIC" "$TMP/agy-settings.json" "$TMP/tpl-star.json"
+  # Рішення yurii 28.12.2026: усі команди, але agy сам себе не запускає.
+  printf '%s\n' '{"allow":["read_file(@WT@)","command(*)"],"deny":["write_file(/tmp)","command(agy)"]}' >"$TMP/tpl-all.json"
+  check "command(*) з deny command(agy) → приймається" 0 '["read_file(/w/t1)","command(*)"]' -- \
+    bash -c 'bash "$0" agy-settings "$1" "$2" /w/t1 | jq -c .permissions.allow' "$LOGIC" "$TMP/agy-settings.json" "$TMP/tpl-all.json"
+  printf '%s\n' '{"allow":["read_file(@WT@)","command(*)"],"deny":["write_file(/tmp)"]}' >"$TMP/tpl-all-nodeny.json"
+  check "command(*) без deny command(agy) → відмова" 1 "" -- \
+    bash -c 'bash "$0" agy-settings "$1" "$2" /w/t1 2>/dev/null' "$LOGIC" "$TMP/agy-settings.json" "$TMP/tpl-all-nodeny.json"
   printf '%s\n' '{"allow":["read_file(@WT@)"]}' >"$TMP/tpl-nodeny.json"
   check "без deny write_file(/tmp) → відмова" 1 "" -- \
     bash -c 'bash "$0" agy-settings "$1" "$2" /w/t1 2>/dev/null' "$LOGIC" "$TMP/agy-settings.json" "$TMP/tpl-nodeny.json"
@@ -361,7 +368,8 @@ if [[ -z "${A8_LOGIC_UNDER_TEST:-}" ]]; then
   mutate "backstop тестів завжди зелений" 's/  ((hit == 0))$/  true/'
   mutate "профіль: запис будь-куди пропущено" 's/select(\. != \$r and \. != \$w and/select(. != $r and/'
   mutate "профіль: читання будь-де пропущено" 's/select(\. != \$r and \. != \$w and/select(. != $w and/'
-  mutate "профіль: будь-який файловий дозвіл без * пропущено" 's/select(\. != \$r and \. != \$w and (test("^command/select((test("^(command|read_file|write_file)/'
+  mutate "профіль: будь-який файловий дозвіл без * пропущено" 's/select(\. != \$r and \. != \$w and \. != "command(\*)" and (test("^command/select((test("^(command|read_file|write_file)/'
+  mutate "профіль: command(*) без deny agy пропущено" 's/(\.deny | index("command(agy)")) != null/true/'
   mutate "профіль: command(agy) пропущено" 's/select(\. == "command(agy)")/select(. == "command(none)")/'
   mutate "профіль: * у команді пропущено" 's/A-Za-z0-9\._-\]+/A-Za-z0-9._ *-]+/'
   mutate "профіль без deny /tmp" 's/index("write_file(\/tmp)") != null/true/'
