@@ -52,9 +52,9 @@ a8_git_author_email: "agent@hart.local"
 
 # ─── Смуга виконавця gemini (orchestrator-autonomy.md §8, PR-B #262) ────────
 # Задача з `executor: gemini` іде в agy, а не в claude. Модель за замовчуванням —
-# Gemini 3.8 Flash (ідентифікатор — orchestrator-autonomy.md §3.1); поле `model`
+# Gemini 4 Neon (§8 п.2; Flash зник з agy 01.12.2026); поле `model`
 # задачі її перекриває.
-a8_gemini_model: gemini-3.8-flash-high
+a8_gemini_model: gemini-4-neon-medium
 # Де на A8 лежить agy і його логін. ВІДОМО: `command -v agy` під agent →
 # /usr/local/bin/agy (вивід yurii, #233, 19.10); налаштування дозволів agy —
 # ~/.gemini/antigravity-cli/settings.json (install-agy-permissions.sh).
