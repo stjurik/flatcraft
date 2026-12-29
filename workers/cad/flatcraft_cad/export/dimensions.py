@@ -27,6 +27,7 @@ from flatcraft_cad.templates.enclosed_shelf import EnclosedShelfBuildParameters
 from flatcraft_cad.templates.furniture_leg import FurnitureLegBuildParameters
 from flatcraft_cad.templates.l_bracket import LBracketBuildParameters
 from flatcraft_cad.templates.perforated_panel import PerforatedPanelBuildParameters
+from flatcraft_cad.templates.simple_shelf_bracket import SimpleShelfBracketBuildParameters
 from flatcraft_cad.templates.wall_shelf import WallShelfBuildParameters
 from flatcraft_cad.templates.z_bracket import ZBracketBuildParameters
 
@@ -39,6 +40,7 @@ FinishedDimsParams = (
     | PerforatedPanelBuildParameters
     | EnclosedShelfBuildParameters
     | FurnitureLegBuildParameters
+    | SimpleShelfBracketBuildParameters
 )
 
 
@@ -111,6 +113,17 @@ def compute_finished_dimensions(
             x_mm=max(params.plate_length_mm, params.foot_length_mm),
             y_mm=params.height_mm,
             z_mm=params.width_mm,
+        )
+    if (
+        isinstance(params, SimpleShelfBracketBuildParameters)
+        and template_slug == "simple_shelf_bracket"
+    ):
+        # Катет — зовнішній розмір в обох напрямках (стіна/дошка); поличка
+        # виступає на `flange_width_mm` уздовж Z.
+        return FinishedDimensions(
+            x_mm=params.leg_mm,
+            y_mm=params.leg_mm,
+            z_mm=params.flange_width_mm,
         )
     raise ValueError(
         f"невідома комбінація slug/параметрів для габаритів: slug={template_slug!r}, "
