@@ -18,6 +18,11 @@ import type { ExportRequest } from "@flatcraft/types";
 import { z } from "zod";
 
 import { furnitureLegBendRadiusMm } from "../geometry/furniture-leg.js";
+import {
+  simpleShelfBracketBendRadiusMm,
+  simpleShelfBracketEdgeMm,
+  simpleShelfBracketFlangeWidthMm,
+} from "../geometry/simple-shelf-bracket.js";
 import { computeBendAllowanceMm, computeKFactor } from "../k-factor.js";
 import type { BendMachineSpec } from "../spec.js";
 import { validateBend, type BendInput } from "./bend.js";
@@ -30,6 +35,10 @@ import { validateHoles, type HoleInput } from "./holes.js";
 import { validatePerforation, type PerforationIssue } from "./perforation.js";
 import { validateProfile, type ProfileIssue } from "./profile.js";
 import { validateSheet } from "./sheet.js";
+import {
+  validateSimpleShelfBracket,
+  validateSimpleShelfBracketMaterial,
+} from "./simple-shelf-bracket.js";
 import type { ValidationError } from "./types.js";
 
 export const ProblemErrorSchema = z.object({
@@ -145,6 +154,20 @@ export function bendInputFor(body: ExportRequest, spec: BendMachineSpec): BendIn
         bendLengthMm: p.width_mm,
       };
     }
+    case "simple_shelf_bracket": {
+      // Радіус похідний, як у ніжки; товщину поза переліком звітує `validateExportProfile`.
+      const p = body.parameters;
+      const innerRadiusMm = simpleShelfBracketBendRadiusMm(thicknessMm, spec);
+      if (innerRadiusMm === null) return null;
+      return {
+        materialCode,
+        thicknessMm,
+        innerRadiusMm,
+        angleDeg: p.bend_angle_deg,
+        flangeMm: simpleShelfBracketFlangeWidthMm(p.leg_mm, thicknessMm),
+        bendLengthMm: simpleShelfBracketEdgeMm(p.leg_mm),
+      };
+    }
   }
 }
 
@@ -230,6 +253,10 @@ export function validateExportBends(body: ExportRequest, spec: BendMachineSpec):
     const materialErrors = validateFurnitureLegMaterial(body.material_code);
     if (materialErrors.length > 0) return materialErrors;
   }
+  if (body.template_slug === "simple_shelf_bracket") {
+    const materialErrors = validateSimpleShelfBracketMaterial(body.material_code);
+    if (materialErrors.length > 0) return materialErrors;
+  }
   const input = bendInputFor(body, spec);
   if (!input) return [];
   const result = validateBend(input, spec);
@@ -299,6 +326,8 @@ export function validateExportProfile(body: ExportRequest): ProblemError[] {
     }
     case "furniture_leg":
       return validateFurnitureLeg(body.parameters, thicknessMm);
+    case "simple_shelf_bracket":
+      return validateSimpleShelfBracket(body.parameters, thicknessMm);
   }
 }
 
@@ -487,6 +516,17 @@ export function sheetDimensionsFor(
       if (ba === null) return null;
       const flats = p.plate_length_mm + p.height_mm + p.foot_length_mm - 4 * (t + r);
       return { widthMm: p.width_mm, heightMm: flats + 2 * ba };
+    }
+    case "simple_shelf_bracket": {
+      // Заготовка квадратна: від вільного краю однієї полички до зовнішнього
+      // краю другої (`unfold_simple_shelf_bracket`).
+      const p = body.parameters;
+      const r = simpleShelfBracketBendRadiusMm(t, spec);
+      if (r === null) return null;
+      const ba = tryComputeBendAllowanceMm(material, t, r, p.bend_angle_deg, spec);
+      if (ba === null) return null;
+      const sideMm = p.leg_mm + simpleShelfBracketFlangeWidthMm(p.leg_mm, t) + ba - 2 * (t + r);
+      return { widthMm: sideMm, heightMm: sideMm };
     }
   }
 }
