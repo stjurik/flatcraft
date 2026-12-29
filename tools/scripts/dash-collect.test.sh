@@ -41,8 +41,27 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 
 # Ізоляція від реальної машини: дефолтний OUT і ~/.flatcraft/ — лише тут, у T.
+# Якщо agy є в PATH, але HOME підмінено на порожній HOME_T без авторизації,
+# `agy models` у dash-roles.sh падає з error замість not_measured (як у CI) —
+# тому ізолюємо й DASH_AGY. Якщо задано GIT_OBJECT_DIRECTORY (контейнер A8),
+# тимчасові клони з $REPO_ROOT мають отримати власну .git/objects, а не писати
+# в GIT_OBJECT_DIRECTORY і не успадковувати GIT_ALTERNATE_OBJECT_DIRECTORIES
+# (інакше вкладений `git clone --depth 1` у сценарії 19 падає з «not our ref»).
 HOME_T="$T/home"
 mkdir -p "$HOME_T"
+export DASH_AGY="${DASH_AGY:-dash-collect-test-no-agy}"
+GIT_SRC_ALT=""
+if [[ -n "${GIT_OBJECT_DIRECTORY:-}" ]]; then
+  GIT_SRC_ALT="${GIT_OBJECT_DIRECTORY}${GIT_ALTERNATE_OBJECT_DIRECTORIES:+:$GIT_ALTERNATE_OBJECT_DIRECTORIES}"
+fi
+git_clone_src() { # git_clone_src [опції git clone…] <src> <dest>
+  if [[ -n "$GIT_SRC_ALT" ]]; then
+    env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+      git clone --upload-pack="env GIT_ALTERNATE_OBJECT_DIRECTORIES='$GIT_SRC_ALT' git-upload-pack" "$@"
+  else
+    git clone "$@"
+  fi
+}
 
 # mk <dir> <t5-тіло> <trend-тіло> — кладе заглушкові збирачі в <dir>. Третій, roles,
 # завжди ok: сценарії перевіряють конвеєр, а не кожен збирач окремо.
@@ -165,6 +184,34 @@ C="$T/c5c-compressed"; O="$T/o5c-compressed"
 mk "$C" "$ENV_T5_OK" 'echo "витік ::abcd:1234 у логах"'
 run "$C" "$O"
 assert_redacted "IPv6 стиснутий без ведучої групи (::abcd:1234)" "$O" IPv6 "::abcd:1234"
+
+# ─── 5d. межі IPv6 (#248): ідентифікатори коду з «::» — не IPv6; справжні адреси
+#         (після «:», з «::» в кінці, повна форма, loopback, link-local) — витік.
+#         Адреси поза документаційним діапазоном збираємо з частин (check-leak.sh).
+C="$T/c5d-code"; O="$T/o5d-code"
+mk "$C" "$ENV_T5_OK" 'echo "{\"schema_version\":1,\"section\":\"trend\",\"title\":\"T\",\"source\":\"s\",\"collected_at\":\"2026-10-08T12:00:00Z\",\"interval_s\":3600,\"status\":\"ok\",\"origin\":\"measured\",\"data\":{\"note\":\"std::string Namespace::Class::method() Foo::Bad Vec::new() my_mod::ab ::Default() ::cafe_ref x_ab::1 :: ::/0\"}}"'
+run "$C" "$O"
+if [[ "$(sec "$O" trend | jq -r .status)" == ok ]]; then
+  ok "межі IPv6 (#248): ідентифікатори з «::» (std::string, Namespace::Class, Foo::Bad, ::Default(), ::cafe_ref, x_ab::1, ::/0) — не витік"
+else
+  bad "межі IPv6 (#248): ідентифікатор з «::» хибно позначено витоком: $(sec "$O" trend)"
+fi
+
+IPV6_LOOP=":"":1"
+IPV6_LINK="fe80"":"":1"
+for pair in \
+  "після двокрапки|адреса:2001:db8::1, далі|2001:db8::1" \
+  "документаційна з «::» в кінці|мережа 2001:db8:: у конфігу|2001:db8::" \
+  "повна форма з 8 груп|адреса 2001:db8:0:0:0:0:0:1 тут|2001:db8:0:0:0:0:0:1" \
+  "loopback|слухає на ${IPV6_LOOP} порт|${IPV6_LOOP}" \
+  "link-local|сусід ${IPV6_LINK} у мережі|${IPV6_LINK}"; do
+  IFS='|' read -r label line secret <<<"$pair"
+  slug="${label//[^a-zA-Z0-9]/_}"
+  C="$T/c5d-${slug}-${RANDOM}"; O="$T/o5d-${slug}-${RANDOM}"
+  mk "$C" "$ENV_T5_OK" "printf '%s\n' '$line'"
+  run "$C" "$O"
+  assert_redacted "межі IPv6 (#248): $label" "$O" IPv6 "$secret"
+done
 
 while IFS='|' read -r label secret; do
   C="$T/c-tok-$label"; O="$T/o-tok-$label"
@@ -331,8 +378,8 @@ if [[ -z "${DASH_COLLECT_UNDER_TEST:-}" ]]; then
       RUN_REPO="$T/real-collectors-clone"
       # DASH_COLLECT_TEST_FORCE_CLONE_FAIL — лише для сценарію нижче (17): форсує
       # цю саму гілку відмови без потреби справді ламати git clone.
-      if [[ -n "${DASH_COLLECT_TEST_FORCE_CLONE_FAIL:-}" ]] || ! { git clone -q -- "$REPO_ROOT" "$RUN_REPO" 2>/dev/null &&
-        git -C "$RUN_REPO" update-ref refs/remotes/origin/main HEAD; }; then
+      if [[ -n "${DASH_COLLECT_TEST_FORCE_CLONE_FAIL:-}" ]] || ! { git_clone_src -q -- "$REPO_ROOT" "$RUN_REPO" 2>/dev/null &&
+        env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C "$RUN_REPO" update-ref refs/remotes/origin/main HEAD; }; then
         bad "сценарій 13–14: не вдалося підготувати клон із origin/main"
         RUN_REPO=""
       fi
@@ -377,14 +424,14 @@ if [[ -z "${DASH_COLLECT_UNDER_TEST:-}" && -z "${DASH_COLLECT_TEST_META_DONE:-}"
   REPO_ROOT="$(cd "$HERE/../.." && pwd)"
   if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     T17_CLONE="$T/t17-no-origin-main"
-    if git clone -q --depth 1 -- "file://$REPO_ROOT" "$T17_CLONE" 2>/dev/null; then
+    if git_clone_src -q --depth 1 -- "file://$REPO_ROOT" "$T17_CLONE" 2>/dev/null; then
       # Умову «немає origin/main» створюємо самі, а не сподіваємось на неї: git
       # clone --depth 1 джерела, що стоїть на гілці main (CI на push у main,
       # локальний запуск у ~/hart), лишає refs/remotes/origin/main — інакше
       # нижче FORCE_CLONE_FAIL узагалі не входив би в гілку підготовки клону.
-      git -C "$T17_CLONE" update-ref -d refs/remotes/origin/main 2>/dev/null || true
-      git -C "$T17_CLONE" update-ref -d refs/remotes/origin/HEAD 2>/dev/null || true
-      t17_out="$(env HOME="$HOME_T" DASH_COLLECT_TEST_FORCE_CLONE_FAIL=1 DASH_COLLECT_TEST_CI_SELFCHECK_DONE=1 \
+      env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C "$T17_CLONE" update-ref -d refs/remotes/origin/main 2>/dev/null || true
+      env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C "$T17_CLONE" update-ref -d refs/remotes/origin/HEAD 2>/dev/null || true
+      t17_out="$(env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES HOME="$HOME_T" DASH_COLLECT_TEST_FORCE_CLONE_FAIL=1 DASH_COLLECT_TEST_CI_SELFCHECK_DONE=1 \
         DASH_COLLECT_TEST_META_DONE=1 DASH_COLLECT_TEST_NO_MUTATE=1 \
         timeout 60 bash "$T17_CLONE/tools/scripts/dash-collect.test.sh" 2>&1)"
       t17_rc=$?
@@ -411,17 +458,17 @@ if [[ -z "${DASH_COLLECT_UNDER_TEST:-}" && -z "${DASH_COLLECT_TEST_CI_SELFCHECK_
     CI_CLONE="$T/ci-shallow-clone"
     # DASH_COLLECT_TEST_FORCE_DEPTH_CLONE_FAIL — лише для сценарію нижче (18):
     # форсує гілку відмови нижче без потреби справді ламати git clone.
-    if [[ -z "${DASH_COLLECT_TEST_FORCE_DEPTH_CLONE_FAIL:-}" ]] && git clone -q --depth 1 -- "file://$REPO_ROOT" "$CI_CLONE" 2>/dev/null; then
+    if [[ -z "${DASH_COLLECT_TEST_FORCE_DEPTH_CLONE_FAIL:-}" ]] && git_clone_src -q --depth 1 -- "file://$REPO_ROOT" "$CI_CLONE" 2>/dev/null; then
       # Умову «немає origin/main» створюємо самі (те саме пояснення, що в 17):
       # джерело на гілці main лишило б refs/remotes/origin/main і в цьому клоні.
-      git -C "$CI_CLONE" update-ref -d refs/remotes/origin/main 2>/dev/null || true
-      git -C "$CI_CLONE" update-ref -d refs/remotes/origin/HEAD 2>/dev/null || true
+      env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C "$CI_CLONE" update-ref -d refs/remotes/origin/main 2>/dev/null || true
+      env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C "$CI_CLONE" update-ref -d refs/remotes/origin/HEAD 2>/dev/null || true
       # Перевірку нижче лишаємо як самоконтроль ПІСЛЯ видалення: вона ловить
       # регресію, якщо видалення вище прибрати (мутант «update-ref -d вимкнено»).
-      if git -C "$CI_CLONE" rev-parse --verify -q origin/main >/dev/null 2>&1; then
+      if env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C "$CI_CLONE" rev-parse --verify -q origin/main >/dev/null 2>&1; then
         bad "самоперевірка CI-умови: клон --depth 1 має origin/main навіть після видалення рефу — умова CI не відтворена"
       else
-        ci_out="$(env DASH_COLLECT_TEST_CI_SELFCHECK_DONE=1 DASH_COLLECT_TEST_META_DONE=1 DASH_COLLECT_TEST_NO_MUTATE=1 \
+        ci_out="$(env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES DASH_COLLECT_TEST_CI_SELFCHECK_DONE=1 DASH_COLLECT_TEST_META_DONE=1 DASH_COLLECT_TEST_NO_MUTATE=1 \
           timeout 60 bash "$CI_CLONE/tools/scripts/dash-collect.test.sh" 2>&1)"
         ci_rc=$?
         if [[ $ci_rc -eq 0 ]]; then
@@ -474,10 +521,10 @@ if [[ -z "${DASH_COLLECT_UNDER_TEST:-}" && -z "${DASH_COLLECT_TEST_META_DONE:-}"
   REPO_ROOT="$(cd "$HERE/../.." && pwd)"
   if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     MAIN_CLONE="$T/main-branch-clone"
-    if git clone -q -- "file://$REPO_ROOT" "$MAIN_CLONE" 2>/dev/null &&
-      git -C "$MAIN_CLONE" checkout -q -B main 2>/dev/null &&
-      git -C "$MAIN_CLONE" update-ref refs/remotes/origin/main HEAD; then
-      main_out="$(env HOME="$HOME_T" DASH_COLLECT_TEST_MAIN_BRANCH_DONE=1 DASH_COLLECT_TEST_NO_MUTATE=1 \
+    if git_clone_src -q -- "file://$REPO_ROOT" "$MAIN_CLONE" 2>/dev/null &&
+      env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C "$MAIN_CLONE" checkout -q -B main 2>/dev/null &&
+      env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES git -C "$MAIN_CLONE" update-ref refs/remotes/origin/main HEAD; then
+      main_out="$(env -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES HOME="$HOME_T" DASH_COLLECT_TEST_MAIN_BRANCH_DONE=1 DASH_COLLECT_TEST_NO_MUTATE=1 \
         timeout 120 bash "$MAIN_CLONE/tools/scripts/dash-collect.test.sh" 2>&1)"
       main_rc=$?
       if [[ $main_rc -eq 0 ]]; then
@@ -536,6 +583,9 @@ if [[ -z "${DASH_COLLECT_UNDER_TEST:-}" && -z "${DASH_COLLECT_TEST_NO_MUTATE:-}"
   mutate "IPv6 голий «::» без hex-групи знову вважається адресою" \
     'IPV6_RE="$IPV6_RE|:(:[0-9A-Fa-f]{1,4}){1,7}"' \
     'IPV6_RE="$IPV6_RE|:((:[0-9A-Fa-f]{1,4}){1,7}|:)"'
+  mutate "IPv6-шаблон без меж" \
+    'IPV6_RE="(^|[^[:alnum:]_])(${IPV6_RE})([^[:alnum:]_]|\$)"' \
+    '# IPV6_RE без меж'
   mutate "IPv4-шаблон вимкнено" \
     'IPV4_RE="\\b${IPV4_OCTET}(\\.${IPV4_OCTET}){3}\\b"' \
     'IPV4_RE="no-match-at-all-xyz"'
