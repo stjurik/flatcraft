@@ -709,7 +709,7 @@ run_executor_scenarios() {
   tick
   grep -q "^run-agent claude -p" "$LOGS/runner-calls" && ! grep -q "^args agy" "$LOGS/runner-calls" &&
     ok "executor не задано → запущено claude, agy — ні" || bad "без executor: $(grep run-agent "$LOGS/runner-calls" | tail -1)"
-  ! grep -q "КОМАНДИ: дозволено лише" "$LOGS/runner-calls" && ok "промпт claude: правил команд agy немає" ||
+  ! grep -q "КОМАНДИ:" "$LOGS/runner-calls" && ok "промпт claude: правил команд agy немає" ||
     bad "промпт claude має правила команд agy"
   [[ "$(agent_env claude)" == "env claude executor=none token=set agy_home=" ]] &&
     ok "контейнер claude: токен Claude є, теки agy немає" || bad "середовище claude: $(agent_env claude)"
@@ -727,20 +727,19 @@ run_executor_scenarios() {
     ok "executor gemini → запущено agy з моделлю Flash за замовчуванням, claude — ні" ||
     bad "gemini: $(grep '^args' "$LOGS/runner-calls")"
   # Назви в промпті звіряємо з профілем: розширять чи звузять профіль — рядок мусить змінитись.
-  local cmds
-  cmds="$(jq -r '[.allow[] | capture("^command\\((?<c>.+)\\)$").c] | "\(.[:-1] | join(", ")) і \(.[-1])"' "$HERE/../agy/executor-permissions.json")"
-  grep -q "^КОМАНДИ: дозволено лише $cmds\. " "$LOGS/runner-calls" &&
-    grep -q "pnpm exec bash tools/scripts/" "$LOGS/runner-calls" &&
-    grep -q "замість bash X — pnpm exec bash X" "$LOGS/runner-calls" &&
-    ok "промпт agy називає команди профілю ($cmds) і як запускати скрипти" ||
-    bad "промпт agy без правил команд (профіль: $cmds)"
+  jq -e '(.allow | index("command(*)")) != null and (.deny | index("command(agy)")) != null' \
+    "$HERE/../agy/executor-permissions.json" >/dev/null &&
+    grep -q "^КОМАНДИ: дозволено всі, крім agy\. " "$LOGS/runner-calls" &&
+    grep -q "Оракул нижче запускай сам, дослівно, перш ніж" "$LOGS/runner-calls" &&
+    ok "промпт agy каже те саме, що профіль: усі команди, крім agy" ||
+    bad "промпт agy і профіль розійшлись: $(jq -c . "$HERE/../agy/executor-permissions.json")"
   grep -qx "agy-path /usr/local/bin/agy" "$LOGS/runner-calls" &&
     ok "agy — за абсолютним шляхом, не через PATH контейнера (node_modules/.bin)" ||
     bad "шлях agy: $(grep '^agy-path' "$LOGS/runner-calls")"
   [[ "$(agent_env agy)" == "env agy executor=gemini token= agy_home=set" ]] &&
     ok "контейнер agy: токена Claude немає, тека agy є" || bad "середовище agy: $(agent_env agy)"
   [[ "$(jq -c .permissions "$LOGS/agy-settings-seen" 2>/dev/null)" == \
-    "{\"allow\":[\"read_file($ROOT/wt/g)\",\"write_file($ROOT/wt/g)\",\"command(git)\",\"command(pnpm)\",\"command(uv)\"],\"deny\":[\"write_file(/tmp)\"]}" &&
+    "{\"allow\":[\"read_file($ROOT/wt/g)\",\"write_file($ROOT/wt/g)\",\"command(*)\"],\"deny\":[\"write_file(/tmp)\",\"command(agy)\"]}" &&
     "$(jq -r .model "$LOGS/agy-settings-seen")" == x ]] &&
     ok "agy бачить профіль «виконавець»: читання й запис лише worktree задачі" ||
     bad "профіль agy: $(cat "$LOGS/agy-settings-seen" 2>/dev/null)"
@@ -2515,7 +2514,7 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   # «убита» і забирає увагу. Замість неї нижче — інваріант, який досі правда.
   mutate "задача не рахується після запуску" 's/\n"\$GUARD" count >\/dev\/null\n\n# ─── 5′\./\n\n# ─── 5′./'
   mutate "промпт agy без правил команд" 's/  lane_rules="\n(.*?\n)*?"\n/  lane_rules=""\n/'
-  mutate "промпт agy: оракул дослівно, без pnpm exec" 's/Оракул нижче записано для супервізора[^"]*//'
+  mutate "промпт agy: не сказано запускати оракул" 's/Оракул нижче запускай сам[^"]*//'
   mutate "правила команд agy і в промпті claude" 's/lane_rules=""\nif \[\[ "\$executor" == gemini \]\]; then/lane_rules=""\nif true; then/'
   mutate "контейнер не вбивається при таймауті" 's/if \[\[ "\$rc" == 124 \]\] && ! ensure_container_gone "\$A8_CONTAINER_NAME"; then\n  container_stuck "\$A8_CONTAINER_NAME" "агент" count\nfi/:/'
   mutate "таймаут не переконується, що контейнер зник" 's/if \[\[ "\$rc" == 124 \]\] && ! ensure_container_gone "\$A8_CONTAINER_NAME"; then\n  container_stuck "\$A8_CONTAINER_NAME" "агент" count\nfi/[[ "\$rc" == 124 ]] \&\& "\$DOCKER" kill "\$A8_CONTAINER_NAME" >\/dev\/null 2>\&1/'
