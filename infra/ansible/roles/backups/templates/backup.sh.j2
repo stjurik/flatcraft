@@ -50,7 +50,7 @@ backup_db() {
   # ─── 2. age encrypt ──────────────────────────────────────────────────────
   echo "[$(date -u +%FT%TZ)] Encrypting…"
   age -r "$AGE_RECIPIENT" -o "$enc" "$raw" || { rm -f "$raw" "$enc"; return 1; }
-  rm -f "$raw"   # plaintext не лишаємо ні секунди
+  rm -f "$raw" || return 1   # plaintext не лишаємо ні секунди
 
   # ─── 3. Upload у R2 ──────────────────────────────────────────────────────
   echo "[$(date -u +%FT%TZ)] Uploading to r2://$R2_BUCKET/…"
@@ -60,7 +60,7 @@ backup_db() {
 
   # ─── 4. Cleanup local ────────────────────────────────────────────────────
   echo "[$(date -u +%FT%TZ)] Cleanup: keeping last $RETENTION_DAYS days locally."
-  find "$LOCAL_DIR" -name "flatcraft-$label-*.dump.age" -mtime "+$RETENTION_DAYS" -delete
+  find "$LOCAL_DIR" -name "flatcraft-$label-*.dump.age" -mtime "+$RETENTION_DAYS" -delete || return 1
 
   echo "[$(date -u +%FT%TZ)] Backup OK: $enc"
 }

@@ -38,7 +38,7 @@ docker compose -f docker-compose.prod.yml exec -T postgres \
     < flatcraft-db-20260518.dump
 ```
 
-Umami відновлюється так само, але з файла `flatcraft-umami-…` і з `-d umami` замість `-d "$POSTGRES_DB"`; на час відновлення сервіс `umami` зупинити.
+Umami відновлюється з файла `flatcraft-umami-…` у базу `umami`; відмінності від основної бази — `docs/08_DEPLOYMENT.md` §5.5.
 
 Раз на місяць — restore-test у staging. (TODO: автоматизувати через cron на іншому сервері.)
 

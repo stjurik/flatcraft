@@ -56,6 +56,12 @@ src=${*: -2:1}
 [[ "${FAIL:-}" == "rclone:$(cut -d' ' -f2 "$src")" ]] && exit 1
 cp "$src" "$R2/"
 SH
+# Прибирання старих копій: збій `find` не має ховатись за `Backup OK`.
+cat >"$tmp/bin/find" <<'SH'
+#!/usr/bin/env bash
+[[ -n "${FAIL:-}" && "$FAIL" == "find:"* && "$*" == *"flatcraft-${FAIL#find:}-"* ]] && exit 1
+exec /usr/bin/find "$@"
+SH
 chmod +x "$tmp"/bin/*
 
 run() { # run <сценарій> [збій] — тека L з копіями по 10 днів і добі для обох баз
@@ -106,6 +112,13 @@ for step in dump age rclone; do
   check "основна, збій $step: umami у сховищі, код 1" eval '[[ $code == 1 ]] && r2_is "$UMAMI"'
   check "основна, збій $step: дампа без шифру немає, старі копії цілі" \
     eval 'no_plain && old_left flatcraft-db-old.dump.age'
+  check "основна, збій $step: у журналі FAILED" grep -q "FAILED: основна база" "$D/log"
+done
+
+for l in db umami; do
+  run "find-$l" "find:$l"
+  check "$l, збій прибирання: обидві копії у сховищі, код 1, FAILED" \
+    eval '[[ $code == 1 ]] && r2_is "$MAIN" "$UMAMI" && [[ $(grep -c "Backup OK" "$D/log") == 1 ]] && grep -q FAILED "$D/log"'
 done
 
 ((fail)) && exit 1
