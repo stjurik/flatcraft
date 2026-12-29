@@ -16,6 +16,7 @@
 #                                                → зачеплені тести приймання (exit 1) | нічого (exit 0)
 #   a8-tick-logic.sh agy-settings <налаштування agy> <шаблон дозволів> <worktree>
 #                                                → налаштування з профілем «виконавець» (exit 0) | відмова (exit 1)
+#   a8-tick-logic.sh login-chunks <тека agy>     → уривки входу Google (exit 0) | немає (exit 1); вивід — секрет
 #   a8-tick-logic.sh quota-wait <файл> <epoch>   → "wait <epoch>" (exit 0) | "go[ expired|invalid]" (exit 1)
 #
 # Або `source` і виклик функцій a8_* напряму.
@@ -368,7 +369,7 @@ a8_agy_settings() {
 # нічим, і викликач відмовляє (fail closed).
 a8_login_chunks() {
   local out
-  out="$(find "$1" \( -name conversations -o -name brain -o -iname 'log*' -o -name '*.log' \) -prune -o \
+  out="$(find "$1" \( -name conversations -o -name brain -o -iname log -o -iname logs -o -name '*.log' \) -prune -o \
     -type f -size -5120k -print0 2>/dev/null |
     LC_ALL=C xargs -0 -r grep -ahoE '[A-Za-z0-9_+/.~-]{40,}' 2>/dev/null |
     LC_ALL=C awk '{ for (i = 9; i + 23 <= length($0); i += 24) {
