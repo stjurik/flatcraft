@@ -34,6 +34,7 @@ from flatcraft_cad.templates.perforated_panel import (
     CORNER_HOLE_DIAMETER_MM,
     PerforatedPanelBuildParameters,
 )
+from flatcraft_cad.templates.simple_shelf_bracket import SimpleShelfBracketBuildParameters
 from flatcraft_cad.templates.wall_shelf import WallShelfBuildParameters
 from flatcraft_cad.templates.z_bracket import ZBracketBuildParameters
 
@@ -1065,3 +1066,99 @@ def unfold_furniture_leg_with_holes(
         hole_cols=params.hole_cols,
     )
     return replace(blank, holes=holes)
+
+
+@dataclass(frozen=True)
+class UnfoldedSimpleShelfBracket:
+    """Розгортка полицетримача простого (`docs/parts/simple_shelf_bracket.md` §4/§8).
+
+    Координати — ті самі, що й у фінальній 3D-деталі (гусет не рухається при
+    гибці, лише поличка виходить з площини): X від стіни, Y вгору, кут
+    «стіна—дошка» у (0, 0). `outline` — 8 вершин заготовки за периметром
+    (DXF LWPOLYLINE-порядок); `bend_lines` — 2 лінії гибу; `holes` — 4 отвори
+    (по 2 на кожній поличці).
+    """
+
+    leg_mm: float
+    thickness_mm: float
+    bend_radius_mm: float
+    strap_width_mm: float
+    edge_mm: float
+    """e = strap_width_mm·√2 — довжина полички вздовж гибу."""
+    flange_width_mm: float
+    hole_diameter_mm: float
+    bend_allowance_mm: float
+    corner_offset_mm: float
+    """s = t + R — від кута заготовки до початку плоскої частини."""
+    free_edge_mm: float
+    """m — координата вільного краю полички (може бути від'ємною)."""
+    outline: tuple[tuple[float, float], ...]
+    bend_lines: tuple[BendLine2D, BendLine2D]
+    holes: tuple[Hole2D, Hole2D, Hole2D, Hole2D]
+
+
+def unfold_simple_shelf_bracket(
+    params: SimpleShelfBracketBuildParameters,
+    k_factor: float,
+    hole_to_bend_coefficient: float,
+) -> UnfoldedSimpleShelfBracket:
+    """Розгортає полицетримач: 8-кутна заготовка + 2 гиби + 4 отвори.
+
+    Формули — специфікація §4/§Архітектор: радіус гибу не вибирають
+    (найменший дозволений за товщиною), правило «отвір — гиб» сильніше за
+    «посередині» — відстань від початку гибу (`c`), не від лінії гибу.
+    """
+    leg = params.leg_mm
+    t = params.thickness_mm
+    r = params.bend_radius_mm
+    w = params.strap_width_mm
+    f = params.flange_width_mm
+    d = params.hole_diameter_mm
+
+    s = t + r
+    edge = w * math.sqrt(2)
+    ba = compute_bend_allowance(
+        angle_deg=float(params.bend_angle_deg), inner_radius_mm=r, thickness_mm=t, k_factor=k_factor
+    )
+    flat = f - s  # g — плоска частина полички (без гибу)
+    if flat <= 0:
+        raise ValueError(f"simple_shelf_bracket: flange_width_mm={f} too small for bend (t+r={s})")
+    free_edge = s - ba - flat  # m
+    if leg - edge <= s:
+        raise ValueError(
+            f"simple_shelf_bracket: leg_mm={leg} too short for strap_width_mm={w} (s={s})"
+        )
+
+    center_offset = max(flat / 2.0, hole_to_bend_coefficient * t + r + d / 2.0)
+    hole_pos = s - ba - center_offset
+
+    wall = ((free_edge, -leg), (free_edge, edge - leg), (s, edge - leg))
+    board = ((leg - edge, -s), (leg - edge, -free_edge), (leg, -free_edge), (leg, -s))
+    outline = (*wall, *board, (s, -leg))
+
+    bend_lines = (
+        BendLine2D(x1_mm=s - ba / 2.0, y1_mm=-leg, x2_mm=s - ba / 2.0, y2_mm=edge - leg),
+        BendLine2D(x1_mm=leg - edge, y1_mm=ba / 2.0 - s, x2_mm=leg, y2_mm=ba / 2.0 - s),
+    )
+    holes = (
+        Hole2D(x_mm=hole_pos, y_mm=edge / 3.0 - leg, diameter_mm=d),
+        Hole2D(x_mm=hole_pos, y_mm=2.0 * edge / 3.0 - leg, diameter_mm=d),
+        Hole2D(x_mm=leg - edge / 3.0, y_mm=-hole_pos, diameter_mm=d),
+        Hole2D(x_mm=leg - 2.0 * edge / 3.0, y_mm=-hole_pos, diameter_mm=d),
+    )
+
+    return UnfoldedSimpleShelfBracket(
+        leg_mm=leg,
+        thickness_mm=t,
+        bend_radius_mm=r,
+        strap_width_mm=w,
+        edge_mm=edge,
+        flange_width_mm=f,
+        hole_diameter_mm=d,
+        bend_allowance_mm=ba,
+        corner_offset_mm=s,
+        free_edge_mm=free_edge,
+        outline=outline,
+        bend_lines=bend_lines,
+        holes=holes,
+    )
