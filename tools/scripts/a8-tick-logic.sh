@@ -320,8 +320,10 @@ a8_acceptance_violations() {
 #
 # Охорона шаблону (fail closed — профіль ширший за задум не віддається):
 #   - читання і запис — рівно worktree задачі;
-#   - команди — лише command(<ім'я>) без `*` і пробілів, і не сам agy: agy, що
-#     запускає себе, обходить власні дозволи (install-agy-permissions.sh);
+#   - команди — command(<ім'я>) без пробілів або рівно command(*): рішення yurii
+#     28.12.2026 для всіх задач Gemini, бо їхня межа — контейнер, як у Claude (README);
+#   - command(*) — лише разом із deny command(agy): agy, що запускає себе, обходить
+#     власні дозволи (install-agy-permissions.sh); самого command(agy) в allow немає;
 #   - deny write_file(/tmp): agy пускає /tmp сам, без правила (зонд 2026-09-24).
 a8_agy_settings() {
   local settings="$1" template="$2" wt="$3" want bad
@@ -335,13 +337,17 @@ a8_agy_settings() {
     return 1
   }
   bad="$(jq -r --arg r "read_file($wt)" --arg w "write_file($wt)" '.allow[]
-    | select(. != $r and . != $w and (test("^command\\([A-Za-z0-9._-]+\\)$") | not))' <<<"$want")"
+    | select(. != $r and . != $w and . != "command(*)" and (test("^command\\([A-Za-z0-9._-]+\\)$") | not))' <<<"$want")"
   bad+="$(jq -r '.allow[] | select(. == "command(agy)")' <<<"$want")"
   if [[ -n "$bad" ]]; then
-    echo "відмова: у шаблоні дозвіл ширший за «worktree + команди тестів»:" >&2
+    echo "відмова: у шаблоні дозвіл, якого профіль виконавця не має:" >&2
     sed 's/^/  ✗ /' <<<"$bad" >&2
     return 1
   fi
+  jq -e '(.allow | index("command(*)")) == null or (.deny | index("command(agy)")) != null' <<<"$want" >/dev/null || {
+    echo "відмова: у шаблоні command(*) без deny command(agy)" >&2
+    return 1
+  }
   jq -e '.deny | index("write_file(/tmp)") != null' <<<"$want" >/dev/null || {
     echo "відмова: у шаблоні немає deny write_file(/tmp)" >&2
     return 1
