@@ -16,6 +16,7 @@
 #                                                → зачеплені тести приймання (exit 1) | нічого (exit 0)
 #   a8-tick-logic.sh agy-settings <налаштування agy> <шаблон дозволів> <worktree>
 #                                                → налаштування з профілем «виконавець» (exit 0) | відмова (exit 1)
+#   a8-tick-logic.sh login-chunks <тека agy>     → уривки входу Google (exit 0) | немає (exit 1); вивід — секрет
 #   a8-tick-logic.sh quota-wait <файл> <epoch>   → "wait <epoch>" (exit 0) | "go[ expired|invalid]" (exit 1)
 #
 # Або `source` і виклик функцій a8_* напряму.
@@ -332,8 +333,8 @@ a8_agy_settings() {
     return 1
   }
   [[ -f "$settings" ]] || { echo "відмова: немає налаштувань agy $settings" >&2; return 1; }
-  want="$(jq --arg wt "$wt" '{allow: [.allow[] | gsub("@WT@"; $wt)], deny: (.deny // [])}' "$template" 2>/dev/null)" || {
-    echo "відмова: шаблон $template не читається як JSON з allow" >&2
+  want="$(jq --arg wt "$wt" '{allow: [.allow[] | gsub("@WT@"; $wt)], deny: ((.deny // []) | if type == "array" then . else error("deny") end)}' "$template" 2>/dev/null)" || {
+    echo "відмова: шаблон $template не читається як JSON з масивами allow і deny" >&2
     return 1
   }
   bad="$(jq -r --arg r "read_file($wt)" --arg w "write_file($wt)" '.allow[]
@@ -353,6 +354,29 @@ a8_agy_settings() {
     return 1
   }
   jq --argjson p "$want" '.permissions = $p' "$settings"
+}
+
+# ─── Значення входу Google ──────────────────────────────────────────────────
+# a8_login_chunks <тека налаштувань agy> — уривки довгих випадкових рядків із теки
+# (токени входу), по одному на рядок. Тік звіряє з ними коміти перед push. УВАГА:
+# вивід — секрет; викликач тримає його у змінній, не в журналі й не в аргументах.
+#
+# Уривок — 24 знаки зсередини рядка від 40 знаків (з 8-го, далі кроком 24): так збіг не
+# залежить від сусіднього знака, переносу посередині чи того, що взяли лише частину.
+# Уривок мусить мати великі й малі літери та цифри — шляхи й назви сюди не потрапляють.
+# Історія розмов і логи входу не містять, а чужих рядків у них багато, тож їх пропущено.
+# Формату файлів agy не знаємо, тож читаємо всі решту. Жодного уривка — код 1: звіряти
+# нічим, і викликач відмовляє (fail closed).
+a8_login_chunks() {
+  local out
+  out="$(find "$1" \( -name conversations -o -name brain -o -iname log -o -iname logs -o -name '*.log' \) -prune -o \
+    -type f -size -5120k -print0 2>/dev/null |
+    LC_ALL=C xargs -0 -r grep -ahoE '[A-Za-z0-9_+/.~-]{40,}' 2>/dev/null |
+    LC_ALL=C awk '{ for (i = 9; i + 23 <= length($0); i += 24) {
+      c = substr($0, i, 24); if (c ~ /[A-Z]/ && c ~ /[a-z]/ && c ~ /[0-9]/) print c } }' |
+    LC_ALL=C sort -u)"
+  [[ -n "$out" ]] || return 1
+  printf '%s\n' "$out"
 }
 
 # ─── Пауза після quota ──────────────────────────────────────────────────────
@@ -392,9 +416,10 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     should-pause) a8_should_pause "$@" ;;
     acceptance-violations) a8_acceptance_violations "$@" ;;
     agy-settings) a8_agy_settings "$@" ;;
+    login-chunks) a8_login_chunks "$@" ;;
     quota-wait) a8_quota_wait "$@" ;;
     *)
-      echo "використання: $0 {validate|guard-state|classify|should-pause|acceptance-violations|agy-settings|quota-wait} ..." >&2
+      echo "використання: $0 {validate|guard-state|classify|should-pause|acceptance-violations|agy-settings|login-chunks|quota-wait} ..." >&2
       exit 1
       ;;
   esac
