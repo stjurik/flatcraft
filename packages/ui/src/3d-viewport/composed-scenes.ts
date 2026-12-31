@@ -15,6 +15,7 @@ import { CornerAngleScene } from "./corner-angle-scene.js";
 import { EnclosedShelfScene } from "./enclosed-shelf-scene.js";
 import { FurnitureLegScene } from "./furniture-leg-scene.js";
 import { PerforatedPanelScene } from "./perforated-panel-scene.js";
+import { SimpleShelfBracketScene } from "./simple-shelf-bracket-scene.js";
 import { WallShelfScene } from "./wall-shelf-scene.js";
 
 export interface ComposedSceneProps {
@@ -45,4 +46,6 @@ export const COMPOSED_SCENES: Partial<Record<string, ComposedSceneComponent>> = 
   // furniture_leg — C-профіль (extrude) + отвори монтажної пластини на тих самих
   // координатах, що й у DXF.
   furniture_leg: FurnitureLegScene as ComposedSceneComponent,
+  // simple_shelf_bracket — похила смуга (extrude) + дві полички з отворами.
+  simple_shelf_bracket: SimpleShelfBracketScene as ComposedSceneComponent,
 };

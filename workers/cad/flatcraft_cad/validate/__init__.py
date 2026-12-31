@@ -41,6 +41,11 @@ from flatcraft_cad.validate.sheet import (
     validate_export_sheet,
     validate_sheet,
 )
+from flatcraft_cad.validate.simple_shelf_bracket import (
+    SimpleShelfBracketError,
+    validate_export_simple_shelf_bracket,
+    validate_simple_shelf_bracket,
+)
 from flatcraft_cad.validate.types import (
     ParameterTypeError,
     sanitize_for_gates,
@@ -58,6 +63,7 @@ __all__ = [
     "PerforationError",
     "ProfileError",
     "SheetError",
+    "SimpleShelfBracketError",
     "load_spec",
     "sanitize_for_gates",
     "validate_bend",
@@ -70,6 +76,7 @@ __all__ = [
     "validate_export_perforation",
     "validate_export_profile",
     "validate_export_sheet",
+    "validate_export_simple_shelf_bracket",
     "validate_export_types",
     "validate_furniture_leg",
     "validate_hole_shape",
@@ -77,5 +84,6 @@ __all__ = [
     "validate_perforation",
     "validate_profile",
     "validate_sheet",
+    "validate_simple_shelf_bracket",
     "validate_types",
 ]
