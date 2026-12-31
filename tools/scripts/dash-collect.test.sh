@@ -179,6 +179,24 @@ age|AGE-SECRET-KEY-1QYQSZQGPQYQSZQ
 privkey|-----BEGIN RSA PRIVATE KEY-----
 EOF
 
+# ─── 7a. адреса одразу після нового рядка чи табуляції в JSON-рядку або в ключі:
+#         у сирому виводі перед нею стоїть літера з «\n» / «\t», тож межа слова її
+#         не бачить. Збирач тут друкує JSON через jq, як справжні.
+#         Адресу link-local складено з частин (check-leak.sh).
+IPV6_LL="fe80"":"":1"
+for pair in \
+  "IPv4 після \\n|IPv4|192.0.2.77|{note: (\"a\\n\" + \$s)}" \
+  "IPv4 після \\t|IPv4|192.0.2.77|{note: (\"a\\t\" + \$s)}" \
+  "IPv6 після \\t|IPv6|${IPV6_LL}|{note: (\"a\\t\" + \$s)}" \
+  "IPv4 у ключі після \\n|IPv4|192.0.2.77|{(\"a\\n\" + \$s): 1}"; do
+  IFS='|' read -r label type secret data <<<"$pair"
+  slug="${label//[^a-zA-Z0-9]/_}"
+  C="$T/c7a-$slug"; O="$T/o7a-$slug"
+  mk "$C" "$ENV_T5_OK" "jq -n --arg s '$secret' '{schema_version: 1, section: \"trend\", title: \"T\", source: \"s\", collected_at: \"2026-10-08T12:00:00Z\", interval_s: 3600, status: \"ok\", origin: \"measured\", data: $data}'"
+  run "$C" "$O"
+  assert_redacted "розкодований JSON: $label" "$O" "$type" "$secret"
+done
+
 LEAK_FILE="$T/leak-origin-host"
 printf '%s\n' "server.privatecorp.internal-fake" >"$LEAK_FILE"
 C="$T/c7"; O="$T/o7"
@@ -524,6 +542,12 @@ if [[ -z "${DASH_COLLECT_UNDER_TEST:-}" && -z "${DASH_COLLECT_TEST_NO_MUTATE:-}"
   mutate "DASH_LEAK_FILE не читається" \
     'if [[ -r "$LEAK_FILE" && -s "$LEAK_FILE" ]]; then' \
     'if false; then'
+  mutate "розкодовані рядки JSON не перевіряються" \
+    "jq -r '.. | strings, (objects | keys_unsorted[])'" \
+    "true jq"
+  mutate "ключі JSON не перевіряються" \
+    '.. | strings, (objects | keys_unsorted[])' \
+    '.. | strings'
   mutate "збій одного збирача зупиняє весь збір" \
     'data="$(jq -nc --arg reason "$reason" '"'"'{error: $reason}'"'"')"' \
     'data="$(jq -nc --arg reason "$reason" '"'"'{error: $reason}'"'"')"; exit 1'
