@@ -17,6 +17,7 @@ import {
   CORNER_ANGLE_DEFAULT_PARAMETERS,
   ENCLOSED_SHELF_DEFAULT_PARAMETERS,
   FURNITURE_LEG_DEFAULT_PARAMETERS,
+  SIMPLE_SHELF_BRACKET_DEFAULT_PARAMETERS,
   L_BRACKET_DEFAULT_PARAMETERS,
   PERFORATED_PANEL_DEFAULT_PARAMETERS,
   WALL_SHELF_DEFAULT_PARAMETERS,
@@ -190,6 +191,18 @@ export const SEED_TEMPLATES: ReadonlyArray<TemplateSeed> = [
     isPublished: true,
     defaultParameters: FURNITURE_LEG_DEFAULT_PARAMETERS,
     previewImageUrl: "/template-previews/furniture_leg.png",
+  },
+  {
+    slug: "simple_shelf_bracket",
+    nameUk: "Полицетримач простий",
+    nameEn: "Simple shelf bracket",
+    descriptionUk:
+      "Діагональний кронштейн під полицю: похила смуга й дві полички з отворами. На полицю потрібно два.",
+    descriptionEn:
+      "Diagonal shelf bracket: an inclined strap with two drilled flanges. You need two per shelf.",
+    isPublished: true,
+    defaultParameters: SIMPLE_SHELF_BRACKET_DEFAULT_PARAMETERS,
+    previewImageUrl: "/template-previews/simple_shelf_bracket.png",
   },
   {
     slug: "enclosed_shelf",
