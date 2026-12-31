@@ -103,8 +103,8 @@ describe("STANDARD_THICKNESSES_MM", () => {
 });
 
 describe("SEED_TEMPLATES", () => {
-  it("містить 7 шаблонів (6 published part + 1 unpublished base для products)", () => {
-    expect(SEED_TEMPLATES).toHaveLength(7);
+  it("містить 8 шаблонів (7 published part + 1 unpublished base для products)", () => {
+    expect(SEED_TEMPLATES).toHaveLength(8);
   });
 
   it("Phase 2.10 шаблони опубліковано у каталозі (Phase 3.0 PR 8b: enclosed_shelf → Виріб)", () => {
@@ -116,6 +116,7 @@ describe("SEED_TEMPLATES", () => {
       "furniture_leg",
       "l_bracket",
       "perforated_panel",
+      "simple_shelf_bracket",
       "wall_shelf",
       "z_bracket",
     ]);
@@ -129,6 +130,7 @@ describe("SEED_TEMPLATES", () => {
       "furniture_leg",
       "l_bracket",
       "perforated_panel",
+      "simple_shelf_bracket",
       "wall_shelf",
       "z_bracket",
     ]);

@@ -37,6 +37,7 @@ const TEMPLATES: ReadonlyArray<TemplateSpec> = [
   { slug: "wall_shelf", viewportTestId: "wall-shelf-viewport" },
   { slug: "perforated_panel", viewportTestId: "perforated-panel-viewport" },
   { slug: "furniture_leg", viewportTestId: "furniture-leg-viewport" },
+  { slug: "simple_shelf_bracket", viewportTestId: "simple-shelf-bracket-viewport" },
   // Шаблон неопублікований — його студія живе на сторінці Виробу.
   {
     slug: "enclosed_shelf",

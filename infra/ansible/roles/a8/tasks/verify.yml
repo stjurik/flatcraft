@@ -1851,16 +1851,41 @@
       changed_when: false
       failed_when: false
 
+    - name: V26j — count the pieces of the Google login the tick will look for in commits
+      # Лише кількість: самі уривки — секрет. Нуль означає, що кожна задача Gemini
+      # впаде на `login-guard: … нічим` (крок 6a″ тіка), і знати це треба до черги.
+      ansible.builtin.shell: |
+        set -o pipefail
+        bash /usr/local/lib/a8/a8-tick-logic.sh login-chunks {{ a8_agy_config_dir | quote }} | wc -l
+      args:
+        executable: /bin/bash
+      register: a8_v_login_chunks
+      changed_when: false
+      failed_when: false
+
+    - name: V26h — read which model the machine gives to Gemini tasks
+      # З машини, а не зі змінної play: `--tags verify` не доводить, що роль
+      # застосовано, і проба схвалила б модель, якої тік не бере (інваріант 7).
+      ansible.builtin.slurp:
+        src: "{{ a8_config_dir }}/a8.env"
+      register: a8_v_agy_env
+      changed_when: false
+      failed_when: false
+
     - name: V26h — agy really runs a command with arguments under the executor profile
       # Справжній виклик моделі; навіщо й що саме доводить — у шапці скрипта. Текст
       # скрипта йде через stdin: тимчасового файла, якого agent не прочитав би, немає.
+      # Без профілю виконавця в копії (V26c) виклику немає: він нічого не довів би.
+      when: a8_v_agy_copy.rc == 0
       ansible.builtin.command:
         argv:
           - bash
           - -s
           - --
           - "{{ a8_logs_dir }}/agy-verify"
-          - "{{ a8_gemini_model }}"
+          - >-
+            {{ ((a8_v_agy_env.content | default('') | b64decode)
+                | regex_findall('(?m)^A8_GEMINI_MODEL=(\S+)') + ['']) | first }}
           - "{{ a8_container_home }}"
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../tools/scripts/a8-agy-command-probe.sh') }}"
       environment:
@@ -2389,15 +2414,26 @@
     success_msg: "{{ a8_v_manual.stdout | default('') }}"
     quiet: true
 
+- name: V26j — the tick can recognise the Google login in commits
+  ansible.builtin.assert:
+    that:
+      - a8_v_login_chunks.rc == 0
+      - a8_v_login_chunks.stdout | int > 0
+    fail_msg: >-
+      У {{ a8_agy_config_dir }} не знайдено значень входу, схожих на токен: тік відмовить кожній задачі Gemini
+      (login-guard). Задачі Gemini в чергу НЕ ставити; або agy не залогінений, або змінив формат зберігання
+    success_msg: "вхід Google розпізнається: уривків — {{ a8_v_login_chunks.stdout }}"
+
 # Остання навмисно: вона залежить від моделі, мережі й квоти, і її падіння не мусить
 # ховати решту перевірок машини, зокрема V26g і V20 (рецензія Hydrogen, #470).
 - name: V26i — the executor can run commands, not only read and write files
   ansible.builtin.assert:
     that:
-      - "'AGY_COMMAND_OK' in a8_v_agy_command.stdout_lines"
+      - "'AGY_COMMAND_OK' in (a8_v_agy_command.stdout_lines | default([]))"
     fail_msg: >-
       agy не виконав `bash probe.sh` з профілем виконавця: {{ a8_v_agy_command.stdout_lines | default([]) | join(' | ') }}.
       soft-denying … "RunCommand" — профіль не пускає команду, пробну задачу в чергу НЕ повертати;
       AGY_COMMAND_OK_VIA_CONFIG_JSON — ця версія agy читає дозволи команд з config/config.json, а не з settings.json;
+      порожньо — копії профілю немає (дивись V26c у повідомленні V26g) або у a8.env немає A8_GEMINI_MODEL (застосувати роль);
       відмови в рядку немає — квота, мережа чи модель: повторити `--tags verify` пізніше
     success_msg: "agy виконав команду з аргументом у контейнері під профілем виконавця"

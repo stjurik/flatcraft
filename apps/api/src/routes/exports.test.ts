@@ -5,7 +5,11 @@
  * final state. SSE-streaming тестується окремо в integration (e2e),
  * бо app.inject() не тримає persistent connection.
  */
-import { FURNITURE_LEG_DEFAULT_PARAMETERS, type EventPayload } from "@flatcraft/types";
+import {
+  FURNITURE_LEG_DEFAULT_PARAMETERS,
+  SIMPLE_SHELF_BRACKET_DEFAULT_PARAMETERS,
+  type EventPayload,
+} from "@flatcraft/types";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -239,6 +243,38 @@ describe("POST /exports — async flow", () => {
         payload: {
           template_slug: "furniture_leg",
           parameters: FURNITURE_LEG_DEFAULT_PARAMETERS,
+          material_code,
+          thickness_mm,
+        },
+      });
+      expect(res.statusCode).toBe(status);
+      if (code !== null) {
+        expect(res.body).toContain(code);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each([
+    [2, "cold_rolled_steel", 202, null],
+    [4, "cold_rolled_steel", 422, "THICKNESS_NOT_ALLOWED"],
+    [3, "stainless_304", 202, null],
+    [2, "aluminum_5754", 422, "MATERIAL_NOT_ALLOWED"],
+  ] as const)(
+    "simple_shelf_bracket t=%d мм, %s → %d",
+    async (thickness_mm, material_code, status, code) => {
+      fetchSpy.mockResolvedValue(
+        new Response(JSON.stringify(UPSTREAM_OK_BODY), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      const res = await app.inject({
+        method: "POST",
+        url: "/exports",
+        payload: {
+          template_slug: "simple_shelf_bracket",
+          parameters: SIMPLE_SHELF_BRACKET_DEFAULT_PARAMETERS,
           material_code,
           thickness_mm,
         },

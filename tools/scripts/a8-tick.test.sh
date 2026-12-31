@@ -22,6 +22,9 @@ TICK_SRC="${A8_TICK_UNDER_TEST:-$ROLE/a8-tick.sh.j2}"
 # агента» один одному — сценарій 20k закінчувався раніше, і мутанти виживали
 # випадково (#243, червоний main 15.10).
 HANG_S="30.$$"
+# «Вхід Google» для заглушок: довгий рядок із великими, малими літерами й цифрами.
+LOGIN_STUB="$(printf 'Stub%dLogin' 1 2 3 4 5 6)"
+export LOGIN_STUB
 fail=0
 say() { [[ -z "${QUIET:-}" ]] && echo "$@"; return 0; }
 ok() { say "✓ $1"; }
@@ -70,7 +73,7 @@ ENV
   # Тік мусить скопіювати логін і ЗАМІНИТИ профіль у копії, хостову не чіпаючи.
   mkdir -p "$ROOT/gemini/antigravity-cli"
   echo '{"model":"x","permissions":{"allow":["write_file(*)"]}}' >"$ROOT/gemini/antigravity-cli/settings.json"
-  echo google-login >"$ROOT/gemini/oauth.json"
+  printf '{"t":"%s"}\n' "$LOGIN_STUB" >"$ROOT/gemini/oauth.json"
   render "$TICK_SRC" "$BIN/a8-tick"
   render "$ROLE/a8-guard.sh.j2" "$BIN/a8-guard"
   render "$ROLE/a8-journal.sh.j2" "$BIN/a8-journal"
@@ -253,6 +256,21 @@ case "${AGENT_MODE:-commit}" in
       echo "$TMPR/elsewhere/objects" >"$A8_OBJ_DIR/info/alternates"
     fi
     echo '{"type":"result","is_error":false,"result":"done"}' ;;
+  leak-*)
+    # Вхід Google (уривок заглушки) у різних місцях коміту; `good` — оракул зелений.
+    c() { git -C "$wt" -c user.email=a@a -c user.name=a commit -q "$@"; }
+    echo GOOD >"$wt/result.txt"
+    case "$AGENT_MODE" in
+      leak-file) printf 'x %s y\n' "$LOGIN_STUB" >"$wt/notes.txt" ;;
+      leak-part) printf '%s\n' "${LOGIN_STUB:5:45}" >"$wt/notes.txt" ;;
+      leak-binary) printf '\000\001%s\000' "$LOGIN_STUB" >"$wt/notes.bin" ;;
+      leak-name) echo x >"$wt/$LOGIN_STUB.txt" ;;
+      leak-gone) echo "$LOGIN_STUB" >"$wt/notes.txt"; git -C "$wt" add -A; c -m one; rm "$wt/notes.txt" ;;
+      leak-base) echo more >>"$wt/fixture.txt" ;;
+    esac
+    git -C "$wt" add -A
+    if [[ "$AGENT_MODE" == leak-message ]]; then c -m "work $LOGIN_STUB"; else c -m work; fi
+    echo done ;;
   dirty)
     # #294: стартовий коміт (ncommits=1 пройде крок 6), далі — НЕЗАКОМІЧЕНА
     # робота: модифікований трекований CLAUDE.md (M) + новий untracked
@@ -793,6 +811,35 @@ run_executor_scenarios() {
   enqueue 001-g "$(gem g 'grep -q GOOD result.txt' '{"acceptance_tests":["tests/acc.test.sh"]}')"
   AGENT_MODE=good tick
   [[ "$(jl .result)" == no-credential ]] && ok "контроль: тест приймання не чіпали → прийнято" || bad "контроль тестів приймання: $(last)"
+  teardown
+
+  # 26d″. Значення входу Google у коміті → failed до оракула, у журналах значення немає.
+  local where
+  for where in file part binary name gone message; do
+    setup
+    enqueue 001-g "$(gem g 'grep -q GOOD result.txt')"
+    AGENT_MODE="leak-$where" tick
+    [[ "$(jl .result)" == failed && "$(jl .detail)" == "login-guard: у комітах гілки"* && "$(jl .oracle_rc)" == - &&
+      -e "$QD/failed/001-g.json" ]] && ! grep -rqF "${LOGIN_STUB:8:24}" "$LOGS" &&
+      ok "вхід Google у коміті ($where) → failed, значення в журналах немає" || bad "вхід у коміті ($where): $(last)"
+    teardown
+  done
+  setup
+  echo "$LOGIN_STUB" >"$ROOT/seed/fixture.txt"
+  git -C "$ROOT/seed" add fixture.txt
+  git -C "$ROOT/seed" -c user.email=a@a -c user.name=a commit -q -m fixture
+  git -C "$ROOT/seed" push -q origin HEAD:main
+  printf '{"t":"%s","n":"%s"}\n' "$LOGIN_STUB" "$(rev <<<"$LOGIN_STUB")" >"$ROOT/gemini/oauth.json"
+  enqueue 001-g "$(gem g 'grep -q GOOD result.txt')"
+  AGENT_MODE=leak-base tick
+  [[ "$(jl .result)" == no-credential ]] && ok "рядок, що вже є в базі, — не секрет → прийнято" || bad "рядок із бази: $(last)"
+  teardown
+  setup
+  echo '{"t":"short"}' >"$ROOT/gemini/oauth.json"
+  enqueue 001-g "$(gem g 'grep -q GOOD result.txt')"
+  AGENT_MODE=good tick
+  [[ "$(jl .result)" == failed && "$(jl .detail)" == "login-guard: у теці agy"* ]] && ! grep -q '^args agy' "$LOGS/runner-calls" &&
+    ok "звіряти нічим → failed ще до агента" || bad "без значень входу: $(last)"
   teardown
 
   # 26e. Оракул gemini червоний: перший раз — ще раз gemini, другий — claude.
@@ -2513,6 +2560,10 @@ elif [[ -z "${A8_TICK_UNDER_TEST:-}" && -z "${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   # що не розрізняє правильне і зламане, гірша за відсутню: вона додає рядок
   # «убита» і забирає увагу. Замість неї нижче — інваріант, який досі правда.
   mutate "задача не рахується після запуску" 's/\n"\$GUARD" count >\/dev\/null\n\n# ─── 5′\./\n\n# ─── 5′./'
+  mutate "вхід у комітах не перевіряється" 's/elif \(\(prc\[3\] == 0\)\); then/elif false; then/'
+  mutate "вхід: лише остання зміна, без проміжних комітів" 's/rev-list --objects "\$base\.\.\$tip"/rev-list --objects -1 "\$tip"/'
+  mutate "вхід: рядки з бази рахуються" 's/\[\[ -z "\$known" \]\] \|\|/true ||/'
+  mutate "вхід: звіряти нічим, а задача йде" 's/if \[\[ -n "\$agy_home" \]\] && ! login_chunks=/if false \&\& ! login_chunks=/'
   mutate "промпт agy без правил команд" 's/  lane_rules="\n(.*?\n)*?"\n/  lane_rules=""\n/'
   mutate "промпт agy: не сказано запускати оракул" 's/Оракул нижче запускай сам[^"]*//'
   mutate "правила команд agy і в промпті claude" 's/lane_rules=""\nif \[\[ "\$executor" == gemini \]\]; then/lane_rules=""\nif true; then/'

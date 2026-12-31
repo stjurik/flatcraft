@@ -13,3 +13,15 @@ export {
   type FurnitureLegHole,
   type FurnitureLegHoleLayout,
 } from "./furniture-leg.js";
+export {
+  buildSimpleShelfBracketStrapCommands,
+  SIMPLE_SHELF_BRACKET_MATERIALS,
+  SIMPLE_SHELF_BRACKET_THICKNESSES_MM,
+  simpleShelfBracketBendRadiusMm,
+  simpleShelfBracketEdgeMm,
+  simpleShelfBracketFlangeWidthMm,
+  simpleShelfBracketHoleCenters,
+  simpleShelfBracketHoleDiameterMm,
+  simpleShelfBracketStrapWidthMm,
+  type SimpleShelfBracketHole,
+} from "./simple-shelf-bracket.js";
