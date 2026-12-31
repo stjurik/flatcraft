@@ -113,6 +113,11 @@ rc=0
 run A8_EXECUTOR=claude || rc=$?
 ((rc == 0)) && ! has_arg --add-host && ok "файл закріплень — симлінк → не читаємо" || bad "симлінк закріплень прочитано (rc=$rc)"
 rm -f "$ROOT/egress-hosts"
+mkdir "$ROOT/egress-hosts"
+rc=0
+run A8_EXECUTOR=claude || rc=$?
+((rc == 0)) && ! has_arg --add-host && ok "на місці файла закріплень тека → контейнер стартує без них" || bad "тека замість файла закріплень: rc=$rc"
+rmdir "$ROOT/egress-hosts"
 # Root прочитає й 0000, тож під root цей випадок нічого не доводить.
 if ((EUID != 0)); then
   echo 'pypi.org 192.0.2.20' >"$ROOT/egress-hosts" && chmod 0000 "$ROOT/egress-hosts"

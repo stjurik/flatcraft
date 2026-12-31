@@ -28,6 +28,7 @@ from flatcraft_cad.export.dxf import (
     export_furniture_leg_dxf,
     export_l_bracket_dxf,
     export_perforated_panel_dxf,
+    export_simple_shelf_bracket_dxf,
     export_wall_shelf_dxf,
     export_z_bracket_dxf,
 )
@@ -37,6 +38,7 @@ from flatcraft_cad.export.pdf import (
     export_furniture_leg_pdf,
     export_l_bracket_pdf,
     export_perforated_panel_pdf,
+    export_simple_shelf_bracket_pdf,
     export_wall_shelf_pdf,
     export_z_bracket_pdf,
 )
@@ -56,6 +58,10 @@ from flatcraft_cad.templates.perforated_panel import (
     PerforatedPanelBuildParameters,
     build_perforated_panel,
 )
+from flatcraft_cad.templates.simple_shelf_bracket import (
+    SimpleShelfBracketBuildParameters,
+    build_simple_shelf_bracket,
+)
 from flatcraft_cad.templates.wall_shelf import WallShelfBuildParameters, build_wall_shelf
 from flatcraft_cad.templates.z_bracket import ZBracketBuildParameters, build_z_bracket
 from flatcraft_cad.unfold import (
@@ -64,10 +70,12 @@ from flatcraft_cad.unfold import (
     unfold_furniture_leg_with_holes,
     unfold_l_bracket,
     unfold_perforated_panel,
+    unfold_simple_shelf_bracket,
     unfold_wall_shelf,
     unfold_z_bracket,
 )
 from flatcraft_cad.validate import (
+    load_spec,
     sanitize_for_gates,
     validate_export,
     validate_export_enclosed_shelf,
@@ -77,6 +85,7 @@ from flatcraft_cad.validate import (
     validate_export_perforation,
     validate_export_profile,
     validate_export_sheet,
+    validate_export_simple_shelf_bracket,
     validate_export_types,
 )
 
@@ -91,6 +100,7 @@ TemplateSlug = Literal[
     "perforated_panel",
     "enclosed_shelf",
     "furniture_leg",
+    "simple_shelf_bracket",
 ]
 
 
@@ -154,6 +164,7 @@ _BUILD_PARAMS_BY_SLUG: dict[TemplateSlug, type[BaseModel]] = {
     "perforated_panel": PerforatedPanelBuildParameters,
     "enclosed_shelf": EnclosedShelfBuildParameters,
     "furniture_leg": FurnitureLegBuildParameters,
+    "simple_shelf_bracket": SimpleShelfBracketBuildParameters,
 }
 
 
@@ -494,6 +505,46 @@ def _generate_furniture_leg(req: ExportRequest, tmpdir: Path) -> tuple[bytes, by
     return dxf, pdf
 
 
+def _hole_to_bend_coefficient_or_422(req: ExportRequest) -> float:
+    """`a` з `hole_to_bend_distance.coefficient_by_material` (ADR-019 §3) —
+    невідомий матеріал тут неможливий (`validate_export_simple_shelf_bracket`
+    уже відхилив би його 422-ю раніше), але KeyError все одно замінюється на
+    422, а не 500 (паритет з `_k_factor_or_422`)."""
+    try:
+        coeff = load_spec()["hole_to_bend_distance"]["coefficient_by_material"][req.material_code]
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"invalid_parameters: no hole_to_bend coefficient for {req.material_code}",
+        ) from exc
+    return float(coeff)
+
+
+def _generate_simple_shelf_bracket(req: ExportRequest, tmpdir: Path) -> tuple[bytes, bytes]:
+    """Повертає (dxf_bytes, pdf_bytes) для полицетримача простого."""
+    try:
+        params = SimpleShelfBracketBuildParameters.model_validate(
+            {**req.parameters, "thickness_mm": req.thickness_mm},
+        )
+        k_factor = _k_factor_or_422(req, params.bend_radius_mm)
+        hole_to_bend_coefficient = _hole_to_bend_coefficient_or_422(req)
+        _ = build_simple_shelf_bracket(params)  # 3D-валідація геометрії, у PDF поки не вживаємо
+        unfolded = unfold_simple_shelf_bracket(params, k_factor, hole_to_bend_coefficient)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid_parameters: {exc}") from exc
+
+    dxf = export_simple_shelf_bracket_dxf(unfolded, tmpdir / "out.dxf").read_bytes()
+    pdf = export_simple_shelf_bracket_pdf(
+        params,
+        unfolded,
+        tmpdir / "out.pdf",
+        permalink_url=_permalink_url(req.export_id),
+        material_label=req.material_code,
+        density_kg_m3=req.density_kg_m3,
+    ).read_bytes()
+    return dxf, pdf
+
+
 def _json_safe(value: Any) -> Any:
     """Доробка 049 (issue #274, рецензія Flash на PR #287): рекурсивно
     замінює NaN/±Infinity рядком перед JSON-серіалізацією 422-відповіді.
@@ -570,6 +621,9 @@ def _build_app() -> FastAPI:
             *validate_export_furniture_leg(
                 req.template_slug, gate_params, req.thickness_mm, req.material_code
             ),
+            *validate_export_simple_shelf_bracket(
+                req.template_slug, gate_params, req.thickness_mm, req.material_code
+            ),
             *validate_export_holes(
                 req.template_slug, gate_params, req.thickness_mm, req.material_code
             ),
@@ -593,6 +647,8 @@ def _build_app() -> FastAPI:
                 dxf_data, pdf_data = _generate_enclosed_shelf(req, tmpdir)
             elif req.template_slug == "furniture_leg":
                 dxf_data, pdf_data = _generate_furniture_leg(req, tmpdir)
+            elif req.template_slug == "simple_shelf_bracket":
+                dxf_data, pdf_data = _generate_simple_shelf_bracket(req, tmpdir)
             else:
                 # Pydantic Literal вже відсіює інші, але type-narrow для mypy.
                 raise HTTPException(status_code=400, detail="unsupported_template")

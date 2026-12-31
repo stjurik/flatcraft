@@ -11,6 +11,7 @@ describe("TemplateThumb — slug → schematic SVG", () => {
     "wall_shelf",
     "perforated_panel",
     "furniture_leg",
+    "simple_shelf_bracket",
   ] as const;
 
   for (const slug of KNOWN_SLUGS) {

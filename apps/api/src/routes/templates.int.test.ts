@@ -32,13 +32,13 @@ describe.skipIf(!DATABASE_URL)("GET /templates — integration", () => {
     await client?.close();
   });
 
-  it("повертає всі 6 опублікованих шаблонів (Phase 3.0 PR 8b: enclosed_shelf → Виріб)", async () => {
+  it("повертає всі 7 опублікованих шаблонів (Phase 3.0 PR 8b: enclosed_shelf → Виріб)", async () => {
     const res = await app.inject({ method: "GET", url: "/templates" });
     expect(res.statusCode).toBe(200);
     const body = res.json<{
       items: Array<{ slug: string; isPublished: boolean; nameUk: string }>;
     }>();
-    expect(body.items.length).toBe(6);
+    expect(body.items.length).toBe(7);
     expect(body.items.every((t) => t.isPublished)).toBe(true);
     const slugs = body.items.map((t) => t.slug).sort();
     expect(slugs).toEqual([
@@ -46,6 +46,7 @@ describe.skipIf(!DATABASE_URL)("GET /templates — integration", () => {
       "furniture_leg",
       "l_bracket",
       "perforated_panel",
+      "simple_shelf_bracket",
       "wall_shelf",
       "z_bracket",
     ]);

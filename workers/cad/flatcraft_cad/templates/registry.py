@@ -18,6 +18,7 @@ from flatcraft_cad.templates.enclosed_shelf import EnclosedShelfTemplate
 from flatcraft_cad.templates.furniture_leg import FurnitureLegTemplate
 from flatcraft_cad.templates.l_bracket import LBracketTemplate
 from flatcraft_cad.templates.perforated_panel import PerforatedPanelTemplate
+from flatcraft_cad.templates.simple_shelf_bracket import SimpleShelfBracketTemplate
 from flatcraft_cad.templates.wall_shelf import WallShelfTemplate
 from flatcraft_cad.templates.z_bracket import ZBracketTemplate
 
@@ -29,4 +30,5 @@ TEMPLATES: dict[str, type[Template[Any]]] = {
     "wall_shelf": WallShelfTemplate,
     "enclosed_shelf": EnclosedShelfTemplate,
     "furniture_leg": FurnitureLegTemplate,
+    "simple_shelf_bracket": SimpleShelfBracketTemplate,
 }

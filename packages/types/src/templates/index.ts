@@ -42,6 +42,12 @@ export {
 } from "./furniture-leg.js";
 
 export {
+  SIMPLE_SHELF_BRACKET_DEFAULT_PARAMETERS,
+  SimpleShelfBracketParametersSchema,
+  type SimpleShelfBracketParameters,
+} from "./simple-shelf-bracket.js";
+
+export {
   ENCLOSED_SHELF_DEFAULT_PARAMETERS,
   EnclosedShelfBendSpecSchema,
   EnclosedShelfParametersSchema,

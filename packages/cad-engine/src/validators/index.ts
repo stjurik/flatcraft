@@ -44,3 +44,9 @@ export {
   type EnclosedShelfRibParams,
   type EnclosedShelfSidePerforationParams,
 } from "./enclosed-shelf.js";
+export {
+  validateSimpleShelfBracket,
+  validateSimpleShelfBracketMaterial,
+  type SimpleShelfBracketGateCode,
+  type SimpleShelfBracketGateError,
+} from "./simple-shelf-bracket.js";

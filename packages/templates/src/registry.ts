@@ -13,6 +13,7 @@ import { enclosedShelfDefinition } from "./enclosed-shelf/index.js";
 import { furnitureLegDefinition } from "./furniture-leg/index.js";
 import { lBracketDefinition } from "./l-bracket/index.js";
 import { perforatedPanelDefinition } from "./perforated-panel/index.js";
+import { simpleShelfBracketDefinition } from "./simple-shelf-bracket/index.js";
 import { wallShelfDefinition } from "./wall-shelf/index.js";
 import { zBracketDefinition } from "./z-bracket/index.js";
 
@@ -31,6 +32,7 @@ export const TEMPLATE_REGISTRY = {
   wall_shelf: wallShelfDefinition,
   enclosed_shelf: enclosedShelfDefinition,
   furniture_leg: furnitureLegDefinition,
+  simple_shelf_bracket: simpleShelfBracketDefinition,
 } as const;
 
 export type TemplateSlug = keyof typeof TEMPLATE_REGISTRY;
