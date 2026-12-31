@@ -746,17 +746,14 @@ else
   commit_to="поточну гілку ${branch}"
 fi
 # agy без людини не питає про команду поза профілем: він відхиляє її й обриває всю
-# сесію (пілот, 25.12.2026). Тож дозволене називаємо в промпті. Профіль від цього не
-# ширшає: `pnpm exec` він дозволяв і раніше, межа — контейнер (README, «Профіль agy»).
+# сесію (пілот, 25 і 27.12.2026). Профіль дозволяє всі команди, крім самого agy: межа —
+# контейнер (рішення yurii 28.12.2026; README, «Профіль agy»). Тут — лише те, на чому
+# сесія без людини застрягла б чи впала.
 lane_rules=""
 if [[ "$executor" == gemini ]]; then
   lane_rules="
-КОМАНДИ: дозволено лише git, pnpm і uv. Спроба будь-якої іншої (bash, ls, cat, grep, cd, node)
-одразу обриває сесію, і задача падає. Один виклик — одна команда, без &&, ;, | і перенаправлень.
-Скрипт чи тест запускай так: pnpm exec bash tools/scripts/<назва>.test.sh. Файли читай і
-змінюй інструментами read_file і write_file, список файлів дає git ls-files, пошук — git grep.
-Оракул нижче записано для супервізора: сам запускай його лише через pnpm exec, тобто
-замість bash X — pnpm exec bash X. Тести Python: uv run --directory workers/cad pytest.
+КОМАНДИ: дозволено всі, крім agy. Людини поруч немає: не запускай команд, що чекають вводу, і не
+лишай фонових процесів. Оракул нижче запускай сам, дослівно, перш ніж завершити роботу.
 "
 fi
 prompt="Працюй за CLAUDE.md §0.
@@ -775,13 +772,14 @@ $(field prompt "$claimed")"
 
 # Виконавець gemini: тимчасова копія теки налаштувань agy, у якій профіль
 # дозволів замінено на «виконавець» — читання й запис лише worktree задачі,
-# команди тестів (tools/agy/executor-permissions.json). Копія, а не тека з
+# команди всі, крім agy (tools/agy/executor-permissions.json). Копія, а не тека з
 # хоста: (1) профіль рецензента на хості лишається недоторканим — агент у
 # контейнері не може його розширити; (2) agy може писати у свою теку (оновлення
 # токена), і це не потребує запису в хостову. Прибирається одразу після агента.
 # Шаблон профілю — копія під root, агент її не змінить.
 AGY_TEMPLATE="${A8_AGY_EXECUTOR_TEMPLATE:-/usr/local/lib/a8/agy-executor-permissions.json}"
 agy_home=""
+login_chunks="" # секрет: лише у змінній, не експортується, у журнал не йде (крок 6a″)
 if [[ "$executor" == gemini ]]; then
   agy_home="$lane_root/gemini"
   asettings="$agy_home/antigravity-cli/settings.json"
@@ -800,6 +798,14 @@ if [[ "$executor" == gemini ]]; then
     fail_task "agy-profile: ${aerr%%$'\n'*}"
     exit 0
   fi
+fi
+
+# Чим звіряти коміти перед push (крок 6a″) — ДО агента, з теки хоста: копію агент змінить.
+if [[ -n "$agy_home" ]] && ! login_chunks="$(logic login-chunks "$A8_AGY_CONFIG_DIR" 2>/dev/null)"; then
+  rm_tree "$agy_home"
+  "$GUARD" count >/dev/null
+  fail_task "login-guard: у теці agy не знайдено значень входу — звіряти коміти нічим"
+  exit 0
 fi
 
 # A8_CONTAINER_NAME задано й експортовано вище (одразу за id).
@@ -1158,6 +1164,33 @@ if ! aviol="$(printf '%s\n' "$changed" | logic acceptance-violations "$claimed" 
   printf '%s\n' "$aviol" >>"$log"
   fail_task "acceptance-tests: $(tr '\n' ' ' <<<"$aviol")"
   exit 0
+fi
+
+# ─── 6a″. Вхід Google не йде в коміт ───────────────────────────────────────
+# Звіряємо ВСІ нові об'єкти гілки, а не різницю кінців: push віддає й проміжні коміти.
+# Сюди входять вміст файлів, імена в деревах і повідомлення комітів. Уривки, що вже є
+# в базі, — не секрет: їх відкидаємо, інакше збіг давав би будь-який змінений файл із ними.
+# Додатковий рубіж, а не повний захист: повний — окремий акаунт Google для A8.
+# Збій будь-якої ланки — fail closed. Збіг у журналі — без значення.
+if [[ -n "$login_chunks" ]]; then
+  known="$(hgit grep -ahoF -f <(printf '%s\n' "$login_chunks") "$base" -- 2>>"$log" | LC_ALL=C sort -u; exit "${PIPESTATUS[0]}")"
+  krc=$?
+  scan="$login_chunks"
+  [[ -z "$known" ]] || scan="$(LC_ALL=C comm -23 <(printf '%s\n' "$login_chunks") <(printf '%s\n' "$known"))"
+  if ((krc > 1)) || [[ -z "$scan" ]]; then
+    fail_task "login-guard: перевірку не виконано — git grep упав (rc=$krc) або звіряти нічим"
+    exit 0
+  fi
+  hgit rev-list --objects "$base..$tip" 2>>"$log" | cut -d' ' -f1 |
+    hgit cat-file --batch 2>>"$log" | LC_ALL=C grep -acF -f <(printf '%s\n' "$scan") >/dev/null
+  prc=("${PIPESTATUS[@]}")
+  if ((prc[0] != 0 || prc[1] != 0 || prc[2] != 0 || prc[3] > 1)); then
+    fail_task "login-guard: перевірку не виконано — git упав (${prc[*]})"
+    exit 0
+  elif ((prc[3] == 0)); then
+    fail_task "login-guard: у комітах гілки є значення входу Google — не пушу. Гілка лишилась локально; вхід agy на A8 треба оновити"
+    exit 0
+  fi
 fi
 
 # ─── 6b. Оракул приймання — доводить МАШИНА ────────────────────────────────

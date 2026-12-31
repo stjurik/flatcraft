@@ -9,6 +9,7 @@ const EXPECTED: ReadonlyArray<{ slug: string; name: string; hasPreview: boolean 
   { slug: "wall_shelf", name: "Полиця настінна", hasPreview: true },
   { slug: "perforated_panel", name: "Перфо-монтажна панель", hasPreview: true },
   { slug: "furniture_leg", name: "Меблева ніжка", hasPreview: true },
+  { slug: "simple_shelf_bracket", name: "Полицетримач простий", hasPreview: true },
 ];
 
 const VIEWPORTS = [

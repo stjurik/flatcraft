@@ -37,6 +37,7 @@ export {
   validatePerforation,
   validateProfile,
   validateSheet,
+  validateSimpleShelfBracket,
   type BendInput,
   type HoleInput,
   type HolesInput,

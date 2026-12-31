@@ -178,6 +178,22 @@ def _axis_dimensions_mm(
     if template_slug == "enclosed_shelf":
         return _enclosed_shelf_axis_dimensions_mm(parameters, t, r, ba)
 
+    if template_slug == "simple_shelf_bracket":
+        # Заготовка квадратна: від вільного краю однієї полички (координата
+        # `m = 2(t+r) − BA − f`) до зовнішнього краю другої (`L`). Та сама
+        # формула, що `unfold_simple_shelf_bracket`.
+        leg = f("leg_mm")
+        if leg is None:
+            return None, None
+        # Ледачий імпорт: `templates` сам імпортує пакет `validate` (цикл).
+        from flatcraft_cad.templates.simple_shelf_bracket import (  # noqa: PLC0415
+            simple_shelf_bracket_flange_width_mm,
+        )
+
+        flange = simple_shelf_bracket_flange_width_mm(leg, t)
+        blank = leg + flange + ba - 2 * (t + r)
+        return blank, blank
+
     return None, None
 
 
