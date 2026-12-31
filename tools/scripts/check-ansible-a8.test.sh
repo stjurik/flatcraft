@@ -1291,6 +1291,8 @@ cp "$REPO/tools/scripts/a8-requeue.sh" "$mut/tools/scripts/a8-requeue.sh"
 cp "$REPO/tools/scripts/a8-queue.sh" "$mut/tools/scripts/a8-queue.sh"
 # Backstop заборонених шляхів (інваріант 18, #302 D): скрипти ролі мусять бути в ньому.
 cp "$REPO/tools/scripts/check-forbidden-paths.sh" "$mut/tools/scripts/check-forbidden-paths.sh"
+# Залежності тестів приймання (інваріант 9а).
+cp -r "$REPO/tools/acceptance" "$mut/tools/acceptance"
 assert_exit "мутація 0: чинна роль як є → 0" 0 "$mut"
 
 sed -i 's|^\(\s*\)ansible_shell_executable: /bin/bash|\1# знято мутацією|' "$mut/infra/ansible/a8.yml"
@@ -1476,6 +1478,16 @@ cp "$REPO/$CAD_DF" "$mut/$CAD_DF"
 rm "$mut/$CAD_DF"
 assert_exit "мутація 14: cad-worker.Dockerfile відсутній → 1" 1 "$mut"
 cp "$REPO/$CAD_DF" "$mut/$CAD_DF"
+
+# 14а: модуль, який уже вимагають тести приймання, зник з образу агента (#460).
+sed -i 's/ python3-yaml / /' "$mut/$AGENT_DF"
+assert_exit "мутація 14а: в образі агента немає python3-yaml → 1" 1 "$mut" "вимагає python-модуль yaml"
+cp "$REPO/$AGENT_DF" "$mut/$AGENT_DF"
+
+# 14б: новий тест приймання вимагає модуля, якого в образі немає.
+printf '%s\n' "python3 -c 'import jinja2, requests' 2>/dev/null || exit 2" >"$mut/tools/acceptance/new.test.sh"
+assert_exit "мутація 14б: новий тест із модулем поза образом → 1" 1 "$mut" "вимагає python-модуль requests"
+rm "$mut/tools/acceptance/new.test.sh"
 
 # 15: друга інструкція `apt-get install` у runtime-стадії воркера. Парсер,
 # що зупинявся на першому `&&`, її не бачив.
