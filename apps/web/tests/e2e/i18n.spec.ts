@@ -226,5 +226,7 @@ test.describe("sitemap.xml (ADR-037 §7 follow-up)", () => {
     expect(body).toContain(`hreflang="uk" href="${SITE_URL}/templates/l_bracket"`);
     // /f/[exportId] — свідомо поза scope (private noindex QR-посилання).
     expect(body).not.toContain("/f/");
+    // /soon — заглушка без посилань на неї; пошуковикам її не показуємо.
+    expect(body).not.toContain("/soon");
   });
 });
