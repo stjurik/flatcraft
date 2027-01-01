@@ -1605,6 +1605,19 @@
       changed_when: false
       failed_when: false
 
+    - name: V18f — every acceptance test can run inside the agent container
+      # Оракул кожної задачі Gemini кличе цей прогін, а він ганяє всю теку: один тест,
+      # якому бракує інструмента, валить усі задачі (30.12.2026, #460). У CI образ інший.
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/a8-run-agent
+          - "{{ a8_worktrees_dir }}/verify-cad"
+          - bash
+          - tools/scripts/acceptance.test.sh
+      register: a8_v_acceptance
+      changed_when: false
+      failed_when: false
+
     - name: V23a — .git/config and .git/hooks of the main clone are read-only inside the container
       # #276. Поведінка, не прапорець: пробуємо писати з контейнера, і причина
       # відмови мусить бути саме EROFS. Для файла — дописування в сам файл, а НЕ
@@ -2412,6 +2425,18 @@
       {{ a8_v_manual.stderr | default('') }} — розбіжність: оновити опис (docs/19 §B.7) або машину,
       повний стан — `sudo /usr/local/lib/a8/a8-manual-state.sh inventory`
     success_msg: "{{ a8_v_manual.stdout | default('') }}"
+    quiet: true
+
+- name: V18f — the acceptance suite is green inside the agent container
+  ansible.builtin.assert:
+    that:
+      - a8_v_acceptance.rc == 0
+    fail_msg: >-
+      rc={{ a8_v_acceptance.rc }} на {{ a8_v_cad_sha.stdout }}: оракул кожної задачі з acceptance.test.sh упаде, задач у чергу НЕ ставити.
+      «збій середовища» — образу агента бракує інструмента (files/agent.Dockerfile).
+      Червоне: {{ (a8_v_acceptance.stdout_lines | default([])) | select('match', '^✗') | list | join(' | ') }}
+      Хвіст stderr: {{ (a8_v_acceptance.stderr_lines | default([]))[-3:] | join(' | ') }}
+    success_msg: "tools/scripts/acceptance.test.sh у контейнері агента — rc=0 на {{ a8_v_cad_sha.stdout }}"
     quiet: true
 
 - name: V26j — the tick can recognise the Google login in commits
