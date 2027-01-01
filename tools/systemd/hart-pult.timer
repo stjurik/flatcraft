@@ -1,0 +1,11 @@
+# Розклад пульта (#459). Ставить tools/scripts/install-dash-timer.sh.
+[Unit]
+Description=hart: пульт кожні 15 хвилин
+
+[Timer]
+OnCalendar=*:0/15
+# T470 вимикається без попередження: після старту — один пропущений запуск одразу.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

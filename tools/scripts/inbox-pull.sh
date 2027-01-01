@@ -21,7 +21,7 @@
 #       підсумок: «в беклозі» | «потрібна відповідь» | «відхилено»
 #
 # Що «нерозібране» (рішення yurii 2026-10-04):
-#   - відкрите issue без мітки «оброблено»;
+#   - відкрите issue без мітки «оброблено», крім запису «пульт»: його пише dash-publish.sh;
 #   - або з міткою «потрібна відповідь», якщо ПІСЛЯ цієї мітки є коментар yurii —
 #     власника репозиторію. Коментар іншого автора чи бота не повертає; коментар yurii
 #     до мітки — теж ні.
@@ -121,7 +121,7 @@ mkdir -p "$out"
 owner="$(gh api "repos/$INBOX" -q .owner.login)" || die "gh: власника $INBOX не прочитано" 1
 list="$(gh issue list -R "$INBOX" --state open --limit 5000 --json number,labels)" || die "gh: список $INBOX не прочитано" 1
 # Через змінну, а не `< <(jq …)`: збій jq у підстановці мовчки дав би «нерозібраних немає».
-sel="$(jq -r '.[] | select([.labels[].name] | index("оброблено") | not) | .number' <<<"$list")" ||
+sel="$(jq -r '.[] | select([.labels[].name] | (index("оброблено") or index("пульт")) | not) | .number' <<<"$list")" ||
   die "список $INBOX — не JSON" 1
 wait_sel="$(jq -r '.[] | select([.labels[].name] | (index("оброблено") and index("потрібна відповідь"))) | .number' <<<"$list")"
 mapfile -t picked < <(printf '%s' "$sel" | grep .)

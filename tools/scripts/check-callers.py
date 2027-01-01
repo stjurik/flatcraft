@@ -6,7 +6,8 @@
 бачить — він сам і є єдиним викликом.
 
 ЩО Є ВИКЛИКОМ (план погодив yurii 2026-12-22):
-  1. машина: workflow, lefthook, Dockerfile, задачі й шаблони Ansible, хук у
+  1. машина: workflow, lefthook, Dockerfile, задачі й шаблони Ansible, служба з
+     tools/systemd/, хук у
      .claude/settings*.json, крок встановлення package.json, pre/post-крок команди,
      яку саму хтось кличе;
   2. інший скрипт, якщо його самого хтось кличе (два покинуті скрипти одне одного не
@@ -70,6 +71,7 @@ SCRIPT_RE = re.compile(
 MACHINE_RE = re.compile(
     r"^\.github/workflows/.*\.ya?ml$|^lefthook\.yml$|(?:^|/)[^/]*Dockerfile$"
     r"|^infra/(?:ansible|compose)/(?!.*\.md$)(?!.*/verify\.yml$)"
+    r"|^tools/systemd/[^/]+\.service$"
 )
 # Далі не літера й не ще одне розширення: x.sh.bak — не виклик x.sh, «x.sh.» — виклик.
 NAME_END = r"(?![\w-]|\.\w)"
@@ -83,6 +85,9 @@ def without_comments(path, text):
         return re.sub(r"(?<![:\"'`\w])//.*", "", text)
     if path.endswith(".j2"):
         text = re.sub(r"\{#.*?#\}", "", text, flags=re.S)
+    if path.startswith("tools/systemd/"):
+        # У юнітах systemd рядок-коментар починається і з «;».
+        text = re.sub(r"(?m)^\s*;.*", "", text)
     if path.startswith(".github/workflows/"):
         # Фільтр тригера називає файл, а не запускає його.
         text = re.sub(r"(?m)^(\s*)paths(?:-ignore)?:(?: *\[.*\]| *\n(?:\1\s*- .*\n?)+)", "", text)

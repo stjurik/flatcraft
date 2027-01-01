@@ -78,7 +78,8 @@ cat >"$D/inbox-list.json" <<'EOF'
   {"number": 7, "labels": [{"name": "оброблено"}, {"name": "потрібна відповідь"}]},
   {"number": 8, "labels": [{"name": "оброблено"}, {"name": "потрібна відповідь"}]},
   {"number": 9, "labels": [{"name": "оброблено"}, {"name": "потрібна відповідь"}]},
-  {"number": 10, "labels": [{"name": "оброблено"}, {"name": "потрібна відповідь"}]}
+  {"number": 10, "labels": [{"name": "оброблено"}, {"name": "потрібна відповідь"}]},
+  {"number": 11, "labels": [{"name": "пульт"}]}
 ]
 EOF
 echo '[{"number": 5, "title": "Кнопка експорту зникає на телефоні"}]' >"$D/backlog.json"
@@ -142,6 +143,7 @@ IN="$R/docs/promts/inputs/_inbox"
 check "pull — вихід 0" "[[ $rc == 0 ]] || { cat '$T/out.txt'; false; }"
 check "#1 (нове) забрано" "[[ -f '$IN/1/issue.md' ]]"
 check "#2 (оброблено) — ні" "[[ ! -e '$IN/2' ]]"
+check "#11 (пульт) — ні: його пише dash-publish.sh" "[[ ! -e '$IN/11' ]] && ! grep -q 'issues/11' '$T/gh.log'"
 check "#3 потрібна відповідь + коментар yurii після мітки — повертається" "[[ -f '$IN/3/issue.md' ]]"
 check "#4 коментар іншого автора — не повертає" "[[ ! -e '$IN/4' ]]"
 check "#5 коментар yurii до мітки — не повертає" "[[ ! -e '$IN/5' ]]"

@@ -1,0 +1,15 @@
+# Пульт розробки: зібрати знімок і оновити запис у hart-inbox (#459).
+# Ставить tools/scripts/install-dash-timer.sh. Руками не правити — лише в git.
+[Unit]
+Description=hart: зібрати пульт і оновити запис
+
+[Service]
+Type=oneshot
+# Окремий клон, а не ~/hart: там оркестратор перемикає гілки, і таймер кожні 15 хв запускав
+# би неперевірений код з доступом yurii до GitHub. Тут — лише злитий main.
+WorkingDirectory=%h/hart-pult-src
+ExecStartPre=/usr/bin/git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+ExecStartPre=/usr/bin/git checkout --quiet --force --detach refs/remotes/origin/main
+ExecStart=/usr/bin/bash tools/scripts/dash-publish.sh
+TimeoutStartSec=300
+Nice=10
