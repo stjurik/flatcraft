@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from flatcraft_cad.templates.corner_angle import CornerAngleBuildParameters
+from flatcraft_cad.templates.double_shelf_bracket import DoubleShelfBracketBuildParameters
 from flatcraft_cad.templates.enclosed_shelf import EnclosedShelfBuildParameters
 from flatcraft_cad.templates.furniture_leg import FurnitureLegBuildParameters
 from flatcraft_cad.templates.l_bracket import LBracketBuildParameters
@@ -41,6 +42,7 @@ FinishedDimsParams = (
     | EnclosedShelfBuildParameters
     | FurnitureLegBuildParameters
     | SimpleShelfBracketBuildParameters
+    | DoubleShelfBracketBuildParameters
 )
 
 
@@ -124,6 +126,16 @@ def compute_finished_dimensions(
             x_mm=params.leg_mm,
             y_mm=params.leg_mm,
             z_mm=params.flange_width_mm,
+        )
+    if (
+        isinstance(params, DoubleShelfBracketBuildParameters)
+        and template_slug == "double_shelf_bracket"
+    ):
+        # Порядок із постановки #492: глибина × ширина смуги × висота (Y — лінія гибу).
+        return FinishedDimensions(
+            x_mm=params.shelf_depth_mm,
+            y_mm=params.strap_width_mm,
+            z_mm=params.finished_height_mm,
         )
     raise ValueError(
         f"невідома комбінація slug/параметрів для габаритів: slug={template_slug!r}, "

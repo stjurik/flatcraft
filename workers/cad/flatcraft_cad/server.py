@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from flatcraft_cad.export.dxf import (
     export_corner_angle_dxf,
+    export_double_shelf_bracket_dxf,
     export_enclosed_shelf_dxf,
     export_furniture_leg_dxf,
     export_l_bracket_dxf,
@@ -34,6 +35,7 @@ from flatcraft_cad.export.dxf import (
 )
 from flatcraft_cad.export.pdf import (
     export_corner_angle_pdf,
+    export_double_shelf_bracket_pdf,
     export_enclosed_shelf_pdf,
     export_furniture_leg_pdf,
     export_l_bracket_pdf,
@@ -45,6 +47,10 @@ from flatcraft_cad.export.pdf import (
 from flatcraft_cad.k_factor import compute_k_factor
 from flatcraft_cad.sentry_setup import init_sentry
 from flatcraft_cad.templates.corner_angle import CornerAngleBuildParameters, build_corner_angle
+from flatcraft_cad.templates.double_shelf_bracket import (
+    DoubleShelfBracketBuildParameters,
+    build_double_shelf_bracket,
+)
 from flatcraft_cad.templates.enclosed_shelf import (
     EnclosedShelfBuildParameters,
     build_enclosed_shelf,
@@ -66,6 +72,7 @@ from flatcraft_cad.templates.wall_shelf import WallShelfBuildParameters, build_w
 from flatcraft_cad.templates.z_bracket import ZBracketBuildParameters, build_z_bracket
 from flatcraft_cad.unfold import (
     unfold_corner_angle,
+    unfold_double_shelf_bracket,
     unfold_enclosed_shelf,
     unfold_furniture_leg_with_holes,
     unfold_l_bracket,
@@ -78,6 +85,7 @@ from flatcraft_cad.validate import (
     load_spec,
     sanitize_for_gates,
     validate_export,
+    validate_export_double_shelf_bracket,
     validate_export_enclosed_shelf,
     validate_export_furniture_leg,
     validate_export_hole_shape,
@@ -101,6 +109,7 @@ TemplateSlug = Literal[
     "enclosed_shelf",
     "furniture_leg",
     "simple_shelf_bracket",
+    "double_shelf_bracket",
 ]
 
 
@@ -165,6 +174,14 @@ _BUILD_PARAMS_BY_SLUG: dict[TemplateSlug, type[BaseModel]] = {
     "enclosed_shelf": EnclosedShelfBuildParameters,
     "furniture_leg": FurnitureLegBuildParameters,
     "simple_shelf_bracket": SimpleShelfBracketBuildParameters,
+    "double_shelf_bracket": DoubleShelfBracketBuildParameters,
+}
+
+# Поля, які читають спільні гейти, але деталь їх не має: з запиту їх відкидаємо.
+# У подвійного полицетримача два кути, тож одного `bend_angle_deg` не існує, а
+# сире значення з запиту дійшло б до `float()` у bend-гейті (500 замість 422).
+_IGNORED_PARAMS_BY_SLUG: dict[TemplateSlug, frozenset[str]] = {
+    "double_shelf_bracket": frozenset({"bend_angle_deg"}),
 }
 
 
@@ -200,6 +217,8 @@ def _params_with_defaults(
     422), а число дало б помилку про поле, якого користувач не бачить.
     """
     model_cls = _BUILD_PARAMS_BY_SLUG[slug]
+    ignored = _IGNORED_PARAMS_BY_SLUG.get(slug, frozenset())
+    parameters = {k: v for k, v in parameters.items() if k not in ignored}
     try:
         model = model_cls.model_validate({**parameters, "thickness_mm": thickness_mm})
     except Exception:  # noqa: BLE001
@@ -545,6 +564,30 @@ def _generate_simple_shelf_bracket(req: ExportRequest, tmpdir: Path) -> tuple[by
     return dxf, pdf
 
 
+def _generate_double_shelf_bracket(req: ExportRequest, tmpdir: Path) -> tuple[bytes, bytes]:
+    """Повертає (dxf_bytes, pdf_bytes) для подвійного полицетримача."""
+    try:
+        params = DoubleShelfBracketBuildParameters.model_validate(
+            {**req.parameters, "thickness_mm": req.thickness_mm},
+        )
+        k_factor = _k_factor_or_422(req, params.bend_radius_mm)
+        _ = build_double_shelf_bracket(params)  # 3D-валідація геометрії, у PDF не вживаємо
+        unfolded = unfold_double_shelf_bracket(params, k_factor)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid_parameters: {exc}") from exc
+
+    dxf = export_double_shelf_bracket_dxf(unfolded, tmpdir / "out.dxf").read_bytes()
+    pdf = export_double_shelf_bracket_pdf(
+        params,
+        unfolded,
+        tmpdir / "out.pdf",
+        permalink_url=_permalink_url(req.export_id),
+        material_label=req.material_code,
+        density_kg_m3=req.density_kg_m3,
+    ).read_bytes()
+    return dxf, pdf
+
+
 def _json_safe(value: Any) -> Any:
     """Доробка 049 (issue #274, рецензія Flash на PR #287): рекурсивно
     замінює NaN/±Infinity рядком перед JSON-серіалізацією 422-відповіді.
@@ -624,6 +667,9 @@ def _build_app() -> FastAPI:
             *validate_export_simple_shelf_bracket(
                 req.template_slug, gate_params, req.thickness_mm, req.material_code
             ),
+            *validate_export_double_shelf_bracket(
+                req.template_slug, gate_params, req.thickness_mm, req.material_code
+            ),
             *validate_export_holes(
                 req.template_slug, gate_params, req.thickness_mm, req.material_code
             ),
@@ -649,6 +695,8 @@ def _build_app() -> FastAPI:
                 dxf_data, pdf_data = _generate_furniture_leg(req, tmpdir)
             elif req.template_slug == "simple_shelf_bracket":
                 dxf_data, pdf_data = _generate_simple_shelf_bracket(req, tmpdir)
+            elif req.template_slug == "double_shelf_bracket":
+                dxf_data, pdf_data = _generate_double_shelf_bracket(req, tmpdir)
             else:
                 # Pydantic Literal вже відсіює інші, але type-narrow для mypy.
                 raise HTTPException(status_code=400, detail="unsupported_template")
