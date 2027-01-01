@@ -10,7 +10,7 @@
 
 Користувач без навичок CAD заходить на сайт, вибирає типовий виріб (L-кронштейн, кутник, полиця, перфо-панель, …), крутить повзунки розмірів і матеріалу, бачить миттєвий 3D-прев'ю і скачує готові DXF + PDF + STEP, з якими можна йти на будь-яке локальне виробництво лазерного різання та гибки.
 
-**Безкоштовно, без реєстрації. Якщо сервіс став у пригоді — добровільний донат на ЗСУ, на доступ він не впливає.**
+**Безкоштовно, без реєстрації. Якщо сервіс став у пригоді — добровільний донат на ЗСУ.**
 
 Платформа неприбуткова, open source (MIT).
 
@@ -98,11 +98,10 @@ CI на GitHub Actions проганяє lint + typecheck + test + build + e2e н
 | CAD-worker (server)  | Python 3.12 + CadQuery + FastAPI                                                   |
 | База даних           | PostgreSQL 16 + Drizzle ORM                                                        |
 | Storage              | Cloudflare R2 (S3-compatible) / MinIO у dev                                        |
-| Cache & Queue        | Redis + BullMQ                                                                     |
-| Auth                 | Auth.js v5                                                                         |
+| Cache                | Redis                                                                              |
 | Container            | Docker + docker-compose                                                            |
 | Hosting              | Mirohost Cloud (тариф MS21: 2 vCPU / 4 GB / 40 GB, ДЦ Київ) + Cloudflare DNS/proxy |
-| Observability        | Sentry + Plausible                                                                 |
+| Observability        | Sentry + Umami                                                                     |
 | CI/CD                | GitHub Actions                                                                     |
 | IaC                  | Ansible (Terraform не використовуємо — Mirohost не має провайдера; див. ADR-011)   |
 

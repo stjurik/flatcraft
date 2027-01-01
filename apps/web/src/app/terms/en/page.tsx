@@ -31,8 +31,7 @@ const SECTIONS: ReadonlyArray<Section> = [
     body:
       "Sign-up is not required at this stage. The service is free of charge. To protect the server, " +
       "requests from a single address are rate-limited; if you hit the limit, try again later. A donation to " +
-      "Ukrainian Armed Forces funds is voluntary, goes to the fund rather than the platform, and does not " +
-      "affect your access.",
+      "Ukrainian Armed Forces funds is voluntary and goes to the fund rather than the platform.",
   },
   {
     id: "acceptable-use",
