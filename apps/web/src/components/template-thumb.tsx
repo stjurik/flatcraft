@@ -103,6 +103,17 @@ function FurnitureLegThumb(): ReactElement {
   );
 }
 
+function SimpleShelfBracketThumb(): ReactElement {
+  // Похила смуга між двома поличками: на стіну (ліворуч) і під дошку (вгорі).
+  return (
+    <svg {...SVG_PROPS} data-testid="template-thumb-simple_shelf_bracket">
+      <path d="M 25 65 L 25 33 L 46 12 L 78 12 Z" />
+      <path d="M 25 65 L 18 61 L 18 29 L 25 33" />
+      <path d="M 46 12 L 39 8 L 71 8 L 78 12" />
+    </svg>
+  );
+}
+
 function FallbackThumb(): ReactElement {
   // Generic квадрат — для будь-якого slug поза 5 MVP-шаблонами.
   return (
@@ -120,6 +131,7 @@ const REGISTRY: Record<string, () => ReactElement> = {
   perforated_panel: PerforatedPanelThumb,
   enclosed_shelf: EnclosedShelfThumb,
   furniture_leg: FurnitureLegThumb,
+  simple_shelf_bracket: SimpleShelfBracketThumb,
 };
 
 interface TemplateThumbProps {

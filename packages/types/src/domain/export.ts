@@ -16,6 +16,7 @@ import { EnclosedShelfParametersSchema } from "../templates/enclosed-shelf.js";
 import { FurnitureLegParametersSchema } from "../templates/furniture-leg.js";
 import { LBracketParametersSchema } from "../templates/l-bracket.js";
 import { PerforatedPanelParametersSchema } from "../templates/perforated-panel.js";
+import { SimpleShelfBracketParametersSchema } from "../templates/simple-shelf-bracket.js";
 // Base (non-refined) — discriminatedUnion вимагає ZodObject, не ZodEffects.
 // Cross-field constraint живе у `WallShelfParametersSchema` (UI), і у Pydantic.
 import { WallShelfParametersBaseSchema } from "../templates/wall-shelf.js";
@@ -77,6 +78,13 @@ export const ExportRequestSchema = z.discriminatedUnion("template_slug", [
   z.object({
     template_slug: z.literal("furniture_leg"),
     parameters: FurnitureLegParametersSchema,
+    material_code: MaterialCodeSchema,
+    thickness_mm: ThicknessMmSchema,
+    export_id: ExportIdSchema,
+  }),
+  z.object({
+    template_slug: z.literal("simple_shelf_bracket"),
+    parameters: SimpleShelfBracketParametersSchema,
     material_code: MaterialCodeSchema,
     thickness_mm: ThicknessMmSchema,
     export_id: ExportIdSchema,

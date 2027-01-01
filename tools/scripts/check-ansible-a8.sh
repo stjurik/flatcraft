@@ -324,6 +324,22 @@ else
   fi
 fi
 
+# Інваріант 9а — у образі агента є python-модулі, які вимагають тести приймання.
+#
+# ЧОМУ. Тест приймання без свого модуля виходить кодом 2, а acceptance.test.sh ганяє
+# ВСЮ теку: один новий тест робить червоним оракул кожної задачі на A8. У CI модулі є,
+# тож там цього не видно (30.12.2026, #460 після #395: три спроби двох моделей).
+# Еталон — передполітна перевірка самих тестів: `python3 -c 'import a, b'`. Модуль a
+# мусить бути пакетом python3-a. Теки немає (фікстури тесту) — перевіряти нічого.
+if [[ -d "$ROOT/tools/acceptance" && -f "$AGENT_DOCKERFILE" ]]; then
+  agent_pkgs="$(apt_packages "$AGENT_DOCKERFILE" '^FROM node:')"
+  while IFS= read -r mod; do
+    [[ -z "$mod" ]] && continue
+    grep -qxF "python3-$mod" <<<"$agent_pkgs" ||
+      violations+=("тест приймання вимагає python-модуль $mod, а в $AGENT_DOCKERFILE немає python3-$mod — acceptance.test.sh на A8 упаде для кожної задачі")
+  done < <(sed -nE "s/^[^#]*python3 -c 'import ([A-Za-z0-9_, ]+)'.*/\1/p" "$ROOT"/tools/acceptance/*.test.sh 2>/dev/null | tr -d ' ' | tr ',' '\n' | sort -u)
+fi
+
 # Інваріант 10 — образ збирається в мережі хоста, агент працює без неї.
 #
 # ЧОМУ. Egress-allowlist — це DROP у ланцюзі DOCKER-USER для всього, що йде з
@@ -2054,5 +2070,5 @@ if [[ ${#violations[@]} -gt 0 ]]; then
   exit 1
 fi
 
-echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, ufw-обв'язку docker ставить роль без ufw reload, двері з libexec — без змінних play і з пробою брудного середовища, змінений скрипт egress оновлює набір одразу"
+echo "✓ Інваріанти ролі A8: include_tasks з apply, pipefail під bash, контейнер через argv, зонд без shell-змінних і без login-shell, обгортка через a8-guard check-run, verify не судить про машину за змінною play'ю, булеві змінні в умовах через | bool, образ агента несе всі бібліотеки воркера й модулі тестів приймання, образ збирається з --network host, а агент запускається без --network, uv sync агента ставить те саме, що CI, docker без IPv6, живий вимір фільтра V20 з IPv4-пробою поза allowlist і контролем, prune з ролі не чіпає образ агента (label!=hart.keep=true + LABEL у Dockerfile), ключ у authorized_keys — лише з restrict і command=, ключ a8-ctl у змінних — у форматі a8_ctl_pubkey_re, ключ оркестратора на A8 — з root-файла до відкликання і перед V22j, git на хості не виконує підкладене контейнером (.git/config і hooks :ro, hgit, хуки контейнера в container-home), запис у теки agent — від agent, ufw-обв'язку docker ставить роль без ufw reload, двері з libexec — без змінних play і з пробою брудного середовища, змінений скрипт egress оновлює набір одразу"
 

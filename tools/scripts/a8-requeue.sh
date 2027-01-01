@@ -221,7 +221,8 @@ GIT_LIB="${A8_GIT_LIB:-/usr/local/lib/a8/a8-git-lib.sh}"
 # shellcheck source=tools/scripts/a8-git-lib.sh
 [[ -r "$GIT_LIB" ]] || die "немає $GIT_LIB — спільної обгортки hgit немає"
 source "$GIT_LIB" || die "не вдалося прочитати $GIT_LIB"
-hgit rev-parse --git-dir >/dev/null 2>&1 || die "$A8_REPO_DIR — не git-репозиторій або небезпечна .git"
+# stderr не ховаємо: там причина відмови, а без неї людина на A8 шукає її навмання.
+hgit rev-parse --git-dir >/dev/null || die "$A8_REPO_DIR — не git-репозиторій або небезпечна .git (причина — рядком вище)"
 repo() { hgit "$@"; }
 # gc.auto=0 у HGIT_SAFE знімає стару потребу закривати fd 9: фоновий `git gc
 # --auto` після fetch більше не стартує, тож не успадкує tick.lock. Дерево

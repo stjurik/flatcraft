@@ -69,7 +69,7 @@ ENV
   git clone -q "$ROOT/origin.git" "$REPO"
 
   export A8_CONFIG="$ETC/a8.env" A8_JOURNAL="$BIN/a8-journal" A8_GUARD="$BIN/a8-guard"
-  export A8_GIT_LIB="$HERE/a8-git-lib.sh"
+  export A8_GIT_LIB="${A8_GIT_LIB_UNDER_TEST:-$HERE/a8-git-lib.sh}"
   export A8_REQUEUE_RETRY_S=0
 }
 teardown() {
@@ -989,24 +989,81 @@ STUB
   teardown
 }
 
+run_cwd_scenarios() {
+  # Закрита поточна тека: так `ssh a8 'sudo -u agent a8-queue requeue …'` стартує з домашньої
+  # теки входу, якої agent не читає (hart-inbox #96). Ціла .git — не привід для відмови.
+  setup
+  mkfailed a
+  mkdir "$ROOT/closed"
+  if [[ "$(id -u)" == 0 ]]; then
+    say "· закрита поточна тека — пропущено (root її читає)"
+  else
+    local out rc=0
+    out="$(cd "$ROOT/closed" && chmod 000 . && bash "$SCRIPT" a 2>&1)" || rc=$?
+    chmod 700 "$ROOT/closed"
+    [[ $rc -eq 0 && -e "$QD/001-a.json" ]] && ok "запуск із закритої теки → задачу повернуто" ||
+      bad "закрита тека: rc=$rc $out"
+  fi
+  teardown
+
+  # Те саме, коли після падіння лишились гілка й worktree (так було з пілотом 27.12), і коли в
+  # .git/worktrees/ лежить симлінк: причина мусить називати саме його, а не загальний обхід.
+  if [[ "$(id -u)" != 0 ]]; then
+    setup
+    mkfailed a
+    mkbranch a
+    mkdir "$ROOT/closed"
+    rc=0
+    out="$(cd "$ROOT/closed" && chmod 000 . && bash "$SCRIPT" a 2>&1)" || rc=$?
+    chmod 700 "$ROOT/closed"
+    [[ $rc -eq 0 && -e "$QD/001-a.json" && ! -e "$WT/a" ]] &&
+      ok "із закритої теки прибрано й worktree" || bad "закрита тека з worktree: rc=$rc $out"
+    teardown
+
+    setup
+    mkfailed a
+    mkbranch a
+    ln -s /tmp "$REPO/.git/worktrees/evil"
+    mkdir "$ROOT/closed"
+    rc=0
+    out="$(cd "$ROOT/closed" && chmod 000 . && bash "$SCRIPT" a 2>&1)" || rc=$?
+    chmod 700 "$ROOT/closed"
+    [[ $rc -eq 2 && "$out" == *".git/worktrees/ містить симлінк"* ]] &&
+      ok "із закритої теки симлінк у .git/worktrees названо" || bad "симлінк у worktrees: rc=$rc $out"
+    teardown
+  fi
+
+  # Справді небезпечна .git: відмова називає причину, а не лише «не git-репозиторій».
+  setup
+  mkfailed a
+  ln -s /tmp "$REPO/.git/trap"
+  local out rc=0
+  out="$(bash "$SCRIPT" a 2>&1)" || rc=$?
+  [[ $rc -eq 2 && "$out" == *"містить симлінк trap"* && -e "$QD/failed/001-a.json" ]] &&
+    ok "небезпечна .git → код 2 і причина у виводі" || bad "причина відмови: rc=$rc $out"
+  teardown
+}
+
 run_scenarios
+run_cwd_scenarios
 
 # КОНТРОЛЬ ПЕРЕД МУТАЦІЯМИ. Мутант вважається вбитим, якщо набір на ньому падає.
 # Якщо набір падає вже БЕЗ мутації, кожен мутант виглядає вбитим — і «усі убиті»
 # стає хибно-зеленим (a8-tick.test.sh, той самий контроль).
-if [[ -z "${A8_REQUEUE_UNDER_TEST:-}" && "$fail" -ne 0 ]]; then
+if [[ -z "${A8_REQUEUE_UNDER_TEST:-}${A8_GIT_LIB_UNDER_TEST:-}" && "$fail" -ne 0 ]]; then
   echo
   echo "✗ мутації НЕ ганялись: базовий набір червоний (див. ✗ вище)."
-elif [[ -z "${A8_REQUEUE_UNDER_TEST:-}" ]]; then
+elif [[ -z "${A8_REQUEUE_UNDER_TEST:-}${A8_GIT_LIB_UNDER_TEST:-}" ]]; then
   MUTDIR="$(mktemp -d)"
   trap 'rm -rf "$MUTDIR"' EXIT
   n=0
-  mutate() { # mutate <назва> <perl-вираз>
+  mutate() { # mutate <назва> <perl-вираз> [lib] — «lib» ламає a8-git-lib.sh, а не скрипт
     n=$((n + 1))
-    local m="$MUTDIR/$n.sh"
+    local m="$MUTDIR/$n.sh" src="$SCRIPT" var=A8_REQUEUE_UNDER_TEST
+    [[ "${3:-}" == lib ]] && src="$HERE/a8-git-lib.sh" var=A8_GIT_LIB_UNDER_TEST
     echo "$1" >"$MUTDIR/$n.name"
-    perl -0pe "$2" "$SCRIPT" >"$m"
-    if cmp -s "$m" "$SCRIPT"; then
+    perl -0pe "$2" "$src" >"$m"
+    if cmp -s "$m" "$src"; then
       echo "stale" >"$MUTDIR/$n.res"
       return
     fi
@@ -1015,7 +1072,7 @@ elif [[ -z "${A8_REQUEUE_UNDER_TEST:-}" ]]; then
       return
     fi
     (
-      if QUIET=1 A8_REQUEUE_UNDER_TEST="$m" bash "$0" >/dev/null 2>&1; then
+      if QUIET=1 env "$var=$m" bash "$0" >/dev/null 2>&1; then
         echo "survived" >"$MUTDIR/$n.res"
       else
         echo "killed" >"$MUTDIR/$n.res"
@@ -1052,7 +1109,14 @@ elif [[ -z "${A8_REQUEUE_UNDER_TEST:-}" ]]; then
   mutate "без flock" 's/if ! flock -n 9; then/if false; then/'
   mutate "fetch не виконується" 's/if ! HGIT_TIMEOUT=120 hgit fetch --quiet --upload-pack=git-upload-pack origin main; then/if false; then/'
   # #291: стартова перевірка git повз спільний hgit (голий git на небезпечній .git).
-  mutate "стартова перевірка git повз hgit" 's/hgit rev-parse --git-dir >\/dev\/null 2>&1 \|\| die/git -C "\$A8_REPO_DIR" rev-parse --git-dir >\/dev\/null 2>&1 || die/'
+  mutate "стартова перевірка git повз hgit" 's/hgit rev-parse --git-dir >\/dev\/null \|\| die/git -C "\$A8_REPO_DIR" rev-parse --git-dir >\/dev\/null || die/'
+  mutate "причину відмови сховано" 's/hgit rev-parse --git-dir >\/dev\/null \|\| die/hgit rev-parse --git-dir >\/dev\/null 2>&1 || die/'
+  if [[ "$(id -u)" != 0 ]]; then
+    mutate "find із поточної теки (hart-inbox #96)" 's/cd \/ && find/find/' lib
+    mutate "find по worktrees із поточної теки" 's/\(cd \/ && (find "\$g\/worktrees"[^)]*)\)/$1/' lib
+  else
+    say "· мутація «find із поточної теки» — лише без root"
+  fi
   mutate "падіння fetch ігнорується" 's/  die "git fetch origin main не вдався/  echo "git fetch origin main не вдався/'
   mutate "running/ не перевіряється" 's/if \(\(\$\{#MATCHES\[@\]\} > 0\)\); then\n    skip "задача з таким id зараз у running\//if false; then\n    skip "задача з таким id зараз у running\//'
   mutate "нерозібраний running/ не рахується" 's/  if \(\(UNPARSED > 0\)\); then\n    skip "у running\//  if false; then\n    skip "у running\//'

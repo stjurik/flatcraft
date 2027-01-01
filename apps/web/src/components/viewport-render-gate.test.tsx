@@ -238,3 +238,28 @@ describe("render-gate: furniture_leg", () => {
     expect(html).not.toContain(FALLBACK);
   });
 });
+
+describe("render-gate: simple_shelf_bracket", () => {
+  const def = TEMPLATE_REGISTRY.simple_shelf_bracket;
+  const render = (leg_mm: number, thicknessMm: number) =>
+    renderToString(
+      <RegistryTemplateViewport
+        def={def}
+        parameters={{ ...def.defaults, leg_mm }}
+        thicknessMm={thicknessMm}
+      />,
+    );
+
+  it("катет або товщина поза межами → fallback, без сцени", () => {
+    for (const html of [render(20, T), render(Number.NaN, T), render(200, 4)]) {
+      expect(html).toContain(FALLBACK);
+      expect(html).not.toContain(LOADING);
+    }
+  });
+
+  it("валідні параметри → сцена, без fallback", () => {
+    const html = render(200, T);
+    expect(html).toContain(LOADING);
+    expect(html).not.toContain(FALLBACK);
+  });
+});
