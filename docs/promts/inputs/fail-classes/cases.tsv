@@ -67,3 +67,9 @@
 2026-12-25	cwd-drift	bare cd у теку scratchpad у складеній команді (перегляд шаблонів публікації); повернувся cd /home/yurii/hart	https://github.com/stjurik/flatcraft/pull/454
 2026-12-25	hook-blocks-safe	хук відхилив команду з ${#1} у функції num() (експеримент у scratchpad); іншої форми не пробував	https://github.com/stjurik/flatcraft/pull/445
 2026-12-25	orch-off-schedule	перерва між кроками 13:37–15:38 UTC 25.12, 2 год 1 хв, причину сесія не знає	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-25	orch-off-schedule	перерва між кроками 17:39–22:30 UTC 25.12, близько 4 год 50 хв, причину сесія не знає	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-25	agy-parallel-boundary	Hydrogen і Neon запущено паралельно з tmp-r446; Neon дав межі ПОРУШЕНО через видалений контекст першого; повторний виклик окремо — чисті	https://github.com/stjurik/flatcraft/pull/458
+2026-12-25	hook-blocks-safe	Хук guard-destructive відхилив команду, де check-leak викликався через змінну оболонки в ланцюжку з публікацією; іншої форми не пробував, крок зупинено	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-26	orch-off-schedule	перерва між кроками 22:48 UTC 25.12 — 08:17 UTC 26.12, близько 9 год 30 хв, причину сесія не знає	https://github.com/stjurik/hart-inbox/issues/72
+2026-12-26	orch-off-schedule	перерва між кроками оркестратора на A8 15:36–23:36 UTC 26.12, близько 8 год; за розбором у #463 крок не міг прочитати другу сторінку коментарів спринту	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8106574040
+2026-12-27	orch-off-schedule	перерва між кроками оркестратора 27.12 02:06—05:06 UTC, 3 год; у вікні 48 год було понад 100 коментарів спринту, та сама вада, що в #463 (роль ще не застосовано)	https://github.com/stjurik/hart-inbox/issues/72#issuecomment-8109478205
