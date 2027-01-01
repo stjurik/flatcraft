@@ -32,7 +32,7 @@
 #
 # exit 0 — нових шляхів поза дозволеною зоною немає;
 # exit 1 — scope-creep (список + готова команда відкату);
-# exit 2 — помилка виклику (baseline вказано, але не читається).
+# exit 2 — помилка виклику (baseline вказано, але не читається або не звичайний файл).
 set -euo pipefail
 
 ALLOWED_ZONE='^docs/promts/inputs/'
@@ -41,6 +41,14 @@ ALLOWED_ZONE_PATH='docs/promts/inputs/'
 BASELINE="${1:-}"
 if [[ -n "$BASELINE" && ! -r "$BASELINE" ]]; then
   echo "::error::baseline-файл «$BASELINE» не читається — зніміть його ДО виклику agy: git status --porcelain > $BASELINE" >&2
+  exit 2
+fi
+# Baseline — лише звичайний файл, не симлінк. `/dev/stdin` з'їв би потік `git status`, і
+# перевірка завжди казала б «OK»; FIFO чи `/dev/zero` повісили б її (рецензія #377, п. 7).
+# Між перевіркою і читанням файл можна підмінити — це не межа, а захист від хибного
+# виклику: межа — пісочниця, у якій скрипт іде.
+if [[ -n "$BASELINE" && (! -f "$BASELINE" || -L "$BASELINE") ]]; then
+  echo "::error::baseline «$BASELINE» — не звичайний файл (симлінк, пристрій чи FIFO)" >&2
   exit 2
 fi
 

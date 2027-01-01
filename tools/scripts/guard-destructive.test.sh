@@ -454,6 +454,11 @@ done <<'EOF'
 блок|find tools -name orch-gh.sh -exec bash {} \;
 блок|find tools -name orch-gh.sh -exec {} \;
 пропуск|grep -rn local docs/x.md
+пропуск|grep -rn local/ docs/x.md
+пропуск|ssh -t a8-ts uptime
+пропуск|git status --porcelain
+пропуск|git log --oneline -5
+пропуск|gh api repos/stjurik/flatcraft/pulls/1
 EOF
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\nrm -f x'
 expect блок "$SCRATCH" $'/usr/local/libexec/a8-orch/orch-gh.sh pr 1\\\n && true'
@@ -587,6 +592,8 @@ mutant 'двері: сирий шлях libexec не тригер (S3b′-3)' ' 
 mutant 'двері: лапки не знято перед тригером (#377, C)' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n|['"'"'\"\\\\]", "", cmd)):' '    if DOORS or LIBEXEC_RAW.search(re.sub(r"\\\n", "", cmd)):'
 mutant 'двері: тригер — лише повний шлях (#377, C)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(re.escape(LIBEXEC))'
 mutant 'двері: тригер — будь-яка згадка слова (дельта #377, п. 1)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(r"libexec|a8-orch")'
+mutant 'двері: тригер — будь-яке local/ (S3b′-3b, фіксатори)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/")'
+mutant 'двері: тригер — будь-яке a8- (S3b′-3b, фіксатори)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(r"a8-|local/\S*libexec")'
 mutant 'двері: тригер без гілки local/libexec (раунд 3, п. 1)' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-|local/\S*libexec")' 'LIBEXEC_RAW = re.compile(r"libexec/\S*a8-")'
 mutant 'двері: ім'"'"'я дверей у небуквальній команді не тригер (раунд 3, п. 1)' $'    if prog in DOOR_NAMES:\n        DOORS.append(True)  # і' $'    if False:\n        DOORS.append(True)  # і'
 mutant 'двері: find -exec {} без підстановки дверей (раунд 3, п. 2)' 'segment([door if t == "{}" else t for t in cmd if t != "{}" or door], base, depth)' 'segment([t for t in cmd if t != "{}"], base, depth)'
