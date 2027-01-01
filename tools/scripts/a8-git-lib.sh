@@ -122,7 +122,10 @@ git_unsafe_reason() { # друкує причину, якщо .git головн�
   # pack/ і info/ — перевіряємо. Жорсткі посилання сюди не лягають: щоб їх зробити,
   # контейнер мусить бачити ціль, а журнали guard'а й ключі agent йому не змонтовано.
   if [[ -d "$g" && ! -L "$g" ]]; then
-    sym="$(find "$g" -path "$g/objects/??/*" -prune -o -type l -print -quit 2>/dev/null)" || symrc=$?
+    # `cd /`: GNU find повертається в теку, звідки його покликали, і завершується помилкою, якщо
+    # та закрита. `sudo -u agent` лишає поточною домашню теку входу, тож без цього ціла .git
+    # виглядала б небезпечною (hart-inbox #96, 27.12.2026). A8_REPO_DIR — абсолютний шлях.
+    sym="$(cd / && find "$g" -path "$g/objects/??/*" -prune -o -type l -print -quit 2>/dev/null)" || symrc=$?
   fi
   if [[ -L "$g" || ! -d "$g" ]]; then
     echo ".git — не тека або симлінк"
@@ -134,7 +137,7 @@ git_unsafe_reason() { # друкує причину, якщо .git головн�
     echo ".git/hooks — не тека або симлінк"
   elif [[ -L "$g/worktrees" ]]; then
     echo ".git/worktrees — симлінк (чужий gitdir через worktree add)"
-  elif [[ -d "$g/worktrees" ]] && find "$g/worktrees" -maxdepth 1 -type l -print -quit 2>/dev/null | grep -q .; then
+  elif [[ -d "$g/worktrees" ]] && (cd / && find "$g/worktrees" -maxdepth 1 -type l -print -quit 2>/dev/null) | grep -q .; then
     # Симлінк УСЕРЕДИНІ .git/worktrees/ (не сама тека). Легітимний запис worktree
     # — завжди тека; симлінк кладе контейнер. git worktree prune (зокрема через
     # gc --auto після fetch) пішов би за ним і стер теку-ціль (#292, відтворено
