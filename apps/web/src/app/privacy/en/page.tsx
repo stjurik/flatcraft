@@ -109,6 +109,8 @@ const SECTIONS: ReadonlyArray<Section> = [
         "days.",
       "We keep export records, feedback and statistics for as long as they are needed to improve " +
         "the drawings. There is no automatic deletion for them yet.",
+      "We keep emails for as long as we need them to answer you and sort out the issue. We will delete " +
+        "them sooner if you ask.",
     ],
   },
   {

@@ -31,6 +31,15 @@ test.describe("/terms (WP3 legal-мінімум)", () => {
     await expect(page.getByTestId("terms-section-drawings-liability")).toContainText(
       /рекомендаційна/,
     );
+    // Відмовлятися від відповідальності за шкоду здоров'ю закон не дозволяє (1023-XII, ст. 18).
+    await expect(page.getByTestId("terms-section-drawings-liability")).toContainText(
+      /не обмежують відповідальності.*життю і здоров/,
+    );
+    await expect(page.getByTestId("terms-section-changes")).toContainText(
+      /до того, як вони почнуть діяти/,
+    );
+    // STEP не експортується — обіцяти його не можна.
+    await expect(page.getByTestId("terms-section-about")).not.toContainText(/STEP/);
   });
 
   test("EN версія: draft banner + all sections", async ({ page }) => {
@@ -40,6 +49,15 @@ test.describe("/terms (WP3 legal-мінімум)", () => {
     for (const id of SECTIONS) {
       await expect(page.getByTestId(`terms-section-${id}`)).toBeVisible();
     }
+    // Відмовлятися від відповідальності за шкоду здоров'ю закон не дозволяє (1023-XII, ст. 18).
+    await expect(page.getByTestId("terms-section-drawings-liability")).toContainText(
+      /do not limit any liability.*life and health/,
+    );
+    await expect(page.getByTestId("terms-section-changes")).toContainText(
+      /before they take effect/,
+    );
+    // STEP не експортується — обіцяти його не можна.
+    await expect(page.getByTestId("terms-section-about")).not.toContainText(/STEP/);
   });
 
   test("Footer SiteLinks «Умови користування» веде на /terms (не /soon)", async ({ page }) => {

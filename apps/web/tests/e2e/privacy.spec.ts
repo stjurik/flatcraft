@@ -30,6 +30,7 @@ test.describe("/privacy (WP3 legal-мінімум)", () => {
     // Сервер переїхав 2026-09-25 (#389) — стара адреса не має повернутися.
     await expect(page.getByTestId("privacy-section-location")).toContainText(/Польщі/);
     await expect(page.getByTestId("privacy-section-location")).not.toContainText(/Києві/);
+    await expect(page.getByTestId("privacy-section-retention")).toContainText(/Листи зберігаємо/);
   });
 
   test("EN версія: draft banner + all sections", async ({ page }) => {
@@ -42,6 +43,7 @@ test.describe("/privacy (WP3 legal-мінімум)", () => {
     // Сервер переїхав 2026-09-25 (#389) — стара адреса не має повернутися.
     await expect(page.getByTestId("privacy-section-location")).toContainText(/Poland/);
     await expect(page.getByTestId("privacy-section-location")).not.toContainText(/Kyiv, Ukraine/);
+    await expect(page.getByTestId("privacy-section-retention")).toContainText(/We keep emails/);
   });
 
   test("Footer SiteLinks «Приватність» веде на /privacy (не /soon)", async ({ page }) => {
