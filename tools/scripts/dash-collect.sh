@@ -135,6 +135,18 @@ case "$OUT_ABS/" in
     ;;
 esac
 
+# ─── unescape_marks: stdin → той самий текст, де коди кольору термінала і записані
+# літерами «\n», «\t», «\u000a» замінено пробілом. Вони кінчаються літерою чи цифрою, тож
+# адреса впритул до них не має лівої межі й шаблон її не бачить (#248). Трапляється в
+# stderr, в обірваному JSON і в JSON усередині рядка JSON. Результат ДОДАЄМО до тексту
+# перевірки, а не підміняємо ним: сирий текст перевіряється завжди.
+unescape_marks() {
+  LC_ALL=C sed -E \
+    -e 's/(\x1b|\\+(u001[bB]|x1[bB]|033|e))(\[[0-9;?]*[A-Za-z]|[()][0-9A-Za-z])/ /g' \
+    -e 's/\\+u[0-9A-Fa-f]{4}/ /g' \
+    -e 's/\\+[bfnrtv]/ /g'
+}
+
 # ─── leak_scan <text> → друкує тип витоку в stdout, exit 0; нічого не знайдено — exit 1.
 # Саме <text> у виводі не з'являється ніколи — лише назва типу з LEAK_PATTERNS чи
 # фіксований підпис для DASH_LEAK_FILE.
@@ -196,6 +208,7 @@ collect_one() {
   # двома символами, і літера «n» впритул до адреси ламає межу слова в шаблоні. Ключі
   # об'єктів теж. Не JSON — jq мовчки нічого не додає, сирий текст уже перевіряється.
   combined+=$'\n'"$(jq -r '.. | strings, (objects | keys_unsorted[])' "$out_f" 2>/dev/null || true)"
+  combined+=$'\n'"$(unescape_marks <<<"$combined")"
   if leak="$(leak_scan "$combined")"; then
     error_envelope "$section" "$title" "$source" "$interval_s" "вирізано: $leak"
     return

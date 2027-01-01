@@ -43,13 +43,13 @@ trap 'rm -rf "$T"' EXIT
 # Ізоляція від реальної машини: дефолтний OUT і ~/.flatcraft/ — лише тут, у T.
 # Якщо agy є в PATH, але HOME підмінено на порожній HOME_T без авторизації,
 # `agy models` у dash-roles.sh падає з error замість not_measured (як у CI) —
-# тому ізолюємо й DASH_AGY. Якщо задано GIT_OBJECT_DIRECTORY (контейнер A8),
+# тому ізолюємо й DASH_AGY — безумовно, щоб значення з оточення не змінило тест. Якщо задано GIT_OBJECT_DIRECTORY (контейнер A8),
 # тимчасові клони з $REPO_ROOT мають отримати власну .git/objects, а не писати
 # в GIT_OBJECT_DIRECTORY і не успадковувати GIT_ALTERNATE_OBJECT_DIRECTORIES
 # (інакше вкладений `git clone --depth 1` у сценарії 19 падає з «not our ref»).
 HOME_T="$T/home"
 mkdir -p "$HOME_T"
-export DASH_AGY="${DASH_AGY:-dash-collect-test-no-agy}"
+export DASH_AGY="dash-collect-test-no-agy"
 GIT_SRC_ALT=""
 if [[ -n "${GIT_OBJECT_DIRECTORY:-}" ]]; then
   GIT_SRC_ALT="${GIT_OBJECT_DIRECTORY}${GIT_ALTERNATE_OBJECT_DIRECTORIES:+:$GIT_ALTERNATE_OBJECT_DIRECTORIES}"
@@ -242,6 +242,30 @@ for pair in \
   mk "$C" "$ENV_T5_OK" "jq -n --arg s '$secret' '{schema_version: 1, section: \"trend\", title: \"T\", source: \"s\", collected_at: \"2026-10-08T12:00:00Z\", interval_s: 3600, status: \"ok\", origin: \"measured\", data: $data}'"
   run "$C" "$O"
   assert_redacted "розкодований JSON: $label" "$O" "$type" "$secret"
+done
+
+# ─── 7a-2. те саме, коли одного розкодування мало (#248): код кольору перед адресою,
+#           JSON усередині рядка JSON, обірваний JSON, stderr; і навпаки — адреса, яку
+#           видно лише після розкодування («\u003a» замість двокрапки, «\u002e» — крапки).
+#           Збирач друкує рядок дослівно: cat heredoc, без echo і printf.
+V4="192.0.2.77"
+for pair in \
+  "колір у JSON, IPv6|IPv6|${IPV6_LL}|1|{\"a\":\"\\u001b[31m${IPV6_LL}\"}" \
+  "колір у JSON, IPv4|IPv4|${V4}|1|{\"a\":\"\\u001b[1;31m${V4}\"}" \
+  "JSON у рядку JSON|IPv6|${IPV6_LL}|1|{\"a\":\"{\\\"b\\\":\\\"x\\\\n${IPV6_LL}\\\"}\"}" \
+  "обірваний JSON, \\n|IPv6|${IPV6_LL}|1|{\"a\":\"x\\n${IPV6_LL}\"" \
+  "обірваний JSON, \\u000a|IPv4|${V4}|1|{\"a\":\"x\\u000a${V4}\"" \
+  "JSON у stderr, \\t|IPv6|${IPV6_LL}|2|{\"a\":\"x\\t${IPV6_LL}\"}" \
+  "колір у stderr|IPv4|${V4}|2|"$'\e[31m'"${V4}"$'\e[0m' \
+  "двокрапки \\u003a у значенні|IPv6|${IPV6_LL}|1|{\"a\":\"${IPV6_LL//:/\\u003a}\"}" \
+  "крапки \\u002e у ключі|IPv4|${V4}|1|{\"${V4//./\\u002e}\":1}"; do
+  IFS='|' read -r label type secret fd data <<<"$pair"
+  slug="${label//[^a-zA-Z0-9]/_}-$RANDOM"
+  C="$T/c7a2-$slug"; O="$T/o7a2-$slug"
+  mk "$C" "$ENV_T5_OK" "cat >&$fd <<'DATA'"$'\n'"$data"$'\n'"DATA"
+  grep -qxF -- "$data" "$C/dash-trend.sh" || bad "7a-2 «$label»: заглушка не друкує рядок дослівно"
+  run "$C" "$O"
+  assert_redacted "адреса впритул до коду: $label" "$O" "$type" "$secret"
 done
 
 LEAK_FILE="$T/leak-origin-host"
@@ -598,6 +622,18 @@ if [[ -z "${DASH_COLLECT_UNDER_TEST:-}" && -z "${DASH_COLLECT_TEST_NO_MUTATE:-}"
   mutate "ключі JSON не перевіряються" \
     '.. | strings, (objects | keys_unsorted[])' \
     '.. | strings'
+  mutate "коди й записані літерами переноси не прибираються" \
+    'combined+=$'"'\\n'"'"$(unescape_marks <<<"$combined")"' \
+    ':'
+  mutate "код кольору не прибирається" \
+    '(\[[0-9;?]*[A-Za-z]|[()][0-9A-Za-z])/ /g' \
+    'НЕМАЄ/ /g'
+  mutate "«\\u000a» не прибирається" \
+    '\\+u[0-9A-Fa-f]{4}' \
+    'НЕМАЄ'
+  mutate "«\\n» і «\\t» не прибираються" \
+    '\\+[bfnrtv]' \
+    'НЕМАЄ'
   mutate "збій одного збирача зупиняє весь збір" \
     'data="$(jq -nc --arg reason "$reason" '"'"'{error: $reason}'"'"')"' \
     'data="$(jq -nc --arg reason "$reason" '"'"'{error: $reason}'"'"')"; exit 1'
