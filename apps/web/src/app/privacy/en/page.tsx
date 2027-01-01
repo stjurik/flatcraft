@@ -63,7 +63,7 @@ const SECTIONS: ReadonlyArray<Section> = [
     id: "cookies",
     title: "4. No tracking cookies",
     body:
-      "The site sets one cookie, `hart_locale`. It remembers the language (Ukrainian or English) " +
+      "The site sets one cookie, hart_locale. It remembers the language (Ukrainian or English) " +
       "and lasts 1 year. Statistics are counted by Umami on our own server, without cookies. To " +
       "tell one visitor from another, Umami makes a code from the IP address and browser details. " +
       "The code changes every month, and Umami does not store the IP address itself.",
