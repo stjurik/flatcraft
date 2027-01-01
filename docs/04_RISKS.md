@@ -86,7 +86,7 @@ ADR-013 уже зняв ризик 30-МБ WASM bundle (OpenCascade.js відк�
 3. Honest-by-design: явно показуємо «це соціальна платформа, ваш донат йде на ЗСУ. Просимо чесно».
 4. **Замовник свідомо приймає цей ризик** (відповідь у опитувальнику: «лишаємо на совість користувача»).
 
-**Soft-launch (Phase X.1, ADR-020):** у MVP немає auth і немає quota — пункти 1–2 вище (email/акаунт-лічильник) ще не реалізовані. Єдиний наявний рубіж — **IP-based rate-limit 30/год/IP** на `/exports` (+ burst-ban 50). Другий рубіж — **Cloudflare WAF** (country block + CF rate-limit на `/api/v1/exports*`, керується у dashboard). Якщо CF Analytics покаже **>5 ботів/тиждень** — це тригер для активації Phase 3 (auth + per-user quota), як зафіксовано в ADR-020.
+**Soft-launch (Phase X.1, ADR-020):** у MVP немає auth і немає quota — пункти 1–2 вище (email/акаунт-лічильник) ще не реалізовані. Єдиний наявний рубіж — **IP-based rate-limit 30/год/IP** на `/exports` (+ burst-ban 50). Другий рубіж — **Cloudflare WAF** (country block + CF rate-limit на `/exports*`, керується у dashboard). Якщо CF Analytics покаже **>5 ботів/тиждень** — це тригер для активації Phase 3 (auth + per-user quota), як зафіксовано в ADR-020.
 
 ---
 

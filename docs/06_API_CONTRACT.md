@@ -1,6 +1,6 @@
 # 06. API Contract
 
-> REST + JSON, шляхи без префікса версії (`/templates`, а не `/templates`, #140). Усі body — Zod-валідовані. OpenAPI 3.1 генеруємо з Zod через `@asteasolutions/zod-to-openapi`. Артефакт: `apps/api/openapi.json` (генерується у CI).
+> REST + JSON, шляхи без префікса версії (`/templates`, а не `/v1/templates`, #140). Усі body — Zod-валідовані. OpenAPI 3.1 генеруємо з Zod через `@asteasolutions/zod-to-openapi`. Артефакт: `apps/api/openapi.json` (генерується у CI).
 > Усі ендпоінти — у kebab-case, ресурси — множина (`/exports`, `/templates`).
 > Помилки — шаблон [RFC 9457 Problem Details](https://datatracker.ietf.org/doc/html/rfc9457).
 
@@ -310,16 +310,16 @@ response 201:
 
 ```yaml
 request:
-  draft_id: uuid
-  formats: array of ('dxf' | 'pdf' | 'step')  # default: ['dxf', 'pdf']
+  template_slug: string       # визначає схему parameters
+  parameters: object
+  material_code: string
+  thickness_mm: number
 response 202:
-  export_id: uuid
-  status: 'queued'
-  poll_url: '/exports/{id}'
-  sse_url: '/exports/{id}/events'
+  id: uuid
+  status: 'queued'   # далі GET /exports/{id} або /exports/{id}/events
 errors:
-  402 QUOTA_EXCEEDED  # → клієнт показує /unlock
-  422 DRAFT_INVALID   # validation errors
+  422  # недопустима геометрія, гиб чи матеріал
+  429  # понад 30 запитів на годину з однієї адреси (ADR-020)
 ```
 
 ### GET /exports/{id}
@@ -487,8 +487,8 @@ response 201:
 
 ## 10. Версіонування
 
-- Контракт `v1` стабілізуємо після Phase 5. Зміни — тільки додавання полів.
-- Зломні зміни — `v2` з паралельним мейнтенансом 6 міс.
+- Версії в шляху немає (#140). Контракт стабілізуємо після Phase 5. Зміни — тільки додавання полів.
+- Зломні зміни — нова версія з паралельним мейнтенансом старої 6 міс.
 
 ---
 
