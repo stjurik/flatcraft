@@ -45,7 +45,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...mirroredPair("/", 1.0),
     ...mirroredPair("/templates", 0.8),
     ...mirroredPair("/about", 0.5),
-    ...mirroredPair("/soon", 0.3),
     ...templates.flatMap((t) => mirroredPair(`/templates/${t.slug}`, 0.6)),
     ...products.flatMap((p) => mirroredPair(`/products/${p.slug}`, 0.6)),
     ...localizedPair("/privacy", "/privacy/en", 0.2),
