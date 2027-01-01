@@ -20,15 +20,15 @@ import ezdxf
 import pytest
 from ezdxf.entities.lwpolyline import LWPolyline
 from fastapi.testclient import TestClient
-from flatcraft_cad.templates.double_shelf_bracket import (
-    DoubleShelfBracketBuildParameters,
-    build_double_shelf_bracket,
-)
 from moto import mock_aws
 from pydantic import ValidationError
 from pypdf import PdfReader
 
 from flatcraft_cad.server import app
+from flatcraft_cad.templates.double_shelf_bracket import (
+    DoubleShelfBracketBuildParameters,
+    build_double_shelf_bracket,
+)
 
 SLUG = "double_shelf_bracket"
 # Матеріал → (базове K, коефіцієнт «отвір — гиб» a) з bend-machine-esi.yaml.
