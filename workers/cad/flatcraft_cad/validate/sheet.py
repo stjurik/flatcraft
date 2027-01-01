@@ -18,6 +18,7 @@ from typing import Any
 from flatcraft_cad.bend_allowance import compute_bend_allowance
 from flatcraft_cad.k_factor import compute_k_factor
 from flatcraft_cad.validate.bend import load_spec
+from flatcraft_cad.validate.double_shelf_bracket import allowed_size
 
 
 @dataclass(frozen=True)
@@ -197,6 +198,52 @@ def _axis_dimensions_mm(
     return None, None
 
 
+def _double_shelf_bracket_length_mm(
+    parameters: dict[str, Any], t: float, material_code: str, spec: dict[str, Any]
+) -> float | None:
+    """Довжина заготовки подвійного полицетримача — з BA обох кутів (90° і 60°).
+
+    Радіус тут похідний від товщини, а `bend_angle_deg` немає, тож спільна
+    `_common_bend_allowance` для цієї деталі не годиться. `None` — якогось
+    розміру бракує або він поза специфікацією: тоді саме поле назве модель, а
+    порада зменшити глибину була б хибною.
+    """
+    # Ледачий імпорт: `templates` сам імпортує пакет `validate` (цикл).
+    from flatcraft_cad.templates.double_shelf_bracket import (  # noqa: PLC0415
+        DOUBLE_SHELF_BRACKET_BENDS,
+        DOUBLE_SHELF_BRACKET_DEPTH_MM,
+        DOUBLE_SHELF_BRACKET_SPACING_MM,
+        DOUBLE_SHELF_BRACKET_STRAP_WIDTH_MM,
+        double_shelf_bracket_bend_radius_mm,
+        double_shelf_bracket_flats_mm,
+    )
+
+    width = allowed_size(parameters.get("strap_width_mm"), DOUBLE_SHELF_BRACKET_STRAP_WIDTH_MM)
+    spacing = allowed_size(parameters.get("shelf_spacing_mm"), DOUBLE_SHELF_BRACKET_SPACING_MM)
+    depth = allowed_size(parameters.get("shelf_depth_mm"), DOUBLE_SHELF_BRACKET_DEPTH_MM)
+    if width is None or spacing is None or depth is None:
+        return None
+    try:
+        r = double_shelf_bracket_bend_radius_mm(t, spec)
+        k_factor = compute_k_factor(material_code, t, r, spec)
+    except ValueError:
+        return None
+    flats = double_shelf_bracket_flats_mm(
+        strap_width_mm=width,
+        shelf_spacing_mm=spacing,
+        shelf_depth_mm=depth,
+        thickness_mm=t,
+        bend_radius_mm=r,
+    )
+    allowances = (
+        compute_bend_allowance(
+            angle_deg=bend.angle_deg, inner_radius_mm=r, thickness_mm=t, k_factor=k_factor
+        )
+        for bend in DOUBLE_SHELF_BRACKET_BENDS
+    )
+    return sum(flats) + sum(allowances)
+
+
 def validate_sheet(
     template_slug: str,
     parameters: dict[str, Any],
@@ -216,14 +263,22 @@ def validate_sheet(
     """
     spec = spec if spec is not None else load_spec()
     t = thickness_mm
-    r, ba = _common_bend_allowance(parameters, t, material_code, spec)
-    if r is None or ba is None:
-        return []
     row = next((r2 for r2 in spec["capability_matrix"] if r2["thickness_mm"] == thickness_mm), None)
     if row is None:
         return []  # validate_export (bend) вже звітує THICKNESS_NOT_SUPPORTED
 
-    width, height = _axis_dimensions_mm(template_slug, parameters, t, r, ba)
+    field = "width_mm"
+    width: float | None
+    height: float | None
+    if template_slug == "double_shelf_bracket":
+        field = "shelf_depth_mm"  # глибина найбільше впливає на довжину; `width_mm` тут немає
+        width = None  # ширина смуги до 35 мм, у верстат вміщується завжди
+        height = _double_shelf_bracket_length_mm(parameters, t, material_code, spec)
+    else:
+        r, ba = _common_bend_allowance(parameters, t, material_code, spec)
+        if r is None or ba is None:
+            return []
+        width, height = _axis_dimensions_mm(template_slug, parameters, t, r, ba)
     known_dims = [d for d in (width, height) if d is not None]
     if not known_dims or max(known_dims) <= row["max_bend_length_mm"]:
         return []
@@ -231,7 +286,7 @@ def validate_sheet(
     return [
         SheetError(
             code="SHEET_EXCEEDS_MAX_LENGTH",
-            field="width_mm",
+            field=field,
             detail=(
                 f"Зменшіть габарити деталі: розгорнута заготовка ({_fmt(max_dim)} мм) "
                 "перевищує максимальну довжину гиба верстата для цієї товщини."

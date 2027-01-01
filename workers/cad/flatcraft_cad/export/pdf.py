@@ -43,6 +43,7 @@ import cadquery as cq
 import qrcode
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import canvas as pdfcanvas
 
 from flatcraft_cad.export.dimensions import (
@@ -66,8 +67,15 @@ from flatcraft_cad.export.layout.corner_picker import (
     pick_annotation_corner,
 )
 from flatcraft_cad.export.layout.hole_dims import should_dim_individual_holes
+from flatcraft_cad.export.layout.strip_callouts import StripLayout, layout_strip_callouts
 from flatcraft_cad.materials.industry_names import format_material_label
 from flatcraft_cad.templates.corner_angle import CornerAngleBuildParameters
+from flatcraft_cad.templates.double_shelf_bracket import (
+    NOSE_MM,
+    SHELF_HOLE_DIAMETER_MM,
+    WALL_HOLE_DIAMETER_MM,
+    DoubleShelfBracketBuildParameters,
+)
 from flatcraft_cad.templates.enclosed_shelf import EnclosedShelfBuildParameters
 from flatcraft_cad.templates.furniture_leg import (
     FURNITURE_LEG_HOLE_DIAMETER_MM,
@@ -84,6 +92,7 @@ from flatcraft_cad.templates.z_bracket import ZBracketBuildParameters
 from flatcraft_cad.unfold import (
     Hole2D,
     UnfoldedCornerAngle,
+    UnfoldedDoubleShelfBracket,
     UnfoldedEnclosedShelf,
     UnfoldedFurnitureLeg,
     UnfoldedLBracket,
@@ -1811,6 +1820,200 @@ def export_simple_shelf_bracket_pdf(
         15 * mm,
         "DXF: 8-кутна заготовка LASER_CUT + 2 BEND_LINES (DOWN) · 4 отвори "
         f"Ø{parameters.hole_diameter_mm:g}",
+    )
+
+    _draw_beta_watermark(c, PAGE_WIDTH, PAGE_HEIGHT)
+    c.showPage()
+    c.save()
+    _normalize_pdf_bytes(output_path)
+    return output_path
+
+
+def _text_width_mm(text: str, font_pt: float) -> float:
+    return float(pdfmetrics.stringWidth(text, "DejaVuSans", font_pt)) / mm
+
+
+def double_shelf_bracket_strip_layout(
+    parameters: DoubleShelfBracketBuildParameters, unfolded: UnfoldedDoubleShelfBracket
+) -> StripLayout:
+    """Розгортка на всю ширину аркуша з підписами гибів та отворів."""
+    bends = tuple(
+        (
+            position,
+            (
+                f"BEND #{number} {_direction_label(bend.direction)} {bend.angle_deg}° "
+                f"R{unfolded.bend_radius_mm:g}",
+                f"{position:.2f} мм",
+            ),
+        )
+        for number, (position, bend) in enumerate(
+            zip(unfolded.bend_positions_mm, parameters.bends, strict=True), start=1
+        )
+    )
+    return layout_strip_callouts(
+        length_mm=unfolded.length_mm,
+        width_mm=unfolded.width_mm,
+        bends=bends,
+        holes=tuple((hole.x_mm, f"Ø{hole.diameter_mm:g}") for hole in unfolded.holes),
+        x0_mm=15,
+        drawn_length_mm=267,
+        center_y_mm=153,
+        text_width_mm=_text_width_mm,
+    )
+
+
+def _draw_strip(
+    c: pdfcanvas.Canvas, unfolded: UnfoldedDoubleShelfBracket, layout: StripLayout
+) -> None:
+    """Контур із заокругленими кутами, пунктири гибів, отвори й підписи з виносками."""
+    k = layout.scale
+    top_mm = layout.y0_mm + unfolded.width_mm * k
+    c.saveState()
+    c.setLineWidth(1.0)
+    c.roundRect(
+        layout.x0_mm * mm,
+        layout.y0_mm * mm,
+        unfolded.length_mm * k * mm,
+        unfolded.width_mm * k * mm,
+        unfolded.corner_radius_mm * k * mm,
+        stroke=1,
+        fill=0,
+    )
+    c.setStrokeColorRGB(0.8, 0.2, 0.2)
+    c.setLineWidth(0.4)
+    for hole, label in zip(unfolded.holes, layout.holes, strict=True):
+        center = ((layout.x0_mm + hole.x_mm * k) * mm, (layout.y0_mm + hole.y_mm * k) * mm)
+        c.circle(*center, hole.diameter_mm / 2 * k * mm, stroke=1, fill=0)
+        c.setFont("DejaVuSans", label.font_pt)
+        c.drawCentredString(label.center_x_mm * mm, label.baseline_mm * mm, label.text)
+    c.setStrokeColorRGB(0.2, 0.4, 0.8)
+    for callout in layout.bends:
+        x = callout.x_mm * mm
+        c.setLineWidth(0.6)
+        c.setDash(2, 1.5)
+        c.line(x, layout.y0_mm * mm, x, top_mm * mm)
+        c.setLineWidth(0.3)
+        c.setDash()
+        c.line(x, callout.leader_y_mm[0] * mm, x, callout.leader_y_mm[1] * mm)
+        for line in callout.lines:
+            c.setFont("DejaVuSans", line.font_pt)
+            c.drawCentredString(line.center_x_mm * mm, line.baseline_mm * mm, line.text)
+    c.restoreState()
+
+
+def export_double_shelf_bracket_pdf(
+    parameters: DoubleShelfBracketBuildParameters,
+    unfolded: UnfoldedDoubleShelfBracket,
+    output_path: Path,
+    *,
+    material_label: str = "cold_rolled_steel",
+    density_kg_m3: float = 7850.0,
+    permalink_url: str | None = None,
+) -> Path:
+    """PDF подвійного полицетримача (`docs/parts/double_shelf_bracket.md`).
+
+    Заготовка довга й вузька, тому розгортка йде на всю ширину аркуша, а таблиці —
+    під нею. Маса — з площі контуру із заокругленими кутами.
+    """
+    article = (
+        hashlib.sha256(json.dumps(parameters.model_dump(), sort_keys=True).encode("utf-8"))
+        .hexdigest()[:10]
+        .upper()
+    )
+    qr_payload = permalink_url or f"flatcraft://double_shelf_bracket/{article}"
+    b, h, d = parameters.strap_width_mm, parameters.shelf_spacing_mm, parameters.shelf_depth_mm
+
+    c = pdfcanvas.Canvas(str(output_path), pagesize=landscape(A4))
+    c.setTitle(f"Double shelf bracket {article}")
+    c.setAuthor("flatcraft")
+    c.setCreator("flatcraft-cad-worker")
+    c.setProducer("flatcraft-cad-worker")
+    c.setSubject(f"Double shelf bracket, strap={b:g}, spacing={h:g}, depth={d:g} мм")
+
+    c.setFont("DejaVuSans-Bold", 14)
+    c.drawString(15 * mm, (210 - 15) * mm, "Подвійний полицетримач")
+    c.setFont("DejaVuSans", 10)
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    c.drawString(
+        15 * mm,
+        (210 - 20) * mm,
+        f"slug: double_shelf_bracket · артикул: {article} · дата: {today}",
+    )
+    c.drawString(
+        15 * mm,
+        (210 - 24) * mm,
+        f"Смуга {b:g} мм · між полицями {h:g} мм · глибина {d:g} мм · гибів: 8 · отворів: 8",
+    )
+    _draw_finished_dims_line(c, "double_shelf_bracket", parameters)
+    c.setFont("DejaVuSans", 8)
+    c.drawString(
+        15 * mm,
+        (210 - 32.5) * mm,
+        "Розгортка: кімнатна грань угору, верхній кінець ліворуч; "
+        "розміри до гибів — від верхнього кінця.",
+    )
+
+    _draw_strip(c, unfolded, double_shelf_bracket_strip_layout(parameters, unfolded))
+
+    _draw_dimensions_table(
+        c,
+        "Розміри",
+        [
+            ("Заготовка, мм", f"{unfolded.length_mm:.2f} × {unfolded.width_mm:g}"),
+            ("Товщина, мм", f"{unfolded.thickness_mm:g}"),
+            ("Носик, мм", f"{NOSE_MM:g}"),
+            ("Кут підкосу зі стіною, °", "60"),
+            ("Кути заготовки", f"R{unfolded.corner_radius_mm:g}"),
+            ("Отвори до стіни", f"4 × Ø{WALL_HOLE_DIAMETER_MM:g}"),
+            ("Отвори на полицях", f"4 × Ø{SHELF_HOLE_DIAMETER_MM:g}"),
+        ],
+        origin_mm=(15, 125),
+    )
+    _draw_bend_table_rows(
+        c,
+        [
+            (
+                str(number),
+                f"{bend.angle_deg}",
+                f"{unfolded.bend_radius_mm:g}",
+                f"{unfolded.width_mm:g}",
+                _k_label(allowance, bend.angle_deg, unfolded.bend_radius_mm, unfolded.thickness_mm),
+                f"{allowance:.2f}",
+                _direction_label(bend.direction),
+            )
+            for number, (bend, allowance) in enumerate(
+                zip(parameters.bends, unfolded.bend_allowances_mm, strict=True), start=1
+            )
+        ],
+        origin_mm=(169, 125),
+    )
+
+    area_mm2 = unfolded.length_mm * unfolded.width_mm - (4 - math.pi) * unfolded.corner_radius_mm**2
+    volume_m3 = area_mm2 * unfolded.thickness_mm / 1e9
+    mass_kg = volume_m3 * density_kg_m3
+    _draw_bom_block(
+        c,
+        material_label=material_label,
+        thickness_mm=unfolded.thickness_mm,
+        bom={
+            "area_mm2": area_mm2,
+            "area_m2": area_mm2 / 1e6,
+            "area_paint_m2": area_mm2 / 1e6 * 2.0,
+            "volume_m3": volume_m3,
+            "mass_g": mass_kg * 1000.0,
+            "mass_kg": mass_kg,
+        },
+        origin_mm=(169, 58),
+        include_volume=False,
+    )
+
+    _draw_qr(c, qr_payload)
+
+    c.setFont("DejaVuSans-Oblique", 8)
+    c.drawString(
+        15 * mm,
+        15 * mm,
+        "DXF: контур і 8 отворів на LASER_CUT · 8 ліній гибу на BEND_LINES",
     )
 
     _draw_beta_watermark(c, PAGE_WIDTH, PAGE_HEIGHT)

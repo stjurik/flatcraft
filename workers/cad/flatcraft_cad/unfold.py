@@ -24,6 +24,13 @@ from typing import Literal
 
 from flatcraft_cad.bend_allowance import compute_bend_allowance as compute_bend_allowance
 from flatcraft_cad.templates.corner_angle import CornerAngleBuildParameters
+from flatcraft_cad.templates.double_shelf_bracket import (
+    CORNER_RADIUS_MM,
+    SHELF_HOLE_DIAMETER_MM,
+    TAN_30,
+    WALL_HOLE_DIAMETER_MM,
+    DoubleShelfBracketBuildParameters,
+)
 from flatcraft_cad.templates.enclosed_shelf import EnclosedShelfBuildParameters
 from flatcraft_cad.templates.furniture_leg import (
     FURNITURE_LEG_HOLE_DIAMETER_MM,
@@ -1161,4 +1168,95 @@ def unfold_simple_shelf_bracket(
         outline=outline,
         bend_lines=bend_lines,
         holes=holes,
+    )
+
+
+@dataclass(frozen=True)
+class UnfoldedDoubleShelfBracket:
+    """Розгортка подвійного полицетримача (`docs/parts/double_shelf_bracket.md`).
+
+    Заготовка лежить уздовж X: `x = 0` — верхній кінець смуги, `y = 0…width_mm`.
+    """
+
+    length_mm: float
+    width_mm: float
+    thickness_mm: float
+    bend_radius_mm: float
+    corner_radius_mm: float
+    bend_positions_mm: tuple[float, ...]
+    """Вісім ліній гибу — посередині своїх BA."""
+    bend_allowances_mm: tuple[float, ...]
+    """BA кожного гибу: для 90° і 60° вони різні."""
+    outline_lw: tuple[tuple[float, float, float], ...]
+    """(x, y, bulge): прямокутник із чотирма дугами в кутах."""
+    holes: tuple[Hole2D, ...]
+
+
+def _rounded_rectangle_lw(
+    length: float, width: float, radius: float
+) -> tuple[tuple[float, float, float], ...]:
+    """Прямокутник проти годинникової стрілки; bulge > 0 — чверть кола назовні."""
+    arc = math.tan(math.pi / 8)
+    return (
+        (radius, 0.0, 0.0),
+        (length - radius, 0.0, arc),
+        (length, radius, 0.0),
+        (length, width - radius, arc),
+        (length - radius, width, 0.0),
+        (radius, width, arc),
+        (0.0, width - radius, 0.0),
+        (0.0, radius, arc),
+    )
+
+
+def unfold_double_shelf_bracket(
+    params: DoubleShelfBracketBuildParameters, k_factor: float
+) -> UnfoldedDoubleShelfBracket:
+    """Розгортає смугу: дев'ять плоских ділянок, між ними BA гибів 90° і 60°."""
+    b = params.strap_width_mm
+    depth = params.shelf_depth_mm
+    t = params.thickness_mm
+    r = params.bend_radius_mm
+    q = t + r
+    s = (t + r) * TAN_30
+    flats = params.flats_mm
+    allowances = tuple(
+        compute_bend_allowance(
+            angle_deg=bend.angle_deg, inner_radius_mm=r, thickness_mm=t, k_factor=k_factor
+        )
+        for bend in params.bends
+    )
+
+    # starts[i] — де починається плоска ділянка i.
+    starts = [0.0]
+    for flat, allowance in zip(flats[:-1], allowances, strict=True):
+        starts.append(starts[-1] + flat + allowance)
+    length = starts[-1] + flats[-1]
+
+    upper_shelf, wall, lower_shelf = 1, 4, 5
+    holes = [
+        (b, WALL_HOLE_DIAMETER_MM),
+        # За 1.5 ширини від зовнішніх кутів ділянки, а не від початків гибів.
+        (starts[wall] + 1.5 * b - s, WALL_HOLE_DIAMETER_MM),
+        (starts[wall] + flats[wall] - 1.5 * b + r, WALL_HOLE_DIAMETER_MM),
+        (length - b, WALL_HOLE_DIAMETER_MM),
+        *(
+            (starts[shelf] + part * depth - q, SHELF_HOLE_DIAMETER_MM)
+            for shelf in (upper_shelf, lower_shelf)
+            for part in (0.25, 0.75)
+        ),
+    ]
+    return UnfoldedDoubleShelfBracket(
+        length_mm=length,
+        width_mm=b,
+        thickness_mm=t,
+        bend_radius_mm=r,
+        corner_radius_mm=CORNER_RADIUS_MM,
+        bend_positions_mm=tuple(
+            start + flat + allowance / 2
+            for start, flat, allowance in zip(starts[:-1], flats[:-1], allowances, strict=True)
+        ),
+        bend_allowances_mm=allowances,
+        outline_lw=_rounded_rectangle_lw(length, b, CORNER_RADIUS_MM),
+        holes=tuple(Hole2D(x_mm=x, y_mm=b / 2, diameter_mm=d) for x, d in sorted(holes)),
     )

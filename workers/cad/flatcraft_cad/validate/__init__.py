@@ -6,6 +6,11 @@ from flatcraft_cad.validate.bend import (
     validate_bend,
     validate_export,
 )
+from flatcraft_cad.validate.double_shelf_bracket import (
+    DoubleShelfBracketError,
+    validate_double_shelf_bracket,
+    validate_export_double_shelf_bracket,
+)
 from flatcraft_cad.validate.enclosed_shelf import (
     EnclosedShelfError,
     validate_enclosed_shelf,
@@ -55,6 +60,7 @@ from flatcraft_cad.validate.types import (
 
 __all__ = [
     "BendError",
+    "DoubleShelfBracketError",
     "EnclosedShelfError",
     "FurnitureLegError",
     "HoleError",
@@ -67,8 +73,10 @@ __all__ = [
     "load_spec",
     "sanitize_for_gates",
     "validate_bend",
+    "validate_double_shelf_bracket",
     "validate_enclosed_shelf",
     "validate_export",
+    "validate_export_double_shelf_bracket",
     "validate_export_enclosed_shelf",
     "validate_export_furniture_leg",
     "validate_export_hole_shape",

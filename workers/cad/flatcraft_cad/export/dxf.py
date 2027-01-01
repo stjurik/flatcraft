@@ -31,6 +31,7 @@ from ezdxf.document import Drawing
 from flatcraft_cad.unfold import (
     Hole2D,
     UnfoldedCornerAngle,
+    UnfoldedDoubleShelfBracket,
     UnfoldedEnclosedShelf,
     UnfoldedFurnitureLeg,
     UnfoldedLBracket,
@@ -97,6 +98,7 @@ def _export_flat_dxf(
     output_path: Path,
     holes: tuple[Hole2D, ...] = (),
     bend_directions: tuple[str, ...] = (),
+    outline_lw: tuple[tuple[float, float, float], ...] | None = None,
 ) -> Path:
     """Базовий exporter: прямокутна заготовка length × width + bend lines
     на вказаних позиціях + опціональні внутрішні отвори.
@@ -105,6 +107,9 @@ def _export_flat_dxf(
     у PDF, не у DXF (CAM-noise). `bend_radius_mm`/`bend_angle_deg`/
     `bend_directions` лишаються у сигнатурі заради спільного API шаблонів,
     але у DXF більше не рендеряться.
+
+    `outline_lw` — вершини (x, y, bulge) зовнішнього контуру, якщо він не простий
+    прямокутник (скруглені кути — дугами).
 
     Reuse'абельний для всіх шаблонів (L/Z/corner_angle/wall_shelf).
     """
@@ -129,11 +134,19 @@ def _export_flat_dxf(
     msp = doc.modelspace()
 
     # Зовнішній контур — ByLayer (успадковує color 7 шару LASER_CUT).
-    msp.add_lwpolyline(
-        points=[(0, 0), (length_mm, 0), (length_mm, width_mm), (0, width_mm)],
-        close=True,
-        dxfattribs={"layer": "LASER_CUT"},
-    )
+    if outline_lw is None:
+        msp.add_lwpolyline(
+            points=[(0, 0), (length_mm, 0), (length_mm, width_mm), (0, width_mm)],
+            close=True,
+            dxfattribs={"layer": "LASER_CUT"},
+        )
+    else:
+        msp.add_lwpolyline(
+            points=list(outline_lw),
+            format="xyb",
+            close=True,
+            dxfattribs={"layer": "LASER_CUT"},
+        )
 
     for bend_x in bend_lines_mm:
         msp.add_line(
@@ -475,6 +488,23 @@ def export_simple_shelf_bracket_dxf(
     doc.saveas(output_path)
     _normalize_dxf_bytes(output_path)
     return output_path
+
+
+def export_double_shelf_bracket_dxf(
+    unfolded: UnfoldedDoubleShelfBracket,
+    output_path: Path,
+) -> Path:
+    """Подвійний полицетримач DXF: смуга з кутами R2, 8 гибів, 8 отворів."""
+    return _export_flat_dxf(
+        length_mm=unfolded.length_mm,
+        width_mm=unfolded.width_mm,
+        bend_lines_mm=unfolded.bend_positions_mm,
+        bend_radius_mm=unfolded.bend_radius_mm,
+        bend_angle_deg=90,  # кути різні; у DXF кут не рендериться (ADR-024)
+        output_path=output_path,
+        holes=unfolded.holes,
+        outline_lw=unfolded.outline_lw,
+    )
 
 
 def _normalize_dxf_bytes(path: Path) -> None:
