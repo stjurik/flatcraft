@@ -115,7 +115,10 @@ test.describe("Landing (Phase 2.12.b — hero + how-it-works + trust)", () => {
         /10\s+(безкоштовн|експорт|free|exports|на\s+місяць)|експорт\S*\s*(на|\/)\s*міс|exports?\s*(a|per|\/)\s*month/i,
       );
       const description = page.locator('meta[name="description"]');
-      await expect(description).not.toHaveAttribute("content", /10\s+(експорт|free)/i);
+      await expect(description).not.toHaveAttribute(
+        "content",
+        /10\s+(експорт|free)|ліміт|quota|limit/i,
+      );
     });
   }
 

@@ -122,7 +122,7 @@
 
 Заголовки відповіді: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, `Retry-After` (при 429).
 
-> Реалізовано: `apps/api/src/plugins/rate-limit.ts`. Маршрути нижче без `🚧`-позначки — наявні у MVP; з `🚧 v1.1+` — лише спроєктовані (ADR-020).
+> Реалізовано: `apps/api/src/plugins/rate-limit.ts`. Маршрути нижче без `🚧`-позначки — наявні у MVP; з `🚧 v1.1+` — лише спроєктовані (ADR-020). Позначка стоїть у заголовку маршруту або на початку розділу; звіряє `apps/api/src/contract.test.ts` (#140).
 
 ---
 
@@ -225,23 +225,23 @@ errors: 401 INVALID_CREDENTIALS
 
 ### GET /templates
 
-- Кешуємо 1 хв CDN-side, 1 год клієнт-side.
-- Query: `?lang=uk` (default з заголовка), `?published=true`.
+- Опубліковані шаблони (`TemplateSummarySchema`). Параметрів запиту немає.
 
 ```json
 {
   "items": [
     {
+      "id": "uuid",
       "slug": "l_bracket",
-      "name": "Кронштейн L-подібний",
-      "description": "...",
-      "preview_image_url": "https://r2.flatcraft.io/...",
-      "parameters_schema": { "...": "Zod-as-JSON-Schema" },
-      "default_parameters": { "legA_mm": 100, ... },
-      "compatibility": [
-        { "material_code": "cold_rolled_steel", "thickness_min_mm": 1, "thickness_max_mm": 8 },
-        ...
-      ]
+      "nameUk": "…",
+      "nameEn": "…",
+      "descriptionUk": "… | null",
+      "descriptionEn": "… | null",
+      "version": 1,
+      "previewImageUrl": "/template-previews/l_bracket.png",
+      "isPublished": true,
+      "createdAt": "ISO 8601",
+      "updatedAt": "ISO 8601"
     }
   ]
 }
@@ -249,7 +249,18 @@ errors: 401 INVALID_CREDENTIALS
 
 ### GET /templates/{slug}
 
-- Те саме, але один.
+- Те саме плюс опис параметрів і значення за замовчуванням (`TemplateDetailSchema`).
+- `404 { "error": "template_not_found" }`.
+
+### GET /products
+
+- Готові вироби на базі шаблонів (`ProductSummarySchema`): `slug`, `name`, `description`,
+  `baseTemplateSlug`, `previewImageUrl`, `useCases`, `isPublished`.
+
+### GET /products/{slug}
+
+- Виріб разом із базовим шаблоном (`ProductDetailSchema`).
+- `404 { "error": "product_not_found" }`, `422 { "error": "unsupported_base_template" }`.
 
 ### GET /materials
 
@@ -258,10 +269,10 @@ errors: 401 INVALID_CREDENTIALS
   "items": [
     {
       "code": "cold_rolled_steel",
-      "name": "Холоднокатана сталь DC01",
-      "category": "steel",
-      "density_kg_m3": 7850,
-      "thicknesses_mm": [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8]
+      "name_uk": "…",
+      "name_en": "…",
+      "category": "steel | stainless | aluminum | non_ferrous",
+      "thicknesses_mm": [1, 1.5, 2]
     }
   ]
 }
@@ -270,6 +281,8 @@ errors: 401 INVALID_CREDENTIALS
 ---
 
 ## 4. Drafts (стан проєкту користувача)
+
+> 🚧 **v1.1+ planned — не реалізовано у MVP.** Потребує auth (ADR-020). Параметри виробу живуть у браузері.
 
 ### GET /drafts
 
@@ -318,46 +331,46 @@ response 202:
   id: uuid
   status: 'queued'   # далі GET /exports/{id} або /exports/{id}/events
 errors:
+  400  # тіло не відповідає схемі
   422  # недопустима геометрія, гиб чи матеріал
   429  # понад 30 запитів на годину з однієї адреси (ADR-020)
+  403  # тимчасовий бан після 50 запитів понад ліміт (ADR-020)
 ```
 
 ### GET /exports/{id}
+
+Стан завдання (`ExportJobEventSchema`). Завдання живуть у пам'яті процесу: після перезапуску API — `404`.
 
 ```json
 {
   "id": "uuid",
   "status": "queued | running | done | failed",
-  "formats": ["dxf", "pdf"],
-  "files": {
-    "dxf": { "url": "https://r2.../signed?...", "expires_at": "..." },
-    "pdf": { "url": "...", "expires_at": "..." }
-  },
-  "bom": {
-    "blank_width_mm": 350,
-    "blank_height_mm": 200,
-    "cut_length_mm": 1100,
-    "bend_count": 1,
-    "paint_area_m2": 0.07,
-    "mass_kg": 0.55
-  },
-  "error_message": null
+  "progress": 100,
+  "result": {
+    "artifacts": {
+      "dxf": { "url": "https://…", "bytes": 12345, "expires_at": "ISO 8601", "s3_key": "…" },
+      "pdf": { "url": "https://…", "bytes": 12345, "expires_at": "ISO 8601", "s3_key": "…" }
+    }
+  }
 }
 ```
 
+- `result` є лише при `done`, `error` (рядок) — лише при `failed`.
+- `404 { "error": "job_not_found" }`.
+
 ### GET /exports/{id}/events (SSE)
 
-- Поточний статус + progress: `event: progress\ndata: {"phase":"unfold","percent":40}`.
+- Безіменні події `data: {…}` з тим самим об'єктом, що й `GET /exports/{id}`: поточний стан одразу, далі кожна зміна. Після `done` чи `failed` потік закривається.
 
-### GET /exports
+### GET /exports 🚧
 
-- Історія користувача (paginated, останні 30 днів).
+- 🚧 v1.1+ planned: історія користувача, потребує auth (ADR-020).
 
 ### Observability (Phase 3.3, ADR-032) — preview
 
 **Фаза 3.3 НЕ додає нових публічних endpoints.** Телеметрія пишеться server-side:
 
-- `POST /exports`, `GET /exports/{id}`, `GET /exports/{id}/events`, `GET /exports` —
+- `POST /exports`, `GET /exports/{id}`, `GET /exports/{id}/events` —
   контракт **незмінний**; додається лише persistence (in-memory `JobStore` → таблиця `exports`,
   той самий respond-shape). Клієнт нічого не помічає.
 - Події `events` (`export_requested` / `validation_rejected` / `export_completed` /
@@ -460,7 +473,7 @@ response 201:
 
 ## 8. Webhooks
 
-### POST /webhooks/monobank-acquiring (v1.1)
+### POST /webhooks/monobank-acquiring 🚧 (v1.1)
 
 - Підтвердження донату через офіційний шлюз.
 - Аутентифікація: HMAC-SHA256 у заголовку `X-Sign`.
@@ -469,15 +482,15 @@ response 201:
 
 ## 9. Health & Ops
 
-### GET /healthz
+### GET /health
 
-- Liveness: завжди 200.
+- Liveness: `200 { "status": "ok", "uptime": 123.4, "version": "…" }`, поки процес живий. Базу й Redis не перевіряє.
 
-### GET /readyz
+### GET /readyz 🚧
 
-- Readiness: 200 якщо БД + Redis доступні.
+- 🚧 не реалізовано: 200, якщо база доступна.
 
-### GET /metrics (Prometheus exposition format, тільки з internal IP)
+### GET /metrics 🚧 (Prometheus exposition format, тільки з internal IP)
 
 > **Примітка (ADR-032):** продуктова телеметрія Phase 3.3 йде в Postgres-таблицю `events`, **не**
 > в Prometheus-стек (анти-ціль 14 §5). `/metrics` лишається щонайбільше мінімальним ops-liveness
