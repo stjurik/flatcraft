@@ -59,8 +59,13 @@ RUN apt-get update \
 # а не додаток до переліку вище: той перелік — еталон бібліотек воркера, його
 # паритет тримає інваріант 9, і інструмент, якого воркер не потребує, його б
 # розмивав. jq є в Debian bookworm, тож окремих джерел пакетів не треба.
+# python3-jinja2, python3-yaml — для тестів приймання, що рендерять шаблони ролей.
+# Сам python3 у node:22 є, модулів немає: 30.12.2026 через це кожна задача, чий оракул
+# кличе tools/scripts/acceptance.test.sh, падала незалежно від коду (#460, три спроби).
+# Нову залежність тестів приймання ловить інваріант 9а check-ansible-a8.sh у CI, живу
+# поведінку — V18f.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends jq \
+ && apt-get install -y --no-install-recommends jq python3-jinja2 python3-yaml \
  && rm -rf /var/lib/apt/lists/*
 # Користувача НЕ задаємо: UID визначає a8-run-agent (`--user 1002:1002`),
 # бо він мусить збігатися з власником репо на хості (вимір №6).
