@@ -33,7 +33,6 @@ export interface Dictionary {
       readonly productTitle: string;
       readonly templates: string;
       readonly about: string;
-      readonly unlock: string;
       readonly communityTitle: string;
       readonly discord: string;
       readonly legalTitle: string;
@@ -159,7 +158,7 @@ const uk: Dictionary = {
     siteTitle: "hart.crimea.ua — параметричний CAD для листового металу",
     siteDescription:
       "Креслення листового металу за 60 секунд. Без CAD-навичок. " +
-      "10 експортів/міс безкоштовно. Соціальний проєкт на підтримку ЗСУ.",
+      "Безкоштовно. Соціальний проєкт на підтримку ЗСУ.",
     ogLocale: "uk_UA",
     homeAriaLabel: "Перейти на головну",
     nav: {
@@ -177,7 +176,6 @@ const uk: Dictionary = {
       productTitle: "Продукт",
       templates: "Каталог",
       about: "Про проєкт",
-      unlock: "Розблокувати",
       communityTitle: "Спільнота",
       discord: "Discord ↗",
       legalTitle: "Юридичне",
@@ -194,8 +192,7 @@ const uk: Dictionary = {
   },
   home: {
     heroHeadline: "Креслення листового металу за 60 секунд. Без CAD-навичок.",
-    heroSub:
-      "Оберіть модель, вкажіть розміри, скачайте DXF + PDF. Безкоштовно до 10 експортів на місяць.",
+    heroSub: "Оберіть модель, вкажіть розміри, скачайте DXF + PDF. Безкоштовно, без реєстрації.",
     heroCta: "Відкрити каталог →",
     heroAnchorHow: "Як це працює ↓",
     heroDemoBadge: "Живе демо",
@@ -218,7 +215,7 @@ const uk: Dictionary = {
         desc: "DXF для лазерного різання з контуром і лініями гибу та PDF з розгорткою, таблицею гибів і специфікацією.",
       },
     ],
-    trustExports: "10 експортів/міс безкоштовно",
+    trustExports: "Безкоштовно, без реєстрації",
     trustDonate: "Донати йдуть на ЗСУ",
     trustDonateLink: "UNITED24 ↗",
   },
@@ -240,7 +237,7 @@ const uk: Dictionary = {
     freeCards: [
       {
         title: "Без оплати й реєстрації",
-        body: "До 10 експортів на місяць безкоштовно. Відкрили, налаштували, скачали.",
+        body: "Відкрили, налаштували, скачали.",
       },
       {
         title: "Неприбутковий проєкт",
@@ -331,7 +328,7 @@ const uk: Dictionary = {
   og: {
     alt: "hart.crimea.ua — Креслення листового металу за 60 секунд. Без CAD-навичок.",
     headline: "Креслення листового металу за 60 секунд.",
-    sub: "Без CAD-навичок · DXF + PDF · 10 експортів/міс безкоштовно",
+    sub: "Без CAD-навичок · DXF + PDF · безкоштовно",
   },
 };
 
@@ -340,7 +337,7 @@ const en: Dictionary = {
     siteTitle: "hart.crimea.ua — parametric CAD for sheet metal",
     siteDescription:
       "Sheet-metal drawings in 60 seconds. No CAD skills needed. " +
-      "10 free exports/month. A social project supporting Ukraine's defense.",
+      "Free. A social project supporting Ukraine's defense.",
     ogLocale: "en_US",
     homeAriaLabel: "Go to homepage",
     nav: {
@@ -357,7 +354,6 @@ const en: Dictionary = {
       productTitle: "Product",
       templates: "Catalog",
       about: "About",
-      unlock: "Unlock",
       communityTitle: "Community",
       discord: "Discord ↗",
       legalTitle: "Legal",
@@ -374,8 +370,7 @@ const en: Dictionary = {
   },
   home: {
     heroHeadline: "Sheet-metal drawings in 60 seconds. No CAD skills needed.",
-    heroSub:
-      "Pick a template, set your dimensions, download DXF + PDF. Free for up to 10 exports a month.",
+    heroSub: "Pick a template, set your dimensions, download DXF + PDF. Free, no sign-up.",
     heroCta: "Open the catalog →",
     heroAnchorHow: "How it works ↓",
     heroDemoBadge: "Live demo",
@@ -398,7 +393,7 @@ const en: Dictionary = {
         desc: "A DXF for laser cutting with the outline and bend lines, plus a PDF with the flat pattern, bend table, and parts list.",
       },
     ],
-    trustExports: "10 free exports/month",
+    trustExports: "Free, no sign-up",
     trustDonate: "Donations go to Ukraine's defense",
     trustDonateLink: "UNITED24 ↗",
   },
@@ -420,7 +415,7 @@ const en: Dictionary = {
     freeCards: [
       {
         title: "No payment, no sign-up",
-        body: "Up to 10 free exports a month. Open it, configure it, download it.",
+        body: "Open it, configure it, download it.",
       },
       {
         title: "Non-profit project",
@@ -510,7 +505,7 @@ const en: Dictionary = {
   og: {
     alt: "hart.crimea.ua — Sheet-metal drawings in 60 seconds. No CAD skills needed.",
     headline: "Sheet-metal drawings in 60 seconds.",
-    sub: "No CAD skills · DXF + PDF · 10 free exports/month",
+    sub: "No CAD skills · DXF + PDF · free",
   },
 };
 

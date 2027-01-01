@@ -50,7 +50,7 @@ test.describe("Landing (Phase 2.12.b — hero + how-it-works + trust)", () => {
     page,
   }) => {
     await page.goto("/");
-    await expect(page.getByTestId("trust-block-0")).toContainText("10 експортів");
+    await expect(page.getByTestId("trust-block-0")).toContainText("Безкоштовно, без реєстрації");
     const u24 = page.getByTestId("trust-block-1").getByRole("link");
     await expect(u24).toHaveAttribute("href", "https://u24.gov.ua/");
     await expect(page.getByTestId("trust-block-2")).toHaveCount(0);
@@ -105,6 +105,19 @@ test.describe("Landing (Phase 2.12.b — hero + how-it-works + trust)", () => {
       expect(dim.h, `${id} height`).toBeGreaterThanOrEqual(44);
     }
   });
+
+  // Рішення yurii 2027-01-01: «безкоштовно» без числа — місячного лічильника немає.
+  for (const path of ["/", "/en", "/about", "/en/about", "/terms", "/terms/en"]) {
+    test(`${path} не обіцяє місячного ліміту експортів`, async ({ page }) => {
+      await page.goto(path);
+      await expect(page.locator("main").first()).toContainText(/безкоштовн|free/i);
+      await expect(page.locator("body")).not.toContainText(
+        /10\s+(безкоштовн|експорт|free|exports|на\s+місяць)|експорт\S*\s*(на|\/)\s*міс|exports?\s*(a|per|\/)\s*month/i,
+      );
+      const description = page.locator('meta[name="description"]');
+      await expect(description).not.toHaveAttribute("content", /10\s+(експорт|free)/i);
+    });
+  }
 
   test("/soon — placeholder сторінка для майбутніх лінків", async ({ page }) => {
     await page.goto("/soon");
