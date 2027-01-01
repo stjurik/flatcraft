@@ -12,7 +12,7 @@ import { localeAlternates } from "../../../i18n/hreflang";
 export const metadata = {
   title: "Privacy Policy · hart.crimea.ua",
   description:
-    "How the platform handles data: no tracking cookies, no mandatory sign-up, data hosted in Ukraine.",
+    "How the platform handles data: no tracking cookies, no sign-up, server in Poland (EU).",
   alternates: localeAlternates("en", "/privacy", "/privacy/en"),
 };
 
@@ -20,76 +20,122 @@ interface Section {
   readonly id: string;
   readonly title: string;
   readonly body: string;
+  readonly items?: ReadonlyArray<string>;
 }
 
 const SECTIONS: ReadonlyArray<Section> = [
   {
-    id: "pii",
-    title: "1. Minimum personal data",
+    id: "controller",
+    title: "1. Who is responsible for the data",
     body:
-      "We do not collect email addresses, IP addresses, or any personal identifiers in product telemetry. " +
-      "Every event (export request, validation error, export completion) is recorded without a user identifier. " +
-      "Instead, we use a `session_hash` pseudonym with a daily salt — a technical uniqueness metric that does " +
-      "not allow us or third parties to track a specific person across days.",
+      "The site is run by a private individual in Ukraine, the founder of the project. There is no " +
+      "legal entity. For any question about your data, write to feedback@hart.crimea.ua.",
+  },
+  {
+    id: "pii",
+    title: "2. What data we receive",
+    body:
+      "There is no sign-up, so we do not ask for your name, email or phone number. We only receive " +
+      "the following:",
+    items: [
+      "IP address. Our server and Cloudflare see it when you open the site. We need it to limit the " +
+        "number of requests, and it ends up in the server's technical logs.",
+      "Exports and size errors. We record the model, sizes, material, time and result. Instead of " +
+        "the IP address we store a code that changes every day, so we cannot link what you did on " +
+        "different days.",
+      "Feedback about a part. If you fill in the form behind the QR code on a drawing, we store " +
+        "your answer and text. Please do not include personal data there.",
+      "Visit statistics. We record the page, the address you came from, browser, device type, " +
+        "screen size, language and approximate location (country, region, city).",
+      "Email. If you write to us, we receive your address and the text of your message.",
+    ],
+  },
+  {
+    id: "purposes",
+    title: "3. Why, and on what legal basis",
+    body:
+      "We process the sizes to make the drawing you asked for. We process logs, statistics, export " +
+      "records and feedback on the basis of legitimate interest: to protect the site from abuse, " +
+      "find errors and improve the drawings. We show no ads, sell no data and make no automated " +
+      "decisions with legal effect on you.",
   },
   {
     id: "cookies",
-    title: "2. No tracking cookies",
+    title: "4. No tracking cookies",
     body:
-      "Analytics is Umami self-hosted in our data centre (cookie-less: no tracking cookie is set, no external " +
-      "service receives your browser fingerprint). No GDPR consent banner is required. The only cookie on the " +
-      "platform is `hart_locale` (functional, not analytical): remembers your language choice " +
-      "(Ukrainian/English), valid for 1 year, no personal data. Technical cookies " +
-      "(auth session, CSRF token) will appear later when we add sign-up (Roadmap Phase 3).",
+      "The site sets one cookie, `hart_locale`. It remembers the language (Ukrainian or English) " +
+      "and lasts 1 year. Statistics are counted by Umami on our own server, without cookies. To " +
+      "tell one visitor from another, Umami makes a code from the IP address and browser details. " +
+      "The code changes every month, and Umami does not store the IP address itself.",
   },
   {
     id: "sentry",
-    title: "3. Technical error reports",
+    title: "5. Error reports",
     body:
-      "When something breaks in the browser or server, we send a technical report to Sentry (SaaS). Before " +
-      "sending, a `beforeSend` filter strips email, IP, cookies, and any potentially sensitive headers. Only a " +
-      "stack trace and technical context remain in the report — no personal data.",
+      "When something breaks, the site may send a technical report to Sentry (Functional Software, " +
+      "Inc., USA). Before sending, we remove email, cookies and access keys. The report keeps the " +
+      "error description, the page address and technical request headers, which may include an IP " +
+      "address.",
   },
   {
     id: "location",
-    title: "4. Where application data lives",
-    body:
-      "Database, cache, job queue, and generated drawings — all on a single server in the Mirohost data centre " +
-      "in Kyiv, Ukraine. We deliberately chose a Ukrainian hosting provider for data sovereignty (ADR-011).",
+    title: "6. Where data is stored and who receives it",
+    body: "These companies process data for us:",
+    items: [
+      "Mirohost, a Ukrainian hosting provider. The site, database and statistics run on one rented " +
+        "server in Poland (EU).",
+      "Cloudflare, Inc., USA. All requests to the site pass through its network. Its R2 storage " +
+        "holds the drawing files and backups.",
+      "Sentry, only for the error reports described above.",
+    ],
   },
   {
     id: "backups",
-    title: "5. Encrypted backups in Cloudflare R2",
+    title: "7. Backups",
     body:
-      "Daily database backups (03:00 Kyiv time) are locally encrypted (age-encryption) before being uploaded " +
-      "to Cloudflare R2 (S3-compatible object storage). Cloudflare is outside Ukraine, but data in R2 is " +
-      "unreadable without our private key, which is stored separately from the vault.",
+      "Every day at 03:00 Kyiv time we copy the database and the visit statistics. We encrypt the " +
+      "copies on our own server and only then send them to Cloudflare R2. They cannot be read " +
+      "without our key.",
+  },
+  {
+    id: "retention",
+    title: "8. How long we keep data",
+    body: "The periods differ by type of data:",
+    items: [
+      "The download link for a drawing works for 1 hour. The file itself is deleted 90 days after " +
+        "it was created.",
+      "Backups are deleted after 30 days.",
+      "Technical logs have a size limit: new entries push out old ones. There is no fixed period in " +
+        "days.",
+      "We keep export records, feedback and statistics for as long as they are needed to improve " +
+        "the drawings. There is no automatic deletion for them yet.",
+    ],
+  },
+  {
+    id: "rights",
+    title: "9. Your rights",
+    body:
+      "You can ask what data we hold about you, get a copy, have it corrected or deleted, restrict " +
+      "its processing or object to it. Write to feedback@hart.crimea.ua and we will reply within 30 " +
+      "days. We do not know which record belongs to whom, so include the link from the QR code on " +
+      "your drawing: it lets us find the export and the feedback. You can complain to the Ukrainian " +
+      "Parliament Commissioner for Human Rights or, in the EU, to your national data protection " +
+      "authority.",
   },
   {
     id: "donations",
-    title: "6. Donations go directly to Ukrainian Armed Forces funds",
+    title: "10. Donations and external links",
     body:
-      "The platform is non-profit and does NOT accept any funds. The «Support Armed Forces» buttons link " +
-      "directly to Monobank Banka or UNITED24 — official fundraisers with transparent accounting. We are only " +
-      "a link intermediary; no transaction passes through our bank account (we do not have one).",
+      "The platform does not accept money. The “Support Ukraine” links lead to Monobank and " +
+      "UNITED24, and the community link leads to Discord. Their own privacy rules apply there. We " +
+      "receive no data about your payment.",
   },
   {
-    id: "drawings",
-    title: "7. Drawings are advisory",
+    id: "changes",
+    title: "11. Changes",
     body:
-      "The DXF/PDF/STEP files generated by the platform are a starting point for a manufacturing order, not a " +
-      "finished engineering document. Before manufacturing, a human who understands material, bending, and the " +
-      "specifics of the particular machine must verify the drawing. We are not liable for defects caused by a " +
-      "mismatch between generated parameters and the real production process.",
-  },
-  {
-    id: "uptime",
-    title: "8. Best-effort uptime, no SLA",
-    body:
-      "This is a social project running on a single server (2 vCPU / 4 GB) without failover. We try to keep " +
-      "the platform available around the clock, but provide no guarantee regarding response time, uptime, data " +
-      "integrity, or long-term storage durability. If your process requires an SLA, use local CAD software or " +
-      "order from an industrial contractor.",
+      "If we start collecting anything new, we will first update this page and the date at the " +
+      "bottom.",
   },
 ];
 
@@ -127,13 +173,20 @@ export default function PrivacyPageEn() {
           >
             <h2 className="text-fg text-xl font-semibold">{section.title}</h2>
             <p className="text-fg-muted leading-relaxed">{section.body}</p>
+            {section.items ? (
+              <ul className="text-fg-muted list-disc space-y-1 pl-5 leading-relaxed">
+                {section.items.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            ) : null}
           </section>
         ))}
       </div>
 
       <footer className="border-border border-t pt-6">
         <p className="text-fg-subtle text-sm">
-          Last updated: 2026-07-12. Questions —{" "}
+          Last updated: 2027-01-01. Questions —{" "}
           <a
             href="mailto:feedback@hart.crimea.ua"
             className="underline"

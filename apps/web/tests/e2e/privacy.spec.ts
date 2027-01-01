@@ -6,33 +6,42 @@ const VIEWPORTS = [
 ] as const;
 
 const SECTIONS = [
+  "controller",
   "pii",
+  "purposes",
   "cookies",
   "sentry",
   "location",
   "backups",
+  "retention",
+  "rights",
   "donations",
-  "drawings",
-  "uptime",
+  "changes",
 ] as const;
 
 test.describe("/privacy (WP3 legal-мінімум)", () => {
-  test("UA версія: draft-банер + 8 змістовних секцій", async ({ page }) => {
+  test("UA версія: draft-банер + усі секції", async ({ page }) => {
     await page.goto("/privacy");
     await expect(page.getByTestId("privacy-draft-banner")).toContainText(/Драфт/);
     await expect(page.getByTestId("privacy-hero")).toContainText("Політика приватності");
     for (const id of SECTIONS) {
       await expect(page.getByTestId(`privacy-section-${id}`)).toBeVisible();
     }
+    // Сервер переїхав 2026-09-25 (#389) — стара адреса не має повернутися.
+    await expect(page.getByTestId("privacy-section-location")).toContainText(/Польщі/);
+    await expect(page.getByTestId("privacy-section-location")).not.toContainText(/Києві/);
   });
 
-  test("EN версія: draft banner + 8 sections", async ({ page }) => {
+  test("EN версія: draft banner + all sections", async ({ page }) => {
     await page.goto("/privacy/en");
     await expect(page.getByTestId("privacy-draft-banner")).toContainText(/Draft/);
     await expect(page.getByTestId("privacy-hero")).toContainText("Privacy Policy");
     for (const id of SECTIONS) {
       await expect(page.getByTestId(`privacy-section-${id}`)).toBeVisible();
     }
+    // Сервер переїхав 2026-09-25 (#389) — стара адреса не має повернутися.
+    await expect(page.getByTestId("privacy-section-location")).toContainText(/Poland/);
+    await expect(page.getByTestId("privacy-section-location")).not.toContainText(/Kyiv, Ukraine/);
   });
 
   test("Footer SiteLinks «Приватність» веде на /privacy (не /soon)", async ({ page }) => {

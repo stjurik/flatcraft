@@ -22,8 +22,10 @@ const SECTIONS: ReadonlyArray<Section> = [
     id: "about",
     title: "1. About the service",
     body:
-      "hart.crimea.ua is a non-profit social platform for parametric configuration of standard sheet-metal " +
-      "parts and free download of drawings (DXF + PDF + STEP). The source code is open under the MIT licence.",
+      "hart.crimea.ua is a non-profit social platform where you can configure a standard " +
+      "sheet-metal part and download the drawings (DXF + PDF) for free. It is run by a private " +
+      "individual in Ukraine, the founder of the project; there is no legal entity. Contact: " +
+      "feedback@hart.crimea.ua. The code is open under the MIT licence.",
   },
   {
     id: "usage",
@@ -46,11 +48,13 @@ const SECTIONS: ReadonlyArray<Section> = [
     id: "drawings-liability",
     title: "4. Liability for drawings",
     body:
-      "Generated drawings are an advisory starting point for a laser-cutting and bending order, not a " +
-      "finished engineering document. Before manufacturing, a human who understands material, bending, and " +
-      "the specifics of the particular machine must verify the drawing. We are NOT liable for defects, " +
-      "injuries, financial or other losses caused by a mismatch between generated parameters and the real " +
-      "production process. Use at your own risk.",
+      "Generated drawings are an advisory starting point for a laser-cutting and bending order, not " +
+      "a finished engineering document. Before manufacturing, a person who understands the " +
+      "material, bending and the particular machine must check the drawing. The platform does not " +
+      "calculate load capacity. To the extent the law allows, we are not liable for defects or " +
+      "financial losses caused by a drawing that did not suit the real production process. These " +
+      "terms do not limit any liability that the law does not allow to be limited, including for " +
+      "harm to life and health.",
   },
   {
     id: "donations",
@@ -71,9 +75,9 @@ const SECTIONS: ReadonlyArray<Section> = [
     id: "changes",
     title: "7. Changes to the terms",
     body:
-      "We may update these terms (add pages, adjust limits, change our approach to paid features if/when they " +
-      "appear). Material changes will be announced in the Discord community. " +
-      "Continued use after a change means acceptance of the new terms.",
+      "We may update these terms. We will announce material changes on this page and in the Discord " +
+      "community before they take effect. If you do not agree with the new terms, simply stop using " +
+      "the site. Changes do not affect drawings you have already downloaded.",
   },
   {
     id: "uptime",
@@ -82,6 +86,14 @@ const SECTIONS: ReadonlyArray<Section> = [
       "This is a social project on a single server. We try to keep the platform available, but do not " +
       "guarantee response time, uptime, data integrity, or long-term durability of stored artefacts. Use " +
       "local CAD software if your process requires an SLA.",
+  },
+  {
+    id: "law",
+    title: "9. Governing law and consumer rights",
+    body:
+      "These terms are governed by the law of Ukraine. If you use the site as a consumer, you keep " +
+      "all the rights granted by the mandatory law of the country where you live. If something goes " +
+      "wrong, please write to us first at feedback@hart.crimea.ua.",
   },
 ];
 
@@ -124,7 +136,7 @@ export default function TermsPageEn() {
 
       <footer className="border-border border-t pt-6">
         <p className="text-fg-subtle text-sm">
-          Last updated: 2026-07-12. Privacy Policy —{" "}
+          Last updated: 2027-01-01. Privacy Policy —{" "}
           <Link href="/privacy/en" className="underline">
             /privacy/en
           </Link>

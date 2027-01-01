@@ -14,10 +14,11 @@ const SECTIONS = [
   "ip",
   "changes",
   "uptime",
+  "law",
 ] as const;
 
 test.describe("/terms (WP3 legal-мінімум)", () => {
-  test("UA версія: draft-банер + 8 секцій + drawings-liability явно про рекомендаційність", async ({
+  test("UA версія: draft-банер + усі секції + drawings-liability явно про рекомендаційність", async ({
     page,
   }) => {
     await page.goto("/terms");
@@ -32,7 +33,7 @@ test.describe("/terms (WP3 legal-мінімум)", () => {
     );
   });
 
-  test("EN версія: draft banner + 8 sections", async ({ page }) => {
+  test("EN версія: draft banner + all sections", async ({ page }) => {
     await page.goto("/terms/en");
     await expect(page.getByTestId("terms-draft-banner")).toContainText(/Draft/);
     await expect(page.getByTestId("terms-hero")).toContainText("Terms of Service");
