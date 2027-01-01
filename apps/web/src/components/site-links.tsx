@@ -38,7 +38,6 @@ export function SiteLinks({ locale }: SiteLinksProps) {
       items: [
         { label: sl.templates, href: `${prefix}/templates` },
         { label: sl.about, href: `${prefix}/about` },
-        { label: sl.unlock, href: `${prefix}/soon` },
       ],
     },
     {

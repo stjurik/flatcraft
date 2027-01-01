@@ -7,7 +7,7 @@ import { localeAlternates } from "../../../i18n/hreflang";
 
 export const metadata = {
   title: "Terms of Service · hart.crimea.ua",
-  description: "Non-profit social project; free use within a monthly quota; drawings are advisory.",
+  description: "Non-profit social project; free use, no sign-up; drawings are advisory.",
   alternates: localeAlternates("en", "/terms", "/terms/en"),
 };
 
@@ -29,9 +29,10 @@ const SECTIONS: ReadonlyArray<Section> = [
     id: "usage",
     title: "2. Usage terms",
     body:
-      "Sign-up is not required at this stage. The export quota is up to 10 exports per month free of charge " +
-      "(further use can be unlocked by a voluntary donation to Ukrainian Armed Forces funds; the donation goes " +
-      "to the fund, not to the platform). The quota may change — see the interface for the current number.",
+      "Sign-up is not required at this stage. The service is free of charge. To protect the server, " +
+      "requests from a single address are rate-limited; if you hit the limit, try again later. A donation to " +
+      "Ukrainian Armed Forces funds is voluntary, goes to the fund rather than the platform, and does not " +
+      "affect your access.",
   },
   {
     id: "acceptable-use",
@@ -39,7 +40,7 @@ const SECTIONS: ReadonlyArray<Section> = [
     body:
       "The platform is for constructive design of standard parts. Prohibited: (a) creating or forwarding " +
       "automated infrastructure that deliberately overloads the server; (b) circumventing technical limits " +
-      "(export quota, rate limit); (c) using the platform to design items that violate Ukrainian law. We " +
+      "(such as the rate limit); (c) using the platform to design items that violate Ukrainian law. We " +
       "reserve the right to block IPs on abuse.",
   },
   {
