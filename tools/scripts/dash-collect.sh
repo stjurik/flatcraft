@@ -186,6 +186,10 @@ collect_one() {
   fi
 
   combined="$(cat -- "$out_f" "$err_f" 2>/dev/null)"
+  # Ті самі рядки ще раз, розкодовані з JSON: у сирому виводі новий рядок — це «\n»
+  # двома символами, і літера «n» впритул до адреси ламає межу слова в шаблоні. Ключі
+  # об'єктів теж. Не JSON — jq мовчки нічого не додає, сирий текст уже перевіряється.
+  combined+=$'\n'"$(jq -r '.. | strings, (objects | keys_unsorted[])' "$out_f" 2>/dev/null || true)"
   if leak="$(leak_scan "$combined")"; then
     error_envelope "$section" "$title" "$source" "$interval_s" "вирізано: $leak"
     return
