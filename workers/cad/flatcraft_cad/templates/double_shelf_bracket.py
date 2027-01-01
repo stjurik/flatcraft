@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import math
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 import cadquery as cq
 from pydantic import (
@@ -69,9 +69,11 @@ DOUBLE_SHELF_BRACKET_BENDS: Final[tuple[DoubleShelfBracketBend, ...]] = (
 )
 
 
-def double_shelf_bracket_bend_radius_mm(thickness_mm: float) -> float:
+def double_shelf_bracket_bend_radius_mm(
+    thickness_mm: float, spec: dict[str, Any] | None = None
+) -> float:
     """Найменший дозволений внутрішній радіус для товщини — з `bend-machine-esi.yaml`."""
-    for row in load_spec()["capability_matrix"]:
+    for row in (spec if spec is not None else load_spec())["capability_matrix"]:
         if row["thickness_mm"] == thickness_mm:
             return float(min(row["allowed_inner_radius_mm"]))
     raise ValueError(f"thickness_mm={thickness_mm} is not in the bend machine matrix")

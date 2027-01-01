@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import os
 from collections.abc import Iterator
@@ -32,6 +33,7 @@ from flatcraft_cad.templates.double_shelf_bracket import (
 )
 from flatcraft_cad.unfold import unfold_double_shelf_bracket
 from flatcraft_cad.validate.bend import load_spec
+from flatcraft_cad.validate.double_shelf_bracket import validate_double_shelf_bracket
 from flatcraft_cad.validate.sheet import _double_shelf_bracket_length_mm
 
 ALLOWED_SIZES = [
@@ -112,12 +114,40 @@ class TestGatesSeeThePart:
         assert res.status_code == 422, res.text
         assert [e["field"] for e in res.json()["detail"]] == ["material_code"]
 
-    def test_підказка_про_відстань_не_ховає_зіпсованої_глибини(self, client: TestClient) -> None:
-        # За глибини 5000 «найменша дозволена» була б безглуздим числом.
-        res = _post(client, shelf_depth_mm=5000)
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("shelf_depth_mm", 5000),
+            ("strap_width_mm", 5000),
+            ("shelf_spacing_mm", 9000),
+            ("strap_width_mm", 22),  # поза кроком: 220 мм замало і для 22, і для 25
+            ("shelf_depth_mm", 210),
+        ],
+    )
+    def test_відмова_називає_саме_зіпсоване_поле(
+        self, client: TestClient, field: str, value: int
+    ) -> None:
+        """Ні порада про відстань, ні габарит листа не заступають справжньої причини."""
+        res = _post(client, **{"shelf_spacing_mm": 220, field: value})
         assert res.status_code == 422, res.text
-        assert "shelf_depth_mm" in res.text
-        assert "найменша дозволена" not in res.text
+        for name in ("strap_width_mm", "shelf_spacing_mm", "shelf_depth_mm"):
+            assert (name in res.text) == (name == field), res.text
+
+    def test_габарит_бере_радіус_із_переданої_матриці(self) -> None:
+        spec = copy.deepcopy(load_spec())
+        row = next(r for r in spec["capability_matrix"] if r["thickness_mm"] == 2)
+        row["allowed_inner_radius_mm"] = [2.5]
+        sizes = _model(25, 300, 200, 2).model_dump()
+        args = (sizes, 2.0, "cold_rolled_steel")
+        changed = _double_shelf_bracket_length_mm(*args, spec)
+        assert changed is not None
+        assert changed != _double_shelf_bracket_length_mm(*args, load_spec())
+
+    @pytest.mark.parametrize("value", [True, 10**400, "NaN", None])
+    def test_гейт_сам_витримує_зіпсовану_відстань(self, value: Any) -> None:
+        sizes = {"strap_width_mm": 25, "shelf_spacing_mm": value, "shelf_depth_mm": 200}
+        args = ("double_shelf_bracket", sizes, 2.0, "cold_rolled_steel")
+        assert validate_double_shelf_bracket(*args) == []
 
 
 @pytest.mark.parametrize("t", DOUBLE_SHELF_BRACKET_THICKNESSES_MM)

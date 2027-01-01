@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -23,14 +24,24 @@ class DoubleShelfBracketError:
     detail: str
 
 
-def _in_range(value: Any, limits: tuple[int, int, int]) -> float | None:
-    """Число в дозволеному діапазоні або `None` (відсутнє, зіпсоване, поза межами)."""
+def _number(value: Any) -> float | None:
+    """Скінченне число або `None` (відсутнє, зіпсоване, `bool`)."""
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    low, high, _ = limits
-    return number if low <= number <= high else None
+    return number if math.isfinite(number) else None
+
+
+def allowed_size(value: Any, limits: tuple[int, int, int]) -> float | None:
+    """Розмір, якщо він у межах (найменше, найбільше, крок), інакше `None`."""
+    number = _number(value)
+    low, high, step = limits
+    if number is None or not low <= number <= high or number % step != 0:
+        return None
+    return number
 
 
 def validate_double_shelf_bracket(
@@ -87,9 +98,9 @@ def validate_double_shelf_bracket(
 
     # Підказка з найменшою відстанню має сенс лише за дозволених ширини й глибини:
     # інакше користувач побачив би відповідь не про те поле, яке зіпсоване.
-    width = _in_range(parameters.get("strap_width_mm"), DOUBLE_SHELF_BRACKET_STRAP_WIDTH_MM)
-    depth = _in_range(parameters.get("shelf_depth_mm"), DOUBLE_SHELF_BRACKET_DEPTH_MM)
-    spacing = _in_range(parameters.get("shelf_spacing_mm"), (0, 10**6, 1))
+    width = allowed_size(parameters.get("strap_width_mm"), DOUBLE_SHELF_BRACKET_STRAP_WIDTH_MM)
+    depth = allowed_size(parameters.get("shelf_depth_mm"), DOUBLE_SHELF_BRACKET_DEPTH_MM)
+    spacing = _number(parameters.get("shelf_spacing_mm"))
     if width is not None and depth is not None and spacing is not None:
         need = double_shelf_bracket_min_spacing_mm(width, depth)
         if spacing < need:
