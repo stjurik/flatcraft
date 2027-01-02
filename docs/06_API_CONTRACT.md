@@ -1,6 +1,6 @@
 # 06. API Contract
 
-> REST + JSON, версія `/v1`. Усі body — Zod-валідовані. OpenAPI 3.1 генеруємо з Zod через `@asteasolutions/zod-to-openapi`. Артефакт: `apps/api/openapi.json` (генерується у CI).
+> REST + JSON, шляхи без префікса версії (`/templates`, а не `/v1/templates`, #140). Усі body — Zod-валідовані. OpenAPI 3.1 генеруємо з Zod через `@asteasolutions/zod-to-openapi`. Артефакт: `apps/api/openapi.json` (генерується у CI).
 > Усі ендпоінти — у kebab-case, ресурси — множина (`/exports`, `/templates`).
 > Помилки — шаблон [RFC 9457 Problem Details](https://datatracker.ietf.org/doc/html/rfc9457).
 
@@ -10,9 +10,9 @@
 
 ### Базовий URL
 
-- dev: `http://localhost:4000/v1`
-- staging: `https://api.staging.flatcraft.io/v1`
-- prod: `https://api.flatcraft.io/v1`
+- dev: `http://localhost:4000`
+- staging: `https://api-staging.hart.crimea.ua`
+- prod: ще немає, домен визначить go-live (`docs/08` §8)
 
 ### Аутентифікація
 
@@ -28,7 +28,7 @@
   "title": "Validation failed",
   "status": 422,
   "detail": "Field 'thickness_mm' must be one of [1, 1.5, 2, ...]",
-  "instance": "/v1/exports",
+  "instance": "/exports",
   "errors": [{ "field": "thickness_mm", "code": "INVALID_ENUM", "value": 7 }]
 }
 ```
@@ -130,7 +130,7 @@
 
 > 🚧 **v1.1+ planned — не реалізовано у MVP.** Soft-launch без auth (ADR-020). Endpoints нижче спроєктовані, але не існують у поточному API; активуються при тригерах ADR-020.
 
-### POST /v1/auth/register
+### POST /auth/register
 
 ```yaml
 request:
@@ -147,7 +147,7 @@ errors:
   422 VALIDATION
 ```
 
-### POST /v1/auth/login
+### POST /auth/login
 
 ```yaml
 request: { email, password }
@@ -159,24 +159,24 @@ errors: 401 INVALID_CREDENTIALS
   423 ACCOUNT_LOCKED # після 5 невдалих спроб — 15 хв пауза
 ```
 
-### POST /v1/auth/refresh
+### POST /auth/refresh
 
 - Cookie `flatcraft_rt` + `X-Csrf-Token`.
 - Видає новий access_token, ротує refresh.
 
-### POST /v1/auth/logout
+### POST /auth/logout
 
 - Інвалідовує refresh у БД, очищає cookie.
 
-### GET /v1/auth/oauth/google/start
+### GET /auth/oauth/google/start
 
 - 302 → Google.
 
-### GET /v1/auth/oauth/google/callback
+### GET /auth/oauth/google/callback
 
 - 302 → web з access token у короткоживучому одноразовому query (одразу обмінюємо на cookie).
 
-### POST /v1/auth/email/verify
+### POST /auth/email/verify
 
 - Body: `{ token }`. Token приходить листом.
 
@@ -186,15 +186,15 @@ errors: 401 INVALID_CREDENTIALS
 
 > 🚧 **v1.1+ planned — не реалізовано у MVP.** Потребує auth (ADR-020). Без облікових записів немає `/account/*`, quota чи GDPR-self-service.
 
-### GET /v1/account/me
+### GET /account/me
 
 - Профіль.
 
-### PATCH /v1/account/me
+### PATCH /account/me
 
 - `display_name`, `locale`, `units`.
 
-### GET /v1/account/quota
+### GET /account/quota
 
 ```json
 {
@@ -205,25 +205,25 @@ errors: 401 INVALID_CREDENTIALS
 }
 ```
 
-### POST /v1/account/export-data (GDPR)
+### POST /account/export-data (GDPR)
 
 - Створює job → email з лінком на JSON-дамп.
 
-### POST /v1/account/delete (GDPR soft-delete з 30-day grace)
+### POST /account/delete (GDPR soft-delete з 30-day grace)
 
 - Body: `{ confirm_email: string }`.
 
-### GET /v1/account/sessions
+### GET /account/sessions
 
 - Список активних refresh-сесій з User-Agent.
 
-### DELETE /v1/account/sessions/{session_id}
+### DELETE /account/sessions/{session_id}
 
 ---
 
 ## 3. Templates / Materials
 
-### GET /v1/templates
+### GET /templates
 
 - Кешуємо 1 хв CDN-side, 1 год клієнт-side.
 - Query: `?lang=uk` (default з заголовка), `?published=true`.
@@ -247,11 +247,11 @@ errors: 401 INVALID_CREDENTIALS
 }
 ```
 
-### GET /v1/templates/{slug}
+### GET /templates/{slug}
 
 - Те саме, але один.
 
-### GET /v1/materials
+### GET /materials
 
 ```json
 {
@@ -271,11 +271,11 @@ errors: 401 INVALID_CREDENTIALS
 
 ## 4. Drafts (стан проєкту користувача)
 
-### GET /v1/drafts
+### GET /drafts
 
 - Список чернеток поточного користувача (paginated).
 
-### POST /v1/drafts
+### POST /drafts
 
 ```yaml
 request:
@@ -290,39 +290,39 @@ response 201:
   id, name, validation_status, validation_errors, created_at
 ```
 
-### GET /v1/drafts/{id}
+### GET /drafts/{id}
 
-### PATCH /v1/drafts/{id}
+### PATCH /drafts/{id}
 
 - Часткове оновлення. Тригерить ре-валідацію.
 
-### POST /v1/drafts/{id}/validate
+### POST /drafts/{id}/validate
 
 - Повертає `{ status: 'valid' | 'invalid', errors: [...] }`.
 
-### DELETE /v1/drafts/{id}
+### DELETE /drafts/{id}
 
 ---
 
 ## 5. Exports (генерація DXF/PDF/STEP)
 
-### POST /v1/exports
+### POST /exports
 
 ```yaml
 request:
-  draft_id: uuid
-  formats: array of ('dxf' | 'pdf' | 'step')  # default: ['dxf', 'pdf']
+  template_slug: string       # визначає схему parameters
+  parameters: object
+  material_code: string
+  thickness_mm: number
 response 202:
-  export_id: uuid
-  status: 'queued'
-  poll_url: '/v1/exports/{id}'
-  sse_url: '/v1/exports/{id}/events'
+  id: uuid
+  status: 'queued'   # далі GET /exports/{id} або /exports/{id}/events
 errors:
-  402 QUOTA_EXCEEDED  # → клієнт показує /unlock
-  422 DRAFT_INVALID   # validation errors
+  422  # недопустима геометрія, гиб чи матеріал
+  429  # понад 30 запитів на годину з однієї адреси (ADR-020)
 ```
 
-### GET /v1/exports/{id}
+### GET /exports/{id}
 
 ```json
 {
@@ -345,11 +345,11 @@ errors:
 }
 ```
 
-### GET /v1/exports/{id}/events (SSE)
+### GET /exports/{id}/events (SSE)
 
 - Поточний статус + progress: `event: progress\ndata: {"phase":"unfold","percent":40}`.
 
-### GET /v1/exports
+### GET /exports
 
 - Історія користувача (paginated, останні 30 днів).
 
@@ -357,7 +357,7 @@ errors:
 
 **Фаза 3.3 НЕ додає нових публічних endpoints.** Телеметрія пишеться server-side:
 
-- `POST /v1/exports`, `GET /v1/exports/{id}`, `GET /v1/exports/{id}/events`, `GET /v1/exports` —
+- `POST /exports`, `GET /exports/{id}`, `GET /exports/{id}/events`, `GET /exports` —
   контракт **незмінний**; додається лише persistence (in-memory `JobStore` → таблиця `exports`,
   той самий respond-shape). Клієнт нічого не помічає.
 - Події `events` (`export_requested` / `validation_rejected` / `export_completed` /
@@ -415,24 +415,24 @@ Read-API для `events` у MVP немає: дані споживають digest
 
 ## 6. Donations
 
-> 🚧 **v1.1+ planned — не реалізовано у MVP.** У soft-launch донати на ЗСУ — почесна система: прямі лінки (Monobank банка, UNITED24) у post-export CTA і на `/about`, без `donation_claims`/unlock-flow. Активується при тригері ADR-020 (>$50/міс). `/v1/uploads` (proof) також лишається v1.1+.
+> 🚧 **v1.1+ planned — не реалізовано у MVP.** У soft-launch донати на ЗСУ — почесна система: прямі лінки (Monobank банка, UNITED24) у post-export CTA і на `/about`, без `donation_claims`/unlock-flow. Активується при тригері ADR-020 (>$50/міс). `/uploads` (proof) також лишається v1.1+.
 
-### GET /v1/donations/channels
+### GET /donations/channels
 
 - Перелік активних каналів і їхніх параметрів (банка-лінк, USDT-адреса, UNITED24-лінк).
 
-### POST /v1/donations/claim
+### POST /donations/claim
 
 ```yaml
 request:
   channel: 'monobank_banka' | 'united24' | 'usdt'
   amount_uah: number  # юзер вказує суму
-  proof_file_id: uuid  # попередньо завантажено через /v1/uploads
+  proof_file_id: uuid  # попередньо завантажено через /uploads
 response 201:
   claim_id, status: 'pending'
 ```
 
-### POST /v1/uploads (multipart, для proof)
+### POST /uploads (multipart, для proof)
 
 - Тільки для авторизованих, max 5 MB, тільки `image/*` і `application/pdf`.
 
@@ -442,25 +442,25 @@ response 201:
 
 > 🚧 **v1.1+ planned — не реалізовано у MVP.** Потребує auth + ролі (ADR-020).
 
-Усі під префіксом `/v1/admin/...`, потребують `role = admin`.
+Усі під префіксом `/admin/...`, потребують `role = admin`.
 
-### GET /v1/admin/users (search, paginate)
+### GET /admin/users (search, paginate)
 
-### GET /v1/admin/donations/claims (фільтр `status=pending`)
+### GET /admin/donations/claims (фільтр `status=pending`)
 
-### POST /v1/admin/donations/claims/{id}/approve
+### POST /admin/donations/claims/{id}/approve
 
-### POST /v1/admin/donations/claims/{id}/reject
+### POST /admin/donations/claims/{id}/reject
 
-### GET /v1/admin/exports (моніторинг)
+### GET /admin/exports (моніторинг)
 
-### POST /v1/admin/templates (CRUD)
+### POST /admin/templates (CRUD)
 
 ---
 
 ## 8. Webhooks
 
-### POST /v1/webhooks/monobank-acquiring (v1.1)
+### POST /webhooks/monobank-acquiring (v1.1)
 
 - Підтвердження донату через офіційний шлюз.
 - Аутентифікація: HMAC-SHA256 у заголовку `X-Sign`.
@@ -487,8 +487,8 @@ response 201:
 
 ## 10. Версіонування
 
-- Контракт `v1` стабілізуємо після Phase 5. Зміни — тільки додавання полів.
-- Зломні зміни — `v2` з паралельним мейнтенансом 6 міс.
+- Версії в шляху немає (#140). Контракт стабілізуємо після Phase 5. Зміни — тільки додавання полів.
+- Зломні зміни — нова версія з паралельним мейнтенансом старої 6 міс.
 
 ---
 
