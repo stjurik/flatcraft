@@ -14,10 +14,11 @@ const SECTIONS = [
   "ip",
   "changes",
   "uptime",
+  "law",
 ] as const;
 
 test.describe("/terms (WP3 legal-мінімум)", () => {
-  test("UA версія: draft-банер + 8 секцій + drawings-liability явно про рекомендаційність", async ({
+  test("UA версія: draft-банер + усі секції + drawings-liability явно про рекомендаційність", async ({
     page,
   }) => {
     await page.goto("/terms");
@@ -30,15 +31,33 @@ test.describe("/terms (WP3 legal-мінімум)", () => {
     await expect(page.getByTestId("terms-section-drawings-liability")).toContainText(
       /рекомендаційна/,
     );
+    // Відмовлятися від відповідальності за шкоду здоров'ю закон не дозволяє (1023-XII, ст. 18).
+    await expect(page.getByTestId("terms-section-drawings-liability")).toContainText(
+      /не обмежують відповідальності.*життю і здоров/,
+    );
+    await expect(page.getByTestId("terms-section-changes")).toContainText(
+      /до того, як вони почнуть діяти/,
+    );
+    // STEP не експортується — обіцяти його не можна.
+    await expect(page.getByTestId("terms-section-about")).not.toContainText(/STEP/);
   });
 
-  test("EN версія: draft banner + 8 sections", async ({ page }) => {
+  test("EN версія: draft banner + all sections", async ({ page }) => {
     await page.goto("/terms/en");
     await expect(page.getByTestId("terms-draft-banner")).toContainText(/Draft/);
     await expect(page.getByTestId("terms-hero")).toContainText("Terms of Service");
     for (const id of SECTIONS) {
       await expect(page.getByTestId(`terms-section-${id}`)).toBeVisible();
     }
+    // Відмовлятися від відповідальності за шкоду здоров'ю закон не дозволяє (1023-XII, ст. 18).
+    await expect(page.getByTestId("terms-section-drawings-liability")).toContainText(
+      /do not limit any liability.*life and health/,
+    );
+    await expect(page.getByTestId("terms-section-changes")).toContainText(
+      /before they take effect/,
+    );
+    // STEP не експортується — обіцяти його не можна.
+    await expect(page.getByTestId("terms-section-about")).not.toContainText(/STEP/);
   });
 
   test("Footer SiteLinks «Умови користування» веде на /terms (не /soon)", async ({ page }) => {
