@@ -61,8 +61,8 @@ test.describe("/about (Phase X.1 D)", () => {
   // Кейси нижче запропонував agy/Gemini у ролі Тест-інженера під час рев'ю
   // PR #97 (ADR-035 §4), верифіковані Claude проти реального коду. Мета —
   // сусіди видаленого пункту: видалення елемента з масиву `columns` не мало
-  // зачепити ні решту колонки «Спільнота», ні інші колонки, ні маршрут /soon,
-  // який після видалення Telegram тримає лише пункт «Розблокувати».
+  // зачепити ні решту колонки «Спільнота», ні інші колонки, ні маршрут /soon
+  // (з 2027-01-01 посилань на нього немає, сторінка відкривається напряму).
   test("Footer «Спільнота» — лише Discord після видалення Telegram (#266)", async ({ page }) => {
     await page.goto("/");
     const links = page.getByTestId("site-links");
@@ -90,14 +90,16 @@ test.describe("/about (Phase X.1 D)", () => {
     await expect(en).toContainText("Legal");
   });
 
-  test("Footer — /soon лишається досяжним через «Розблокувати» (маршрут не осиротів)", async ({
-    page,
-  }) => {
+  // Місячного ліміту немає (рішення yurii 2027-01-01), тож «розблоковувати» нічого.
+  test("Footer — пункту «Розблокувати» немає в обох локалях", async ({ page }) => {
     await page.goto("/");
-    const unlock = page.getByTestId("site-links").getByRole("link", { name: "Розблокувати" });
-    await expect(unlock).toHaveAttribute("href", "/soon");
-    await unlock.click();
-    await expect(page).toHaveURL(/\/soon$/);
+    const links = page.getByTestId("site-links");
+    await expect(links.getByRole("link", { name: "Про проєкт" })).toBeVisible();
+    await expect(links.getByRole("link", { name: "Розблокувати" })).toHaveCount(0);
+
+    await page.goto("/en");
+    await expect(links.getByRole("link", { name: "Discord" })).toBeVisible();
+    await expect(links.getByRole("link", { name: "Unlock" })).toHaveCount(0);
   });
 
   test("/about: Discord-спільнота — зовнішнє посилання", async ({ page }) => {
